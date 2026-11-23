@@ -1,0 +1,32 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <RootNamespace>TunisiaEInvoicing.ArchitectureTests</RootNamespace>
+    <AssemblyName>TunisiaEInvoicing.ArchitectureTests</AssemblyName>
+    <IsPackable>false</IsPackable>
+    <IsTestProject>true</IsTestProject>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <PackageReference Include="Microsoft.NET.Test.Sdk" />
+    <PackageReference Include="xunit" />
+    <PackageReference Include="xunit.runner.visualstudio" />
+    <PackageReference Include="coverlet.collector" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\..\src\Common\TunisiaEInvoicing.Infrastructure.Shared\TunisiaEInvoicing.Infrastructure.Shared.csproj" />
+    <ProjectReference Include="..\..\src\Modules\Invoicing\TunisiaEInvoicing.Modules.Invoicing.Contracts\TunisiaEInvoicing.Modules.Invoicing.Contracts.csproj" />
+    <ProjectReference Include="..\..\src\Modules\Invoicing\TunisiaEInvoicing.Modules.Invoicing\TunisiaEInvoicing.Modules.Invoicing.csproj" />
+    <ProjectReference Include="..\..\src\Modules\Taxation\TunisiaEInvoicing.Modules.Taxation.Contracts\TunisiaEInvoicing.Modules.Taxation.Contracts.csproj" />
+    <ProjectReference Include="..\..\src\Modules\Taxation\TunisiaEInvoicing.Modules.Taxation\TunisiaEInvoicing.Modules.Taxation.csproj" />
+    <ProjectReference Include="..\..\src\Modules\Compliance.Teif\TunisiaEInvoicing.Modules.Compliance.Teif.Contracts\TunisiaEInvoicing.Modules.Compliance.Teif.Contracts.csproj" />
+    <ProjectReference Include="..\..\src\Modules\Compliance.Teif\TunisiaEInvoicing.Modules.Compliance.Teif\TunisiaEInvoicing.Modules.Compliance.Teif.csproj" />
+    <ProjectReference Include="..\..\src\Modules\Submission\TunisiaEInvoicing.Modules.Submission.Contracts\TunisiaEInvoicing.Modules.Submission.Contracts.csproj" />
+    <ProjectReference Include="..\..\src\Modules\Submission\TunisiaEInvoicing.Modules.Submission\TunisiaEInvoicing.Modules.Submission.csproj" />
+    <ProjectReference Include="..\..\src\Modules\Audit\TunisiaEInvoicing.Modules.Audit.Contracts\TunisiaEInvoicing.Modules.Audit.Contracts.csproj" />
+    <ProjectReference Include="..\..\src\Modules\Audit\TunisiaEInvoicing.Modules.Audit\TunisiaEInvoicing.Modules.Audit.csproj" />
+    <ProjectReference Include="..\..\src\Modules\Identity\TunisiaEInvoicing.Modules.Identity.Contracts\TunisiaEInvoicing.Modules.Identity.Contracts.csproj" />
+    <ProjectReference Include="..\..\src\Modules\Identity\TunisiaEInvoicing.Modules.Identity\TunisiaEInvoicing.Modules.Identity.csproj" />
+    <ProjectReference Include="..\..\src\Apps\TunisiaEInvoicing.Api\TunisiaEInvoicing.Api.csproj" />
+  </ItemGroup>
+</Project>

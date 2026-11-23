@@ -1,0 +1,11 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <RootNamespace>TunisiaEInvoicing.Modules.Compliance.Teif</RootNamespace>
+    <AssemblyName>TunisiaEInvoicing.Modules.Compliance.Teif</AssemblyName>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\TunisiaEInvoicing.Modules.Compliance.Teif.Contracts\TunisiaEInvoicing.Modules.Compliance.Teif.Contracts.csproj" />
+    <ProjectReference Include="..\..\..\Common\TunisiaEInvoicing.Infrastructure.Shared\TunisiaEInvoicing.Infrastructure.Shared.csproj" />
+  </ItemGroup>
+</Project>

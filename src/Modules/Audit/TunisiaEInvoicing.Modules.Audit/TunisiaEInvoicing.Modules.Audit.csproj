@@ -1,0 +1,11 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <RootNamespace>TunisiaEInvoicing.Modules.Audit</RootNamespace>
+    <AssemblyName>TunisiaEInvoicing.Modules.Audit</AssemblyName>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\TunisiaEInvoicing.Modules.Audit.Contracts\TunisiaEInvoicing.Modules.Audit.Contracts.csproj" />
+    <ProjectReference Include="..\..\..\Common\TunisiaEInvoicing.Infrastructure.Shared\TunisiaEInvoicing.Infrastructure.Shared.csproj" />
+  </ItemGroup>
+</Project>

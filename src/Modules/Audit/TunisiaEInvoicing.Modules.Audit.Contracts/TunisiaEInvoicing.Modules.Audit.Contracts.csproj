@@ -1,0 +1,6 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <RootNamespace>TunisiaEInvoicing.Modules.Audit.Contracts</RootNamespace>
+    <AssemblyName>TunisiaEInvoicing.Modules.Audit.Contracts</AssemblyName>
+  </PropertyGroup>
+</Project>

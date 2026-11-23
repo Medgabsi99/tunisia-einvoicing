@@ -1,0 +1,22 @@
+<Project Sdk="Microsoft.NET.Sdk.Web">
+  <PropertyGroup>
+    <RootNamespace>TunisiaEInvoicing.Api</RootNamespace>
+    <AssemblyName>TunisiaEInvoicing.Api</AssemblyName>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <PackageReference Include="Microsoft.AspNetCore.OpenApi" />
+    <PackageReference Include="Serilog.AspNetCore" />
+    <PackageReference Include="Serilog.Sinks.Console" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\..\Common\TunisiaEInvoicing.Infrastructure.Shared\TunisiaEInvoicing.Infrastructure.Shared.csproj" />
+    <ProjectReference Include="..\..\Modules\Invoicing\TunisiaEInvoicing.Modules.Invoicing\TunisiaEInvoicing.Modules.Invoicing.csproj" />
+    <ProjectReference Include="..\..\Modules\Taxation\TunisiaEInvoicing.Modules.Taxation\TunisiaEInvoicing.Modules.Taxation.csproj" />
+    <ProjectReference Include="..\..\Modules\Compliance.Teif\TunisiaEInvoicing.Modules.Compliance.Teif\TunisiaEInvoicing.Modules.Compliance.Teif.csproj" />
+    <ProjectReference Include="..\..\Modules\Submission\TunisiaEInvoicing.Modules.Submission\TunisiaEInvoicing.Modules.Submission.csproj" />
+    <ProjectReference Include="..\..\Modules\Audit\TunisiaEInvoicing.Modules.Audit\TunisiaEInvoicing.Modules.Audit.csproj" />
+    <ProjectReference Include="..\..\Modules\Identity\TunisiaEInvoicing.Modules.Identity\TunisiaEInvoicing.Modules.Identity.csproj" />
+  </ItemGroup>
+</Project>

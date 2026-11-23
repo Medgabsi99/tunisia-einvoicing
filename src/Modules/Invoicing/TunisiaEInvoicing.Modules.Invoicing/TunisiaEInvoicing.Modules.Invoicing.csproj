@@ -1,0 +1,14 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <RootNamespace>TunisiaEInvoicing.Modules.Invoicing</RootNamespace>
+    <AssemblyName>TunisiaEInvoicing.Modules.Invoicing</AssemblyName>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\TunisiaEInvoicing.Modules.Invoicing.Contracts\TunisiaEInvoicing.Modules.Invoicing.Contracts.csproj" />
+    <ProjectReference Include="..\..\..\Common\TunisiaEInvoicing.Infrastructure.Shared\TunisiaEInvoicing.Infrastructure.Shared.csproj" />
+  </ItemGroup>
+</Project>
+
+
+
