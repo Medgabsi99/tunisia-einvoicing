@@ -1,0 +1,8 @@
+**/bin/
+**/obj/
+.dotnet/
+.appdata/
+.git/
+.github/
+*.log
+.env*

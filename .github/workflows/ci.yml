@@ -1,0 +1,53 @@
+name: CI Pipeline
+
+on:
+  push:
+    branches: [ "main" ]
+  pull_request:
+    branches: [ "main" ]
+
+# Explicit least-privilege permissions at the workflow level
+permissions:
+  contents: read
+
+jobs:
+  build-and-test:
+    name: Build, Test, Verify & Scan
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout Code
+        uses: actions/checkout@v4
+
+      - name: Setup .NET SDK
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '10.0.x'
+
+      - name: Restore Dependencies
+        run: dotnet restore TunisiaEInvoicing.sln
+
+      - name: Build Solution
+        run: dotnet build TunisiaEInvoicing.sln --no-restore --configuration Release
+
+      - name: Run Architecture & Unit Tests
+        run: dotnet test TunisiaEInvoicing.sln --no-build --configuration Release --verbosity normal --logger "trx;LogFileName=test-results.trx"
+
+      - name: Check Formatting (dotnet format)
+        run: dotnet format TunisiaEInvoicing.sln --verify-no-changes --no-restore
+
+      - name: Scan Vulnerable Packages
+        shell: bash
+        run: |
+          echo "Scanning dependencies for known security vulnerabilities..."
+          # Note: The grep pattern matches the standard English output of 'dotnet list package --vulnerable'.
+          # On non-English environments or localized SDKs, ensure LANG=en_US.UTF-8 or DOTNET_CLI_UI_LANGUAGE=en.
+          REPORT=$(dotnet list package --vulnerable --include-transitive)
+          echo "$REPORT"
+          if echo "$REPORT" | grep -Ei "has the following vulnerable packages|has vulnerable packages"; then
+            echo "::error::Vulnerable NuGet packages detected in the dependency graph!"
+            exit 1
+          fi
+
+      - name: Build Docker Container
+        run: docker build -f docker/Dockerfile -t tunisia-einvoicing-api:ci .
