@@ -22,6 +22,7 @@ COPY src/Modules/Identity/TunisiaEInvoicing.Modules.Identity/*.csproj src/Module
 COPY src/Apps/TunisiaEInvoicing.Api/*.csproj src/Apps/TunisiaEInvoicing.Api/
 COPY tests/TunisiaEInvoicing.ArchitectureTests/*.csproj tests/TunisiaEInvoicing.ArchitectureTests/
 COPY tests/TunisiaEInvoicing.Api.UnitTests/*.csproj tests/TunisiaEInvoicing.Api.UnitTests/
+COPY tests/TunisiaEInvoicing.Taxation.UnitTests/*.csproj tests/TunisiaEInvoicing.Taxation.UnitTests/
 
 # Restore dependencies
 RUN dotnet restore TunisiaEInvoicing.sln

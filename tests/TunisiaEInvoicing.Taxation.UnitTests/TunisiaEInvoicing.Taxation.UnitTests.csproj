@@ -1,0 +1,20 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <RootNamespace>TunisiaEInvoicing.Taxation.UnitTests</RootNamespace>
+    <AssemblyName>TunisiaEInvoicing.Taxation.UnitTests</AssemblyName>
+    <IsPackable>false</IsPackable>
+    <IsTestProject>true</IsTestProject>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <PackageReference Include="Microsoft.NET.Test.Sdk" />
+    <PackageReference Include="xunit" />
+    <PackageReference Include="xunit.runner.visualstudio" />
+    <PackageReference Include="coverlet.collector" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\..\src\Modules\Taxation\TunisiaEInvoicing.Modules.Taxation\TunisiaEInvoicing.Modules.Taxation.csproj" />
+    <ProjectReference Include="..\..\src\Modules\Taxation\TunisiaEInvoicing.Modules.Taxation.Contracts\TunisiaEInvoicing.Modules.Taxation.Contracts.csproj" />
+  </ItemGroup>
+</Project>

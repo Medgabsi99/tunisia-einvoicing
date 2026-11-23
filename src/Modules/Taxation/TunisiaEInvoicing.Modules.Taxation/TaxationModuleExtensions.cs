@@ -7,6 +7,12 @@ public static class TaxationModuleExtensions
 {
     public static IServiceCollection AddTaxationModule(this IServiceCollection services)
     {
+        services.AddSingleton<IRoundingPolicy, HalfUpRoundingPolicy>();
+        services.AddSingleton<SampleTaxConfigurationProvider>();
+        services.AddSingleton<IVatRateProvider>(sp => sp.GetRequiredService<SampleTaxConfigurationProvider>());
+        services.AddSingleton<IFiscalStampProvider>(sp => sp.GetRequiredService<SampleTaxConfigurationProvider>());
+        services.AddSingleton<IMatriculeFiscalCheckStrategy, DefaultMatriculeFiscalCheckStrategy>();
+        services.AddScoped<ITaxCalculator, TaxCalculator>();
         services.AddScoped<ITaxationModule, TaxationModule>();
         return services;
     }
