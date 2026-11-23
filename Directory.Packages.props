@@ -1,0 +1,66 @@
+<Project>
+  <!-- =====================================================================
+       VERSIONS NOT VERIFIED against nuget.org (checked 2026-11-23: no NuGet access).
+       Before Phase 1, run 'dotnet list package' with the outdated and include-transitive options
+       (the double-dash flags), then bump what makes sense. Keep Microsoft.* on the same 10.0.x patch.
+       Not yet listed, add in the phase that needs them, after checking the version on nuget.org:
+       Asp.Versioning.Http and Asp.Versioning.Mvc (API versioning),
+       System.Security.Cryptography.Xml (XML signature, Phase 6),
+       Npgsql.OpenTelemetry (may make the EF Core instrumentation package unnecessary).
+       Polly and Polly.Core are both listed; Polly.Core alone may be enough.
+       ===================================================================== -->
+  <PropertyGroup>
+    <ManagePackageVersionsCentrally>true</ManagePackageVersionsCentrally>
+    <CentralPackageTransitivePinningEnabled>true</CentralPackageTransitivePinningEnabled>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <!-- ASP.NET Core & EF Core (bump to the latest 10.0.x patch) -->
+    <PackageVersion Include="Microsoft.AspNetCore.OpenApi" Version="10.0.0" />
+    <PackageVersion Include="Microsoft.OpenApi" Version="2.7.5" />
+    <PackageVersion Include="Microsoft.AspNetCore.Identity.EntityFrameworkCore" Version="10.0.0" />
+    <PackageVersion Include="Microsoft.AspNetCore.Authentication.JwtBearer" Version="10.0.0" />
+    <PackageVersion Include="Microsoft.EntityFrameworkCore" Version="10.0.0" />
+    <PackageVersion Include="Microsoft.EntityFrameworkCore.Design" Version="10.0.0" />
+    <PackageVersion Include="Microsoft.EntityFrameworkCore.Relational" Version="10.0.0" />
+    <PackageVersion Include="Npgsql.EntityFrameworkCore.PostgreSQL" Version="10.0.0" />
+
+    <!-- Resilience, validation, in-process messaging -->
+    <PackageVersion Include="FluentValidation" Version="11.11.0" />
+    <PackageVersion Include="FluentValidation.DependencyInjectionExtensions" Version="11.11.0" />
+    <!-- MediatR: 12.x is the last Apache-2.0 line as far as I recall (v13+ needs a commercial licence).
+         Verify, or drop MediatR and use plain handler interfaces. -->
+    <PackageVersion Include="MediatR" Version="12.4.1" />
+    <PackageVersion Include="Polly" Version="8.5.2" />
+    <PackageVersion Include="Polly.Core" Version="8.5.2" />
+
+    <!-- Observability & diagnostics (OpenTelemetry 1.11.x is likely behind; check) -->
+    <PackageVersion Include="OpenTelemetry.Exporter.OpenTelemetryProtocol" Version="1.11.2" />
+    <PackageVersion Include="OpenTelemetry.Extensions.Hosting" Version="1.11.2" />
+    <PackageVersion Include="OpenTelemetry.Instrumentation.AspNetCore" Version="1.11.1" />
+    <PackageVersion Include="OpenTelemetry.Instrumentation.Http" Version="1.11.1" />
+    <PackageVersion Include="OpenTelemetry.Instrumentation.EntityFrameworkCore" Version="1.11.0-beta.2" />
+    <PackageVersion Include="AspNetCore.HealthChecks.NpgSql" Version="9.0.0" />
+    <PackageVersion Include="AspNetCore.HealthChecks.UI.Client" Version="9.0.0" />
+    <PackageVersion Include="Serilog.AspNetCore" Version="9.0.0" />
+    <PackageVersion Include="Serilog.Sinks.Console" Version="6.0.0" />
+
+    <!-- PDF & QR code. QuestPDF's free Community licence has a revenue limit: read it, and
+         set QuestPDF.Settings.License in code. -->
+    <PackageVersion Include="QuestPDF" Version="2025.1.0" />
+    <PackageVersion Include="QRCoder" Version="1.6.0" />
+
+    <!-- Testing & tooling -->
+    <PackageVersion Include="Microsoft.NET.Test.Sdk" Version="17.13.0" />
+    <PackageVersion Include="xunit" Version="2.9.3" />
+    <PackageVersion Include="xunit.runner.visualstudio" Version="3.0.2" />
+    <PackageVersion Include="coverlet.collector" Version="6.0.4" />
+    <!-- FluentAssertions 8.x moved to a commercial licence (as far as I recall; 7.x stayed Apache-2.0).
+         Disabled on purpose: use xUnit's built-in Assert, or decide and verify the licence first.
+    <PackageVersion Include="FluentAssertions" Version="8.1.1" />
+    -->
+    <PackageVersion Include="Moq" Version="4.20.72" />
+    <PackageVersion Include="Microsoft.AspNetCore.Mvc.Testing" Version="10.0.0" />
+    <PackageVersion Include="Testcontainers.PostgreSql" Version="4.3.0" />
+  </ItemGroup>
+</Project>

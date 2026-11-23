@@ -1,0 +1,87 @@
+# Tunisian E-Invoicing: Regulatory Baseline & Assumptions
+
+_Last reviewed: 2026-11-23. This file is the single source of truth for what is **known** versus **guessed**.
+Paste it into any AI assistant at the start of every phase._
+
+Every statement carries one tag:
+
+| Tag | Meaning |
+|---|---|
+| **[SOURCED]** | Taken from a legal text the project owner supplied (named in the "Sources" section). |
+| **[REPORTED]** | Stated by secondary sources (vendor blogs, press, tooling sites). Not verified against an official text. |
+| **[ASSUMPTION]** | A design decision or guess. Must be configurable or isolated; replace when an official source is found. |
+| **[OPEN]** | Unknown. An official document is needed before implementing. |
+
+---
+
+## 1. Legal framework
+
+### 1.1 Primary texts [SOURCED]
+
+**Code de la TVA, art. 18** (consolidated text supplied by the project owner; this version predates the 2025/2026 amendments):
+
+- **§ II**: a VAT-registered person must issue an invoice for each operation. Mandatory mentions: date of the operation; identification and address of the customer and, where the customer must declare its existence, its tax identification number; the supplier's VAT tax identification number; designation of the goods/services and the price excluding tax; VAT rates and amounts.
+- **§ II ter** (added by art. 22 of Law n° 2015-53 of 25 Dec 2015, the 2016 Finance Law): VAT-registered persons may issue electronic invoices carrying the § II mentions. An electronic invoice must: carry the **electronic signature(s) of the seller/service provider**; be **registered with the authorised body**; carry a **unique reference issued by the authorised body**. Conditions and procedures are set by government decree. Issuers must file a declaration with the tax administration together with an attestation of adhesion issued by the authorised body. Paper copies are allowed if they carry the registration reference and the issuer's signature and stamp.
+- **§ III.1**: VAT-registered persons must use **invoices numbered in an uninterrupted series** ("série ininterrompue").
+
+**Décret gouvernemental n° 2016-1066 of 15 Aug 2016** (conditions and procedures for issuing and archiving electronic invoices), supplied by the project owner:
+
+| Art. | Content | Design consequence |
+|---|---|---|
+| 1 | Electronic invoice = structured, intelligible, archived content, per a technical specification set by the authorised body. | TEIF spec comes from TTN, not from us. |
+| 2 | Management of the system is entrusted to **Tunisie TradeNet (TTN)**. | TTN is the only legal operator. |
+| 3 | Invoice carries the **issuer's e-signature** (per the e-certification legislation) **and the authorised body's e-signature**, plus a **unique, readable reference issued by the authorised body**. | Domain must store: issuer-signed XML, TTN-countersigned XML, TTN reference. |
+| 4 | Issuers file a declaration with the tax service + TTN adhesion attestation. | Onboarding concern; tenant record may hold the attestation reference. |
+| 5 | Processing = **electronic messages exchanged between issuer and TTN; TTN fixes the message format.** | `ITtnGatewayClient` is an anti-corruption boundary. |
+| 6 | TTN **registers and archives** invoices. | TTN holds the legal archive. Our local copy is a business record (see A-ARCH). |
+| 7-8 | TTN may issue copies on request, and systematically sends copies to the Ministry of Finance. | Nothing to build. |
+| 9-10 | Paper copy must say "copie de la facture électronique enregistrée auprès de TTN sous la référence unique n° …" with signature and stamp, **or** a **visible electronic seal** replacing them. | PDF is produced only after registration. |
+| 11 | The form of the visible electronic seal is **fixed by TTN**. | QR/seal content comes from TTN **[OPEN]**. |
+| 12 | Issuers are exempt from keeping a paper copy; the TTN-registered copy prevails. | |
+| 13 | Fees for processing/archiving are paid by the issuer. | Irrelevant to the mock. |
+
+### 1.2 Scope extension to service companies [REPORTED]
+
+- Press and vendor sources attribute the extension to service providers to **article 54 of the 2026 Finance Law**, and the penalty regime (from 1 July 2025) to **article 71 of the 2025 Finance Law**. The consolidated Code TVA text in 1.1 does not contain either amendment. **[OPEN]**: obtain both texts before stating dates, scope or penalty amounts in the README.
+
+### 1.3 Corrections to earlier drafts
+
+- ~~"Article 42 of Finance Law 2015-53"~~ → the relevant provision is **article 22** of Law 2015-53.
+- ~~"Decree n° 2016-1098"~~ → that number belongs to an unrelated decree (Financial Analysis Commission). The e-invoicing decree is **n° 2016-1066**.
+- The earlier claim that "tax auditors treat gaps as unrecorded sales" had **no source** and has been removed. What the law says is only: invoices must be numbered in an uninterrupted series (art. 18 § III.1).
+
+---
+
+## 2. Assumptions
+
+- **A01 Currency and rounding [ASSUMPTION].** TND, three decimals (millimes), `decimal(18,3)`, half-up rounding (`MidpointRounding.AwayFromZero`). The rounding point (per line vs per tax rate vs per invoice) must follow the TEIF spec **[OPEN]**; isolate it in one `IRoundingPolicy`.
+- **A02 VAT rates and fiscal stamp [ASSUMPTION].** Rates 7 % / 13 % / 19 % and a 1.000 TND *droit de timbre* are commonly cited but **no supplied source states them**. Model both as tenant/config data with an effective date, never as constants. Secondary sources say TEIF totals include the stamp **[REPORTED]**.
+- **A03 Numbering [SOURCED rule + ASSUMPTION scope].** Rule: uninterrupted series (Code TVA art. 18 § III.1). Assumptions: one series per tenant, reset each fiscal year, format `FAC-{YYYY}-{NNNNNN}`. The text does not say whether series reset yearly or how many series are allowed **[OPEN]**. Enforced with a per-tenant counter row locked inside the Issue transaction (ADR 0001).
+- **A04 Immutability and corrections [ASSUMPTION].** After Issue, business content never changes. Corrections use a linked credit note (*avoir*). The legal treatment of credit notes and the TEIF document-type code are **[OPEN]**.
+- **A05 TEIF placeholder [ASSUMPTION].** The decree only says the message format is fixed by TTN **[SOURCED: decree art. 1, 5]**. That this format is XML validated by an XSD is **[REPORTED]** by secondary sources, not by the decree. Secondary sources mention versions 1.8.x and a file-naming convention **[REPORTED, low confidence]**, and one third-party parser reads EDIFACT-style segment names (`Bgm`, `Dtm`, `Lin`, `InvoiceMoa`) **[REPORTED]**. **TEIF must not be assumed to resemble UBL.** Until the official XSD is obtained, the project emits a *simplified placeholder* in its own namespace (`urn:example:einvoicing:placeholder:v0`), clearly named `Placeholder*`, never described as "TEIF-compliant".
+- **A06 Signature [REPORTED + OPEN].** The decree requires the issuer's e-signature under the e-certification legislation (art. 3). Secondary sources report XAdES-B/BES with RSA-SHA256 and a TunTrust (ex-ANCE) qualified certificate **[REPORTED]**. The exact profile is **[OPEN]**. Dev/CI uses a self-signed X.509 certificate behind `IInvoiceSigner`.
+- **A07 Mock gateway [ASSUMPTION].** Every behaviour of `MockTtnGateway` (status codes, rate limiting, async clearance, reference format) is invented for testing. It is documented as such in the README.
+- **A08 Multi-tenancy [ASSUMPTION].** One tenant = one legal entity = one matricule fiscal. Isolation via EF Core global query filters on `TenantId`, plus PostgreSQL row-level security considered in a later ADR.
+- **A09 Lifecycle [ASSUMPTION].** `Draft → Issued → Signed → Submitted → Registered | Rejected`. "Registered" replaces "Accepted" to match the law's wording (*enregistrée*). A rejected invoice has already consumed its number (A03). Whether it can be corrected and resubmitted under the same number or must be cancelled by credit note is **[OPEN]**; until answered, `Rejected` is a terminal state that requires manual action.
+- **A-ARCH Local archive [ASSUMPTION].** TTN is the legal archive (decree art. 6). We nevertheless persist issuer-signed XML, TTN-countersigned XML and the TTN reference as a business record, and make no claim to be an archiving system.
+- **A10 Matricule fiscal [REPORTED].** Structure from tooling/advice sites: 13 characters `NNNNNNN/K/V/C/EEE`: 7-digit identifier; check letter `K`; VAT code `V` ∈ {A, B, P, D, N}; category `C` ∈ {M, C, P, N, E}; establishment `EEE` (`000` = head office). The check letter is reported as "mod 23 over a 23-letter alphabet excluding I, O, U", but the mapping from remainder to letter is not given, and a sanity check of the one real-looking example found (`1847070` → `C`) **did not match** the obvious mapping (A=0 gives `K`). **Do not implement the check-letter algorithm** until verified against several real matricules. Phase 2 validates structure and allowed letters only, with the check letter behind `IMatriculeFiscalCheckStrategy`.
+
+---
+
+## 3. Open questions, in priority order
+
+1. **Official TEIF XSD and implementation guide** (TTN El Fatoora technical dossier, usually obtained via TTN or an integrator). Note: the "Schémas XSD" pages on finances.gov.tn appear to cover other fiscal declarations, not TEIF; confirm before using.
+2. **TTN gateway API**: endpoints, auth (mTLS?), message envelopes, error catalogue, rejection semantics.
+3. **Signature profile** required by TTN/TunTrust (XAdES level, canonicalisation, digest, certificate chain).
+4. **Visible electronic seal / QR content** (decree art. 11).
+5. **Rejected invoices**: correct-and-resubmit vs cancel; effect on the number series.
+6. **Matricule fiscal check-letter algorithm** with 5+ real examples.
+7. **Credit notes**: legal rules and TEIF document type.
+8. **Text of LF 2026 art. 54 and LF 2025 art. 71**: exact scope, dates, penalties.
+9. **Numbering**: series structure, yearly reset, allowed prefixes.
+
+## 4. Sources
+
+- Code de la TVA, art. 18 (consolidated text, supplied by the project owner; predates 2025/2026 amendments).
+- Décret gouvernemental n° 2016-1066 du 15 août 2016 (supplied by the project owner; JORT of Aug 2016, starting p. 2654; **[OPEN]** confirm the JORT issue number and page range on your copy).
+- Secondary, unverified: Edicom (state of e-invoicing in Tunisia), Business News (2026-01-07), Sage Tunisia, Idaraty, vendor/tooling sites on TEIF and matricule fiscal, Odoo `l10n_tn_teif_inbound` module description.

@@ -1,0 +1,30 @@
+<Project>
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <LangVersion>latest</LangVersion>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
+    <EnforceCodeStyleInBuild>true</EnforceCodeStyleInBuild>
+    <AnalysisLevel>latest-recommended</AnalysisLevel>
+    <Features>strict</Features>
+    <Deterministic>true</Deterministic>
+    <ContinuousIntegrationBuild Condition="'$(GITHUB_ACTIONS)' == 'true'">true</ContinuousIntegrationBuild>
+
+    <!-- Dependency vulnerability scanning on every restore.
+         Reported as warnings locally (so a new advisory does not block your day);
+         CI fails on them by scanning the output of the 'dotnet list package' vulnerable report
+         (that command exits 0 even when it finds vulnerabilities, so CI must grep its output). -->
+    <NuGetAudit>true</NuGetAudit>
+    <NuGetAuditMode>all</NuGetAuditMode>
+    <WarningsNotAsErrors>$(WarningsNotAsErrors);NU1901;NU1902;NU1903;NU1904</WarningsNotAsErrors>
+    <NoWarn>$(NoWarn);NU1901;NU1902;NU1903;NU1904</NoWarn>
+
+    <!-- Metadata: replace the author before publishing -->
+    <Authors>Your Name</Authors>
+    <Product>TunisiaEInvoicing</Product>
+    <Description>Tunisian e-invoicing (El Fatoora / TTN) compliance module in ASP.NET Core. Portfolio project; runs against a mock TTN gateway.</Description>
+    <Copyright>Copyright © 2026</Copyright>
+  </PropertyGroup>
+  <!-- Central Package Management is switched on in Directory.Packages.props (single place). -->
+</Project>

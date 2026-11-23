@@ -1,0 +1,28 @@
+## .NET
+bin/
+obj/
+*.user
+*.suo
+.vs/
+.idea/
+*.DotSettings.user
+TestResults/
+coverage*/
+*.log
+## Local tool folders (created by the agent/SDK in the workspace)
+.dotnet/
+.appdata/
+## Secrets & local config: never commit
+appsettings.*.local.json
+*.pfx
+*.p12
+*.key
+*.env
+.env*
+!.env.example
+secrets/
+## Tooling
+.DS_Store
+node_modules/
+publish/
+artifacts/

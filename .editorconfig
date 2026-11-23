@@ -1,0 +1,30 @@
+root = true
+
+[*]
+charset = utf-8
+end_of_line = lf
+insert_final_newline = true
+indent_style = space
+indent_size = 4
+trim_trailing_whitespace = true
+
+[*.{xml,csproj,props,targets,json,yml,yaml,md}]
+indent_size = 2
+
+[*.cs]
+csharp_style_namespace_declarations = file_scoped:warning
+dotnet_sort_system_directives_first = true
+csharp_style_var_for_built_in_types = true:suggestion
+
+# CA1716: Identifiers should not match keywords (e.g. 'Shared' keyword in Visual Basic).
+# Justified: 'Infrastructure.Shared' is the established architectural naming convention (ADR 0001).
+dotnet_diagnostic.CA1716.severity = none
+
+# EF Core generated migrations must not break a warnings-as-errors build.
+[**/Migrations/*.cs]
+generated_code = true
+dotnet_analyzer_diagnostic.severity = none
+
+# Test method names use underscores (Method_State_Expected).
+[tests/**/*.cs]
+dotnet_diagnostic.CA1707.severity = none
