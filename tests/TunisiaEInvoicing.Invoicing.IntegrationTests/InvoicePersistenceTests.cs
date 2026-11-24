@@ -4,6 +4,7 @@ using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
 using Npgsql;
 using TunisiaEInvoicing.Infrastructure.Shared;
+using TunisiaEInvoicing.Modules.Audit.Persistence;
 using TunisiaEInvoicing.Modules.Invoicing;
 using TunisiaEInvoicing.Modules.Invoicing.Contracts;
 using TunisiaEInvoicing.Modules.Invoicing.Persistence;
@@ -24,6 +25,7 @@ public sealed class InvoicePersistenceTests
         _fixture = fixture;
 
         var services = new ServiceCollection();
+        services.AddScoped<IUnitOfWork>(_ => new UnitOfWork(fixture.ConnectionString));
         services.AddTaxationModule();
         var sp = services.BuildServiceProvider();
 
@@ -54,11 +56,13 @@ public sealed class InvoicePersistenceTests
         var invoice = Invoice.CreateDraft(tenantId, new DateOnly(2026, 3, 15), "1234567/A/A/M/000", customer);
         invoice.AddLine(new InvoiceLine(Guid.NewGuid(), "Consulting Services", 2m, 100m, 0.19m));
 
+        context.Invoices.Add(invoice);
+        await context.SaveChangesAsync();
+
         invoice.Issue(new InvoiceNumber("FAC", 2026, 1), DateTimeOffset.UtcNow, _taxCalculator, _validator);
         var originalHash = invoice.ContentHash;
         Assert.NotNull(originalHash);
 
-        context.Invoices.Add(invoice);
         await context.SaveChangesAsync();
 
         await using var readUow = new UnitOfWork(_fixture.ConnectionString);
@@ -181,14 +185,15 @@ public sealed class InvoicePersistenceTests
         invoice1.AddLine(new InvoiceLine(Guid.NewGuid(), "Service 1", 1m, 100m, 0.19m));
         invoice2.AddLine(new InvoiceLine(Guid.NewGuid(), "Service 2", 1m, 100m, 0.19m));
 
-        var sharedNumber = new InvoiceNumber("FAC", 2026, 42);
-        invoice1.Issue(sharedNumber, DateTimeOffset.UtcNow, _taxCalculator, _validator);
-        invoice2.Issue(sharedNumber, DateTimeOffset.UtcNow, _taxCalculator, _validator);
-
         context.Invoices.Add(invoice1);
+        context.Invoices.Add(invoice2);
         await context.SaveChangesAsync();
 
-        context.Invoices.Add(invoice2);
+        var sharedNumber = new InvoiceNumber("FAC", 2026, 42);
+        invoice1.Issue(sharedNumber, DateTimeOffset.UtcNow, _taxCalculator, _validator);
+        await context.SaveChangesAsync();
+
+        invoice2.Issue(sharedNumber, DateTimeOffset.UtcNow, _taxCalculator, _validator);
         var ex = await Assert.ThrowsAsync<DbUpdateException>(async () =>
         {
             await context.SaveChangesAsync();
@@ -214,18 +219,21 @@ public sealed class InvoicePersistenceTests
         invoiceA.AddLine(new InvoiceLine(Guid.NewGuid(), "Service A", 1m, 100m, 0.19m));
         invoiceB.AddLine(new InvoiceLine(Guid.NewGuid(), "Service B", 1m, 100m, 0.19m));
 
-        var sharedNumber = new InvoiceNumber("FAC", 2026, 100);
-        invoiceA.Issue(sharedNumber, DateTimeOffset.UtcNow, _taxCalculator, _validator);
-        invoiceB.Issue(sharedNumber, DateTimeOffset.UtcNow, _taxCalculator, _validator);
-
         await using var uowA = new UnitOfWork(_fixture.ConnectionString);
         await using var contextA = _fixture.CreateInvoicingContext(new SimpleTenantContext(tenantA), uowA);
         contextA.Invoices.Add(invoiceA);
         await contextA.SaveChangesAsync();
 
+        var sharedNumber = new InvoiceNumber("FAC", 2026, 100);
+        invoiceA.Issue(sharedNumber, DateTimeOffset.UtcNow, _taxCalculator, _validator);
+        await contextA.SaveChangesAsync();
+
         await using var uowB = new UnitOfWork(_fixture.ConnectionString);
         await using var contextB = _fixture.CreateInvoicingContext(new SimpleTenantContext(tenantB), uowB);
         contextB.Invoices.Add(invoiceB);
+        await contextB.SaveChangesAsync();
+
+        invoiceB.Issue(sharedNumber, DateTimeOffset.UtcNow, _taxCalculator, _validator);
         var ex = await Record.ExceptionAsync(async () => await contextB.SaveChangesAsync());
         Assert.Null(ex);
     }
@@ -249,7 +257,16 @@ public sealed class InvoicePersistenceTests
             invoicingContext.Invoices.Add(invoice);
             await invoicingContext.SaveChangesAsync();
 
-            var auditLog = new TestAuditLog(auditId, tenantId.Value, "InvoiceDraftCreated", DateTimeOffset.UtcNow);
+            var auditLog = new AuditLogEntry
+            {
+                Id = auditId,
+                TenantId = tenantId.Value,
+                EntityType = "Invoice",
+                EntityId = invoice.Id.Value.ToString(),
+                Action = "InvoiceDraftCreated",
+                Details = "Integration test audit row",
+                CreatedAt = DateTimeOffset.UtcNow
+            };
             auditContext.AuditLogs.Add(auditLog);
             await auditContext.SaveChangesAsync();
 
@@ -291,7 +308,16 @@ public sealed class InvoicePersistenceTests
             invoicingContext.Invoices.Add(invoice);
             await invoicingContext.SaveChangesAsync();
 
-            var auditLog = new TestAuditLog(auditId, tenantId.Value, "InvoiceDraftAttempted", DateTimeOffset.UtcNow);
+            var auditLog = new AuditLogEntry
+            {
+                Id = auditId,
+                TenantId = tenantId.Value,
+                EntityType = "Invoice",
+                EntityId = invoice.Id.Value.ToString(),
+                Action = "InvoiceDraftAttempted",
+                Details = "Rollback test",
+                CreatedAt = DateTimeOffset.UtcNow
+            };
             auditContext.AuditLogs.Add(auditLog);
             await auditContext.SaveChangesAsync();
 

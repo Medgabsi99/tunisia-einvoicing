@@ -153,11 +153,11 @@ public sealed class UnitOfWork : IUnitOfWork
 
         public Guid TransactionId { get; }
 
-        public void Commit() => _owner.CommitAsync().GetAwaiter().GetResult();
+        public void Commit() => _transaction.Commit();
         public Task CommitAsync(CancellationToken cancellationToken = default) => _owner.CommitAsync(cancellationToken);
-        public void Rollback() => _owner.RollbackAsync().GetAwaiter().GetResult();
+        public void Rollback() => _transaction.Rollback();
         public Task RollbackAsync(CancellationToken cancellationToken = default) => _owner.RollbackAsync(cancellationToken);
-        public void Dispose() => _owner.RollbackAsync().GetAwaiter().GetResult();
+        public void Dispose() => _transaction.Dispose();
         public ValueTask DisposeAsync() => new(_owner.RollbackAsync());
     }
 }

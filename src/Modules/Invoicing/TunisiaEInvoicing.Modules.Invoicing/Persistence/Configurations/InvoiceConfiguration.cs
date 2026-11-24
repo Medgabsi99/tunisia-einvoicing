@@ -167,5 +167,9 @@ internal sealed class InvoiceConfiguration : IEntityTypeConfiguration<Invoice>
             .IsUnique()
             .HasFilter("number IS NOT NULL")
             .HasDatabaseName("IX_invoices_tenant_id_number");
+
+        // Index on tenant_id and original_invoice_number for cumulative credit-note checks
+        builder.HasIndex(x => new { x.TenantId, x.OriginalInvoiceNumber })
+            .HasDatabaseName("IX_invoices_tenant_id_original_invoice_number");
     }
 }

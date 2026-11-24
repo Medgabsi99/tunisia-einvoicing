@@ -120,6 +120,9 @@ namespace TunisiaEInvoicing.Modules.Invoicing.Persistence.Migrations
                         .HasDatabaseName("IX_invoices_tenant_id_number")
                         .HasFilter("number IS NOT NULL");
 
+                    b.HasIndex("TenantId", "OriginalInvoiceNumber")
+                        .HasDatabaseName("IX_invoices_tenant_id_original_invoice_number");
+
                     b.ToTable("invoices", "invoicing", t =>
                         {
                             t.HasCheckConstraint("CK_invoices_kind", "kind IN (1, 2)");
@@ -182,6 +185,64 @@ namespace TunisiaEInvoicing.Modules.Invoicing.Persistence.Migrations
 
                             t.HasCheckConstraint("CK_invoice_lines_vat_rate", "vat_rate >= 0");
                         });
+                });
+
+            modelBuilder.Entity("TunisiaEInvoicing.Modules.Invoicing.Persistence.NumberSequenceEntity", b =>
+                {
+                    b.Property<Guid>("TenantId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("tenant_id");
+
+                    b.Property<string>("Series")
+                        .HasMaxLength(10)
+                        .HasColumnType("character varying(10)")
+                        .HasColumnName("series");
+
+                    b.Property<int>("FiscalYear")
+                        .HasColumnType("integer")
+                        .HasColumnName("fiscal_year");
+
+                    b.Property<int>("LastValue")
+                        .HasColumnType("integer")
+                        .HasColumnName("last_value");
+
+                    b.HasKey("TenantId", "Series", "FiscalYear");
+
+                    b.ToTable("number_sequences", "invoicing");
+                });
+
+            modelBuilder.Entity("TunisiaEInvoicing.Modules.Invoicing.Persistence.OutboxMessage", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("uuid")
+                        .HasColumnName("id");
+
+                    b.Property<DateTimeOffset>("OccurredAt")
+                        .HasColumnType("timestamptz")
+                        .HasColumnName("occurred_at");
+
+                    b.Property<string>("Payload")
+                        .IsRequired()
+                        .HasColumnType("jsonb")
+                        .HasColumnName("payload");
+
+                    b.Property<DateTimeOffset?>("ProcessedAt")
+                        .HasColumnType("timestamptz")
+                        .HasColumnName("processed_at");
+
+                    b.Property<string>("Type")
+                        .IsRequired()
+                        .HasMaxLength(200)
+                        .HasColumnType("character varying(200)")
+                        .HasColumnName("type");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("ProcessedAt", "OccurredAt")
+                        .HasDatabaseName("IX_outbox_messages_processed_at_occurred_at");
+
+                    b.ToTable("outbox_messages", "invoicing");
                 });
 
             modelBuilder.Entity("TunisiaEInvoicing.Modules.Invoicing.Invoice", b =>

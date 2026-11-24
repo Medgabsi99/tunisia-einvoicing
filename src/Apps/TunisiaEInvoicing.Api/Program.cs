@@ -60,10 +60,10 @@ try
 
     // Register modular monolith bounded contexts (ADR 0001)
     builder.Services.AddInvoicingModule();
-    builder.Services.AddTaxationModule();
+    builder.Services.AddTaxationModule(builder.Configuration);
     builder.Services.AddComplianceTeifModule();
     builder.Services.AddSubmissionModule();
-    builder.Services.AddAuditModule();
+    builder.Services.AddAuditModule(builder.Configuration);
     builder.Services.AddIdentityModule();
 
     var app = builder.Build();

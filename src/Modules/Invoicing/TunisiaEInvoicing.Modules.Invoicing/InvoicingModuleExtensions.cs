@@ -23,6 +23,8 @@ public static class InvoicingModuleExtensions
 
         services.AddScoped<IDbMigrationRunner, InvoicingMigrationRunner>();
         services.AddScoped<AdministrativeInvoiceQueryHandler>();
+        services.AddScoped<INumberSequenceAllocator, PostgresNumberSequenceAllocator>();
+        services.AddScoped<IIssueInvoiceService, IssueInvoiceService>();
 
         return services;
     }

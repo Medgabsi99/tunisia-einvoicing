@@ -9,6 +9,8 @@ internal sealed class InvoicingDbContext : DbContext
 
     public DbSet<Invoice> Invoices => Set<Invoice>();
     public DbSet<InvoiceLine> InvoiceLines => Set<InvoiceLine>();
+    public DbSet<NumberSequenceEntity> NumberSequences => Set<NumberSequenceEntity>();
+    public DbSet<OutboxMessage> OutboxMessages => Set<OutboxMessage>();
 
     public InvoicingDbContext(
         DbContextOptions<InvoicingDbContext> options,
