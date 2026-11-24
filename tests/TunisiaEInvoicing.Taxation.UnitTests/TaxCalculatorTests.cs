@@ -1,5 +1,6 @@
 namespace TunisiaEInvoicing.Taxation.UnitTests;
 
+using Microsoft.Extensions.DependencyInjection;
 using TunisiaEInvoicing.Modules.Taxation;
 using TunisiaEInvoicing.Modules.Taxation.Contracts;
 using Xunit;
@@ -105,6 +106,51 @@ public sealed class TaxCalculatorTests
     }
 
     [Fact]
+    public void Calculate_NoEffectiveFiscalStamp_SetsFiscalStampToZero()
+    {
+        // Provider configured with NO effective fiscal stamp for the given transaction date
+        var rateProvider = new SampleTaxConfigurationProvider();
+        var emptyStampProvider = new TestFiscalStampProvider(null);
+        var calculator = new TaxCalculator(rateProvider, emptyStampProvider, new HalfUpRoundingPolicy());
+
+        var request = new TaxCalculationRequest(
+            Lines: [new TaxCalculationLine(Quantity: 1m, UnitPriceExclTax: 10.000m, VatRate: 0.19m)],
+            TransactionDate: new DateOnly(2026, 1, 1));
+
+        var result = calculator.Calculate(request);
+
+        Assert.Equal(0.000m, result.FiscalStamp);
+        Assert.Equal(11.900m, result.TotalPayable); // 10.000 Net + 1.900 VAT + 0.000 Stamp
+    }
+
+    [Fact]
+    public void FiscalStamp_EffectiveBoundaries_ResolvesCorrectly()
+    {
+        var stamp = new FiscalStamp(1.000m, new DateOnly(2026, 1, 1), new DateOnly(2026, 12, 31));
+        var stampProvider = new TestFiscalStampProvider(stamp);
+        var rateProvider = new SampleTaxConfigurationProvider();
+        var calculator = new TaxCalculator(rateProvider, stampProvider, new HalfUpRoundingPolicy());
+
+        var line = new TaxCalculationLine(Quantity: 1m, UnitPriceExclTax: 10.000m, VatRate: 0.19m);
+
+        // Before start boundary: 2025-12-31 should yield stamp 0.000
+        var resBefore = calculator.Calculate(new TaxCalculationRequest([line], new DateOnly(2025, 12, 31)));
+        Assert.Equal(0.000m, resBefore.FiscalStamp);
+
+        // Exact start boundary: 2026-01-01 should yield stamp 1.000
+        var resStart = calculator.Calculate(new TaxCalculationRequest([line], new DateOnly(2026, 1, 1)));
+        Assert.Equal(1.000m, resStart.FiscalStamp);
+
+        // Exact end boundary: 2026-12-31 should yield stamp 1.000
+        var resEnd = calculator.Calculate(new TaxCalculationRequest([line], new DateOnly(2026, 12, 31)));
+        Assert.Equal(1.000m, resEnd.FiscalStamp);
+
+        // After end boundary: 2027-01-01 should yield stamp 0.000
+        var resAfter = calculator.Calculate(new TaxCalculationRequest([line], new DateOnly(2027, 1, 1)));
+        Assert.Equal(0.000m, resAfter.FiscalStamp);
+    }
+
+    [Fact]
     public void RateLookup_EffectiveFromBoundary_ReturnsExpectedResult()
     {
         var testRates = new TestTaxRateProvider(
@@ -206,6 +252,20 @@ public sealed class TaxCalculatorTests
 
         var exception = Assert.Throws<TaxCalculationException>(() => calculator.Calculate(request));
         Assert.Contains("at least one line", exception.Message, StringComparison.OrdinalIgnoreCase);
+    }
+
+    [Fact]
+    public void AddTaxationModule_ResolvesCalculatorAndValidatorViaDependencyInjection()
+    {
+        var services = new ServiceCollection();
+        services.AddTaxationModule();
+        using var provider = services.BuildServiceProvider();
+
+        var calculator = provider.GetService<ITaxCalculator>();
+        var validator = provider.GetService<IMatriculeFiscalValidator>();
+
+        Assert.NotNull(calculator);
+        Assert.NotNull(validator);
     }
 
     private sealed class TestTaxRateProvider : IVatRateProvider

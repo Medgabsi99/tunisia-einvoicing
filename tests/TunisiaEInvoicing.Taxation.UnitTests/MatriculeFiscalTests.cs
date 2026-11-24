@@ -1,6 +1,7 @@
 namespace TunisiaEInvoicing.Taxation.UnitTests;
 
 using TunisiaEInvoicing.Modules.Taxation;
+using TunisiaEInvoicing.Modules.Taxation.Contracts;
 using Xunit;
 
 public sealed class MatriculeFiscalTests
@@ -19,6 +20,29 @@ public sealed class MatriculeFiscalTests
         Assert.Equal('A', matricule.VatCode);
         Assert.Equal('M', matricule.Category);
         Assert.Equal("000", matricule.EstablishmentCode);
+    }
+
+    [Fact]
+    public void MatriculeFiscal_CompactLowercase_NormalizesToUppercaseCanonical()
+    {
+        const string compactLowercase = "1234567aam000";
+
+        var matricule = MatriculeFiscal.Parse(compactLowercase);
+
+        Assert.Equal("1234567/A/A/M/000", matricule.Value);
+        Assert.Equal('A', matricule.CheckLetter);
+        Assert.Equal('A', matricule.VatCode);
+        Assert.Equal('M', matricule.Category);
+    }
+
+    [Fact]
+    public void MatriculeFiscal_WhitespaceTrimming_ParsesSuccessfully()
+    {
+        const string whitespacePadded = "   1234567/A/A/M/000   \t\n";
+
+        var matricule = MatriculeFiscal.Parse(whitespacePadded);
+
+        Assert.Equal("1234567/A/A/M/000", matricule.Value);
     }
 
     [Fact]
@@ -93,6 +117,20 @@ public sealed class MatriculeFiscalTests
         Assert.Contains("invalid length", exception.Message, StringComparison.OrdinalIgnoreCase);
     }
 
+    [Theory]
+    [InlineData(null)]
+    [InlineData("")]
+    [InlineData("   ")]
+    [InlineData("INVALID_FORMAT")]
+    [InlineData("1234567/I/A/M/000")]
+    public void MatriculeFiscal_TryParse_ReturnsFalseOnInvalidInputs(string? input)
+    {
+        var result = MatriculeFiscal.TryParse(input, out var matricule);
+
+        Assert.False(result);
+        Assert.Null(matricule);
+    }
+
     [Fact]
     public void MatriculeFiscal_CheckStrategyCalled_InvokesStrategyAndThrowsIfRejected()
     {
@@ -117,6 +155,50 @@ public sealed class MatriculeFiscalTests
         Assert.True(success);
         Assert.NotNull(matricule);
         Assert.Equal("1234567/A/A/M/000", matricule.Value);
+    }
+
+    [Fact]
+    public void MatriculeFiscalValidator_ValidInput_ReturnsCanonicalValue()
+    {
+        var validator = new MatriculeFiscalValidator(DefaultMatriculeFiscalCheckStrategy.Instance);
+
+        var result = validator.Validate("1234567aam000");
+
+        Assert.True(result.IsValid);
+        Assert.Equal("1234567/A/A/M/000", result.CanonicalValue);
+        Assert.Null(result.Error);
+    }
+
+    [Theory]
+    [InlineData(null, "cannot be null or empty")]
+    [InlineData("", "cannot be null or empty")]
+    [InlineData("   ", "cannot be null or empty")]
+    [InlineData("1234567/I/A/M/000", "check letter")]
+    [InlineData("1234567/A/X/M/000", "VAT code")]
+    [InlineData("1234567", "invalid length")]
+    public void MatriculeFiscalValidator_InvalidInput_ReturnsError(string? input, string expectedErrorSubstring)
+    {
+        var validator = new MatriculeFiscalValidator(DefaultMatriculeFiscalCheckStrategy.Instance);
+
+        var result = validator.Validate(input);
+
+        Assert.False(result.IsValid);
+        Assert.Null(result.CanonicalValue);
+        Assert.NotNull(result.Error);
+        Assert.Contains(expectedErrorSubstring, result.Error, StringComparison.OrdinalIgnoreCase);
+    }
+
+    [Fact]
+    public void MatriculeFiscalValidator_FailingCheckStrategy_ReturnsError()
+    {
+        var strategy = new SpyCheckStrategy { ReturnValue = false };
+        var validator = new MatriculeFiscalValidator(strategy);
+
+        var result = validator.Validate("1234567/A/A/M/000");
+
+        Assert.False(result.IsValid);
+        Assert.Null(result.CanonicalValue);
+        Assert.Contains("failed validation", result.Error, StringComparison.OrdinalIgnoreCase);
     }
 
     private sealed class SpyCheckStrategy : IMatriculeFiscalCheckStrategy

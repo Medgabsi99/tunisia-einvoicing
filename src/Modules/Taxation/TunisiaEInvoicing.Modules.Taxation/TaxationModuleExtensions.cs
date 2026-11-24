@@ -12,6 +12,7 @@ public static class TaxationModuleExtensions
         services.AddSingleton<IVatRateProvider>(sp => sp.GetRequiredService<SampleTaxConfigurationProvider>());
         services.AddSingleton<IFiscalStampProvider>(sp => sp.GetRequiredService<SampleTaxConfigurationProvider>());
         services.AddSingleton<IMatriculeFiscalCheckStrategy, DefaultMatriculeFiscalCheckStrategy>();
+        services.AddSingleton<IMatriculeFiscalValidator, MatriculeFiscalValidator>();
         services.AddScoped<ITaxCalculator, TaxCalculator>();
         services.AddScoped<ITaxationModule, TaxationModule>();
         return services;
