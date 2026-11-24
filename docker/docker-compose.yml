@@ -1,21 +1,18 @@
-# NOTE: The default credentials (postgres/postgres) are strictly for local development and testing.
-# Production environments must supply strong credentials via environment variables or secret vaults.
-
 services:
   db:
     image: postgres:16-alpine
     container_name: tunisia-einvoicing-db
     restart: unless-stopped
     environment:
-      POSTGRES_DB: ${POSTGRES_DB:-einvoicing_db}
-      POSTGRES_USER: ${POSTGRES_USER:-postgres}
-      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-postgres}
+      POSTGRES_DB: "${POSTGRES_DB:-tunisia_einvoicing}"
+      POSTGRES_USER: "${POSTGRES_USER:-postgres}"
+      POSTGRES_PASSWORD: "${POSTGRES_PASSWORD:?POSTGRES_PASSWORD must be set in docker/.env}"
     ports:
       - "${POSTGRES_PORT:-5432}:5432"
     volumes:
       - pgdata:/var/lib/postgresql/data
     healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-postgres} -d ${POSTGRES_DB:-einvoicing_db}"]
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-postgres} -d ${POSTGRES_DB:-tunisia_einvoicing}"]
       interval: 5s
       timeout: 5s
       retries: 5
@@ -30,8 +27,9 @@ services:
       db:
         condition: service_healthy
     environment:
-      ASPNETCORE_ENVIRONMENT: Development
-      ConnectionStrings__DefaultConnection: "Host=db;Port=5432;Database=${POSTGRES_DB:-einvoicing_db};Username=${POSTGRES_USER:-postgres};Password=${POSTGRES_PASSWORD:-postgres};"
+      ASPNETCORE_ENVIRONMENT: "Development"
+      APPLY_MIGRATIONS: "${APPLY_MIGRATIONS:-false}"
+      ConnectionStrings__DefaultConnection: "Host=db;Port=5432;Database=${POSTGRES_DB:-tunisia_einvoicing};Username=${POSTGRES_USER:-postgres};Password=${POSTGRES_PASSWORD};"
     ports:
       - "8080:8080"
 

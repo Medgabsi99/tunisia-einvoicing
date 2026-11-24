@@ -6,6 +6,16 @@
 
   <ItemGroup>
     <InternalsVisibleTo Include="TunisiaEInvoicing.Invoicing.UnitTests" />
+    <InternalsVisibleTo Include="TunisiaEInvoicing.Invoicing.IntegrationTests" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <PackageReference Include="Npgsql.EntityFrameworkCore.PostgreSQL" />
+    <PackageReference Include="Microsoft.EntityFrameworkCore.Relational" />
+    <PackageReference Include="Microsoft.EntityFrameworkCore.Design">
+      <PrivateAssets>all</PrivateAssets>
+      <IncludeAssets>runtime; build; native; contentfiles; analyzers; buildtransitive</IncludeAssets>
+    </PackageReference>
   </ItemGroup>
 
   <ItemGroup>

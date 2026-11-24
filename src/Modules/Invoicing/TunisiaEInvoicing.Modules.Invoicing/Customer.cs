@@ -8,4 +8,7 @@ namespace TunisiaEInvoicing.Modules.Invoicing;
 internal sealed record Customer(
     string Name,
     string Address,
-    string? MatriculeFiscal = null);
+    string? MatriculeFiscal = null)
+{
+    private Customer() : this(string.Empty, string.Empty, null) { }
+}

@@ -1,6 +1,6 @@
 # Tunisian E-Invoicing: Regulatory Baseline & Assumptions
 
-_Last reviewed: 2026-11-23. This file is the single source of truth for what is **known** versus **guessed**.
+_Last reviewed: 2026-11-24. This file is the single source of truth for what is **known** versus **guessed**.
 Paste it into any AI assistant at the start of every phase._
 
 Every statement carries one tag:
@@ -73,7 +73,9 @@ Every statement carries one tag:
 - **A16 Stamp on credit notes [OPEN].** Whether the fiscal stamp applies to, or is refunded on, a credit note is unknown. Current behaviour is a placeholder.
 - **A17 Fiscal year [ASSUMPTION].** Fiscal year = calendar year; it must equal the issue date's year, and the number's series must match the document kind.
 - **A18 Precision [ASSUMPTION].** Quantity and unit price are limited to 3 decimals (millime precision) so that line, summary and total rounding stay consistent.
-
+- **A19 Tenant isolation in persistence [ASSUMPTION].** Tenant isolation is enforced at the query level by EF Core global query filters on `Invoice` and `InvoiceLine` (keyed on `TenantId`), supplied by an `ITenantContext`. Bypassing the filter (`IgnoreQueryFilters`) is confined by an architecture test (Rule 5) to an allow-listed administrative handler. PostgreSQL row-level security was considered and not implemented (ADR 0004); this is a deliberate trade-off, not a legal requirement **[OPEN: whether regulators or customers require database-level isolation]**. The current `DevTenantContext` is development-only; a real tenant resolver depends on the Identity phase.
+- **A20 Aggregate breakdown storage [ASSUMPTION].** Per-line tax results (`line_results`) and per-rate VAT summaries (`vat_summaries`) are stored as `jsonb` columns on `invoicing.invoices`, next to the scalar totals (`numeric(18,3)`). This is a storage choice, not a legal format; the final structure must follow TEIF **[OPEN: question 1]**. The content hash (A12) is computed from domain values, not from the stored JSON.
+- **A21 Shared transaction coordination [ASSUMPTION].** A scoped `IUnitOfWork` in Infrastructure.Shared owns one database connection and transaction that all module DbContexts join, so an Issue operation can persist the invoice, audit entry and outbox row in a single PostgreSQL commit (ADR 0003, ADR 0004). This relies on all modules using one PostgreSQL database with one schema per module; splitting modules across databases would require a different mechanism.
 ---
 
 ## 3. Open questions, in priority order
@@ -87,6 +89,7 @@ Every statement carries one tag:
 7. **Credit notes**: legal rules and TEIF document type.
 8. **Text of LF 2026 art. 54 and LF 2025 art. 71**: exact scope, dates, penalties.
 9. **Numbering**: series structure, yearly reset, allowed prefixes.
+10. **Isolation requirements**: whether database-level tenant isolation (row-level security) is required beyond application-level filters (A19).
 
 ## 4. Sources
 

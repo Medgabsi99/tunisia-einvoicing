@@ -11,4 +11,7 @@ internal sealed record InvoiceTotals(
     decimal TotalExclTax,
     decimal TotalVat,
     decimal FiscalStamp,
-    decimal TotalPayable);
+    decimal TotalPayable)
+{
+    private InvoiceTotals() : this([], [], 0m, 0m, 0m, 0m) { }
+}

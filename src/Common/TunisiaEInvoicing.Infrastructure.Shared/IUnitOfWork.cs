@@ -1,10 +1,15 @@
 namespace TunisiaEInvoicing.Infrastructure.Shared;
 
-/// <summary>
-/// Abstraction for atomic transactional coordination across module boundaries
-/// as defined in ADR 0001 (shared unit of work for the Issue transaction).
-/// </summary>
-public interface IUnitOfWork
+using System.Data.Common;
+using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.Storage;
+
+public interface IUnitOfWork : IAsyncDisposable, IDisposable
 {
-    Task<int> SaveChangesAsync(CancellationToken cancellationToken = default);
+    DbConnection Connection { get; }
+    IDbContextTransaction? CurrentTransaction { get; }
+    Task<IDbContextTransaction> BeginTransactionAsync(CancellationToken cancellationToken = default);
+    void Enlist(DbContext dbContext);
+    Task CommitAsync(CancellationToken cancellationToken = default);
+    Task RollbackAsync(CancellationToken cancellationToken = default);
 }

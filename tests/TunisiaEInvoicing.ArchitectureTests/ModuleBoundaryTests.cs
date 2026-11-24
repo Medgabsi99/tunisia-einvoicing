@@ -32,32 +32,17 @@ public sealed class ModuleBoundaryTests
         typeof(Modules.Identity.Contracts.IIdentityModule).Assembly
     ];
 
+    // =========================================================================
+    // Architecture Rules 1 - 5
+    // =========================================================================
+
     [Fact]
     public void Rule1_ModuleImplementationAssemblies_MustNotReferenceOtherModuleImplementationAssemblies()
     {
         // ADR 0001: A module implementation assembly must not reference another module's implementation assembly.
         // Referencing another module's *.Contracts assembly is explicitly allowed.
-        foreach (var sourceModule in ModuleAssemblies)
-        {
-            var referencedAssemblyNames = sourceModule.GetReferencedAssemblies()
-                .Select(a => a.Name!)
-                .ToHashSet(StringComparer.Ordinal);
-
-            foreach (var targetModule in ModuleAssemblies)
-            {
-                if (sourceModule == targetModule)
-                {
-                    continue;
-                }
-
-                var targetImplementationName = targetModule.GetName().Name!;
-
-                Assert.False(
-                    referencedAssemblyNames.Contains(targetImplementationName),
-                    $"ADR 0001 Violation: Module '{sourceModule.GetName().Name}' references module implementation '{targetImplementationName}'. " +
-                    $"Modules must only communicate via '*.Contracts'.");
-            }
-        }
+        var violations = FindRule1Violations(ModuleAssemblies);
+        Assert.Empty(violations);
     }
 
     [Fact]
@@ -68,54 +53,16 @@ public sealed class ModuleBoundaryTests
         // - Infrastructure.Shared
         // - Microsoft.EntityFrameworkCore*
         // - Microsoft.AspNetCore*
-        foreach (var contractAssembly in ContractAssemblies)
-        {
-            var referencedAssemblyNames = contractAssembly.GetReferencedAssemblies()
-                .Select(a => a.Name!)
-                .ToHashSet(StringComparer.Ordinal);
-
-            // (i) Must not reference any module implementation assembly
-            foreach (var module in ModuleAssemblies)
-            {
-                var implName = module.GetName().Name!;
-                Assert.False(
-                    referencedAssemblyNames.Contains(implName),
-                    $"ADR 0001 Violation: Contract '{contractAssembly.GetName().Name}' must not reference module implementation '{implName}'.");
-            }
-
-            // (ii) Must not reference Infrastructure.Shared
-            Assert.False(
-                referencedAssemblyNames.Contains("TunisiaEInvoicing.Infrastructure.Shared"),
-                $"ADR 0001 Violation: Contract '{contractAssembly.GetName().Name}' must not reference 'TunisiaEInvoicing.Infrastructure.Shared'.");
-
-            // (iii) Must not reference Microsoft.EntityFrameworkCore*
-            Assert.DoesNotContain(
-                referencedAssemblyNames,
-                name => name.StartsWith("Microsoft.EntityFrameworkCore", StringComparison.OrdinalIgnoreCase));
-
-            // (iv) Must not reference Microsoft.AspNetCore*
-            Assert.DoesNotContain(
-                referencedAssemblyNames,
-                name => name.StartsWith("Microsoft.AspNetCore", StringComparison.OrdinalIgnoreCase));
-        }
+        var violations = FindRule2Violations(ContractAssemblies, ModuleAssemblies);
+        Assert.Empty(violations);
     }
 
     [Fact]
     public void Rule3_ModuleImplementationAssemblies_MustNotReferenceApiHost()
     {
         // ADR 0001: Module implementations must not depend on the API host application.
-        const string apiHostAssemblyName = "TunisiaEInvoicing.Api";
-
-        foreach (var module in ModuleAssemblies)
-        {
-            var referencedAssemblyNames = module.GetReferencedAssemblies()
-                .Select(a => a.Name!)
-                .ToHashSet(StringComparer.Ordinal);
-
-            Assert.False(
-                referencedAssemblyNames.Contains(apiHostAssemblyName),
-                $"ADR 0001 Violation: Module '{module.GetName().Name}' has an invalid dependency on the API host '{apiHostAssemblyName}'.");
-        }
+        var violations = FindRule3Violations(ModuleAssemblies);
+        Assert.Empty(violations);
     }
 
     [Fact]
@@ -123,17 +70,304 @@ public sealed class ModuleBoundaryTests
     {
         // ADR 0001: All module implementation types must be internal to protect module encapsulation.
         // Only the service registration extension class (e.g. InvoicingModuleExtensions) is allowed to be public.
-        foreach (var module in ModuleAssemblies)
+        var violations = FindRule4Violations(ModuleAssemblies);
+        Assert.Empty(violations);
+    }
+
+    [Fact]
+    public void Rule5_IgnoreQueryFiltersMustBeConfinedToExplicitAllowList()
+    {
+        var allowedCallers = new HashSet<string>(StringComparer.Ordinal)
+        {
+            "TunisiaEInvoicing.Modules.Invoicing.Persistence.AdministrativeInvoiceQueryHandler"
+        };
+
+        var violations = FindRule5Violations(ModuleAssemblies, allowedCallers);
+        Assert.Empty(violations);
+    }
+
+    // =========================================================================
+    // Rule Proof Tests (Executing Rule Helpers on Deliberately Violating Inputs)
+    // =========================================================================
+
+    [Fact]
+    public void ProofOfRule1_DetectsDirectModuleReferenceViolation()
+    {
+        // ArchitectureTests references InvoicingAssembly; treating both as modules exercises the real Rule 1 helper.
+        var violatingSet = new[] { typeof(ModuleBoundaryTests).Assembly, InvoicingAssembly };
+        var violations = FindRule1Violations(violatingSet);
+
+        Assert.NotEmpty(violations);
+        Assert.Contains(violations, v => v.Contains("references module implementation 'TunisiaEInvoicing.Modules.Invoicing'"));
+    }
+
+    [Fact]
+    public void ProofOfRule2_DetectsForbiddenContractDependency()
+    {
+        // InvoicingAssembly references Infrastructure.Shared and EF Core; treating it as a contract exercises Rule 2.
+        var violations = FindRule2Violations([InvoicingAssembly], ModuleAssemblies);
+
+        Assert.NotEmpty(violations);
+        Assert.Contains(violations, v => v.Contains("must not reference 'TunisiaEInvoicing.Infrastructure.Shared'"));
+    }
+
+    [Fact]
+    public void ProofOfRule3_DetectsApiHostReferenceViolation()
+    {
+        // InvoicingAssembly references Infrastructure.Shared; setting that as the forbidden target exercises Rule 3.
+        var violations = FindRule3Violations([InvoicingAssembly], forbiddenApiHostName: "TunisiaEInvoicing.Infrastructure.Shared");
+
+        Assert.NotEmpty(violations);
+        Assert.Contains(violations, v => v.Contains("has an invalid dependency on the API host 'TunisiaEInvoicing.Infrastructure.Shared'"));
+    }
+
+    [Fact]
+    public void ProofOfRule4_DetectsPublicNonModuleExtensionsType()
+    {
+        // ArchitectureTests contains public classes not ending in 'ModuleExtensions'.
+        var violations = FindRule4Violations([typeof(DeliberatelyPublicTestClass).Assembly]);
+
+        Assert.NotEmpty(violations);
+        Assert.Contains(violations, v => v.Contains(nameof(DeliberatelyPublicTestClass)));
+    }
+
+    [Fact]
+    public void ProofOfRule5_DetectsUnauthorizedIgnoreQueryFilters()
+    {
+        // ArchitectureTests contains ViolatingQueryFiltersCaller which invokes IgnoreQueryFilters().
+        var allowedCallers = new HashSet<string>(StringComparer.Ordinal)
+        {
+            "TunisiaEInvoicing.Modules.Invoicing.Persistence.AdministrativeInvoiceQueryHandler"
+        };
+
+        var violations = FindRule5Violations([typeof(ViolatingQueryFiltersCaller).Assembly], allowedCallers);
+
+        Assert.NotEmpty(violations);
+        Assert.Contains(violations, v => v.Contains("ViolatingQueryFiltersCaller.BadMethod"));
+    }
+
+    [Fact]
+    public void Rule5_NonVacuity_DetectsIgnoreQueryFiltersInAdministrativeHandler()
+    {
+        var handlerType = InvoicingAssembly.GetType(
+            "TunisiaEInvoicing.Modules.Invoicing.Persistence.AdministrativeInvoiceQueryHandler",
+            throwOnError: true)!;
+
+        var targetMethod = handlerType.GetMethod("GetAllInvoicesUnfilteredAsync")!;
+
+        var stateMachineType = handlerType.GetNestedTypes(BindingFlags.NonPublic)
+            .First(t => t.Name.Contains(targetMethod.Name, StringComparison.Ordinal));
+
+        var moveNextMethod = stateMachineType
+            .GetMethod("MoveNext", BindingFlags.NonPublic | BindingFlags.Instance)!;
+
+        var il = moveNextMethod.GetMethodBody()!.GetILAsByteArray()!;
+        Assert.True(CallsMethodNamed(il, moveNextMethod.Module, "IgnoreQueryFilters"));
+    }
+
+    // =========================================================================
+    // Reusable Static Rule Helpers
+    // =========================================================================
+
+    internal static List<string> FindRule1Violations(IEnumerable<Assembly> moduleAssemblies)
+    {
+        var modules = moduleAssemblies.ToList();
+        var violations = new List<string>();
+
+        foreach (var sourceModule in modules)
+        {
+            var referencedAssemblyNames = sourceModule.GetReferencedAssemblies()
+                .Select(a => a.Name!)
+                .ToHashSet(StringComparer.Ordinal);
+
+            foreach (var targetModule in modules)
+            {
+                if (sourceModule == targetModule)
+                {
+                    continue;
+                }
+
+                var targetImplementationName = targetModule.GetName().Name!;
+
+                if (referencedAssemblyNames.Contains(targetImplementationName))
+                {
+                    violations.Add(
+                        $"ADR 0001 Violation: Module '{sourceModule.GetName().Name}' references module implementation '{targetImplementationName}'. " +
+                        $"Modules must only communicate via '*.Contracts'.");
+                }
+            }
+        }
+
+        return violations;
+    }
+
+    internal static List<string> FindRule2Violations(
+        IEnumerable<Assembly> contractAssemblies,
+        IEnumerable<Assembly> moduleAssemblies)
+    {
+        var modules = moduleAssemblies.ToList();
+        var violations = new List<string>();
+
+        foreach (var contractAssembly in contractAssemblies)
+        {
+            var referencedAssemblyNames = contractAssembly.GetReferencedAssemblies()
+                .Select(a => a.Name!)
+                .ToHashSet(StringComparer.Ordinal);
+
+            // (i) Must not reference any module implementation assembly
+            foreach (var module in modules)
+            {
+                var implName = module.GetName().Name!;
+                if (referencedAssemblyNames.Contains(implName))
+                {
+                    violations.Add($"ADR 0001 Violation: Contract '{contractAssembly.GetName().Name}' must not reference module implementation '{implName}'.");
+                }
+            }
+
+            // (ii) Must not reference Infrastructure.Shared
+            if (referencedAssemblyNames.Contains("TunisiaEInvoicing.Infrastructure.Shared"))
+            {
+                violations.Add($"ADR 0001 Violation: Contract '{contractAssembly.GetName().Name}' must not reference 'TunisiaEInvoicing.Infrastructure.Shared'.");
+            }
+
+            // (iii) Must not reference Microsoft.EntityFrameworkCore*
+            foreach (var refName in referencedAssemblyNames.Where(name => name.StartsWith("Microsoft.EntityFrameworkCore", StringComparison.OrdinalIgnoreCase)))
+            {
+                violations.Add($"ADR 0001 Violation: Contract '{contractAssembly.GetName().Name}' references '{refName}'.");
+            }
+
+            // (iv) Must not reference Microsoft.AspNetCore*
+            foreach (var refName in referencedAssemblyNames.Where(name => name.StartsWith("Microsoft.AspNetCore", StringComparison.OrdinalIgnoreCase)))
+            {
+                violations.Add($"ADR 0001 Violation: Contract '{contractAssembly.GetName().Name}' references '{refName}'.");
+            }
+        }
+
+        return violations;
+    }
+
+    internal static List<string> FindRule3Violations(
+        IEnumerable<Assembly> moduleAssemblies,
+        string forbiddenApiHostName = "TunisiaEInvoicing.Api")
+    {
+        var violations = new List<string>();
+
+        foreach (var module in moduleAssemblies)
+        {
+            var referencedAssemblyNames = module.GetReferencedAssemblies()
+                .Select(a => a.Name!)
+                .ToHashSet(StringComparer.Ordinal);
+
+            if (referencedAssemblyNames.Contains(forbiddenApiHostName))
+            {
+                violations.Add($"ADR 0001 Violation: Module '{module.GetName().Name}' has an invalid dependency on the API host '{forbiddenApiHostName}'.");
+            }
+        }
+
+        return violations;
+    }
+
+    internal static List<string> FindRule4Violations(IEnumerable<Assembly> moduleAssemblies)
+    {
+        var violations = new List<string>();
+
+        foreach (var module in moduleAssemblies)
         {
             var exportedTypes = module.GetExportedTypes();
 
             foreach (var type in exportedTypes)
             {
-                Assert.True(
-                    type.Name.EndsWith("ModuleExtensions", StringComparison.Ordinal),
-                    $"ADR 0001 Encapsulation Violation: Type '{type.FullName}' in '{module.GetName().Name}' is public. " +
-                    $"All module implementation types must be internal except the '*ModuleExtensions' DI registration class.");
+                if (!type.Name.EndsWith("ModuleExtensions", StringComparison.Ordinal))
+                {
+                    violations.Add(
+                        $"ADR 0001 Encapsulation Violation: Type '{type.FullName}' in '{module.GetName().Name}' is public. " +
+                        $"All module implementation types must be internal except the '*ModuleExtensions' DI registration class.");
+                }
             }
         }
+
+        return violations;
+    }
+
+    internal static List<string> FindRule5Violations(
+        IEnumerable<Assembly> assemblies,
+        ISet<string> allowedCallers)
+    {
+        var violations = new List<string>();
+
+        foreach (var assembly in assemblies)
+        {
+            foreach (var type in assembly.GetTypes())
+            {
+                foreach (var method in type.GetMethods(BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance | BindingFlags.Static | BindingFlags.DeclaredOnly))
+                {
+                    var body = method.GetMethodBody();
+                    if (body is null) continue;
+
+                    var il = body.GetILAsByteArray();
+                    if (il is null) continue;
+
+                    if (CallsMethodNamed(il, method.Module, "IgnoreQueryFilters"))
+                    {
+                        var effectiveType = type.IsNested ? type.DeclaringType! : type;
+                        var callerTypeName = effectiveType.FullName ?? effectiveType.Name;
+
+                        if (!allowedCallers.Contains(callerTypeName))
+                        {
+                            violations.Add(
+                                $"Unauthorized call to 'IgnoreQueryFilters' detected in '{callerTypeName}.{method.Name}'. " +
+                                "Tenant query filters may only be bypassed in approved administrative audit handlers.");
+                        }
+                    }
+                }
+            }
+        }
+
+        return violations;
+    }
+
+    internal static bool CallsMethodNamed(byte[] il, Module module, string targetMethodName)
+    {
+        for (var i = 0; i < il.Length - 4; i++)
+        {
+            var op = il[i];
+            if (op == 0x28 || op == 0x6f) // call or callvirt
+            {
+                var token = BitConverter.ToInt32(il, i + 1);
+                try
+                {
+                    var resolved = module.ResolveMethod(token);
+                    if (resolved is not null && resolved.Name.Equals(targetMethodName, StringComparison.Ordinal))
+                    {
+                        return true;
+                    }
+                }
+                catch
+                {
+                    // Ignore unresolvable metadata tokens
+                }
+            }
+        }
+        return false;
+    }
+}
+
+// Test-only types used to exercise rule violations in proof tests
+public sealed class DeliberatelyPublicTestClass
+{
+}
+
+internal sealed class ViolatingQueryFiltersCaller
+{
+    public static void BadMethod()
+    {
+        TestQueryFilterExtensions.IgnoreQueryFilters();
+    }
+}
+
+internal static class TestQueryFilterExtensions
+{
+    public static void IgnoreQueryFilters()
+    {
     }
 }

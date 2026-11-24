@@ -13,6 +13,10 @@ internal sealed class InvoiceLine
     public decimal UnitPriceExclTax { get; }
     public decimal VatRate { get; }
 
+#pragma warning disable CS8618
+    private InvoiceLine() { }
+#pragma warning restore CS8618
+
     public InvoiceLine(
         Guid id,
         string description,

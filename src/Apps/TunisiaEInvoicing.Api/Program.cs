@@ -33,10 +33,32 @@ try
             formatProvider: CultureInfo.InvariantCulture));
 
     builder.Services.AddOpenApi();
-    builder.Services.AddHealthChecks();
+
+    var connectionString = builder.Configuration.GetConnectionString("DefaultConnection");
+
+    if (string.IsNullOrWhiteSpace(connectionString))
+    {
+        if (!builder.Environment.IsEnvironment("Testing"))
+        {
+            throw new InvalidOperationException("Connection string 'DefaultConnection' is missing or empty.");
+        }
+
+        builder.Services.AddHealthChecks();
+        builder.Services.AddInfrastructureShared();
+    }
+    else
+    {
+        builder.Services.AddHealthChecks()
+            .AddNpgSql(connectionString, name: "database", tags: ["ready"]);
+        builder.Services.AddInfrastructureShared(connectionString);
+    }
+
+    if (builder.Environment.IsDevelopment())
+    {
+        builder.Services.AddScoped<ITenantContext, DevTenantContext>();
+    }
 
     // Register modular monolith bounded contexts (ADR 0001)
-    builder.Services.AddInfrastructureShared();
     builder.Services.AddInvoicingModule();
     builder.Services.AddTaxationModule();
     builder.Services.AddComplianceTeifModule();
@@ -45,6 +67,17 @@ try
     builder.Services.AddIdentityModule();
 
     var app = builder.Build();
+
+    // Opt-in automatic migration execution in Development
+    if (app.Environment.IsDevelopment() && string.Equals(app.Configuration["APPLY_MIGRATIONS"], "true", StringComparison.OrdinalIgnoreCase))
+    {
+        await using var scope = app.Services.CreateAsyncScope();
+        var migrationRunners = scope.ServiceProvider.GetServices<IDbMigrationRunner>();
+        foreach (var runner in migrationRunners)
+        {
+            await runner.MigrateAsync();
+        }
+    }
 
     app.UseSerilogRequestLogging(options =>
     {

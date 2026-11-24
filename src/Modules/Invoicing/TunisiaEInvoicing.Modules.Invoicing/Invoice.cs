@@ -55,6 +55,10 @@ internal sealed class Invoice
     public string? TtnReference => _ttnReference;
     public byte[]? SealPayload => _sealPayload;
 
+#pragma warning disable CS8618
+    private Invoice() { }
+#pragma warning restore CS8618
+
     private Invoice(
         InvoiceId id,
         TenantId tenantId,
