@@ -5,10 +5,12 @@
   </PropertyGroup>
 
   <ItemGroup>
+    <InternalsVisibleTo Include="TunisiaEInvoicing.Invoicing.UnitTests" />
+  </ItemGroup>
+
+  <ItemGroup>
     <ProjectReference Include="..\TunisiaEInvoicing.Modules.Invoicing.Contracts\TunisiaEInvoicing.Modules.Invoicing.Contracts.csproj" />
+    <ProjectReference Include="..\..\Taxation\TunisiaEInvoicing.Modules.Taxation.Contracts\TunisiaEInvoicing.Modules.Taxation.Contracts.csproj" />
     <ProjectReference Include="..\..\..\Common\TunisiaEInvoicing.Infrastructure.Shared\TunisiaEInvoicing.Infrastructure.Shared.csproj" />
   </ItemGroup>
 </Project>
-
-
-

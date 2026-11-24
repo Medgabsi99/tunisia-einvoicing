@@ -1,13 +1,10 @@
 <Project>
   <!-- =====================================================================
-       VERSIONS NOT VERIFIED against nuget.org (checked 2026-11-23: no NuGet access).
-       Before Phase 1, run 'dotnet list package' with the outdated and include-transitive options
-       (the double-dash flags), then bump what makes sense. Keep Microsoft.* on the same 10.0.x patch.
-       Not yet listed, add in the phase that needs them, after checking the version on nuget.org:
-       Asp.Versioning.Http and Asp.Versioning.Mvc (API versioning),
-       System.Security.Cryptography.Xml (XML signature, Phase 6),
-       Npgsql.OpenTelemetry (may make the EF Core instrumentation package unnecessary).
-       Polly and Polly.Core are both listed; Polly.Core alone may be enough.
+       CENTRAL PACKAGE MANAGEMENT (Directory.Packages.props)
+       NOTE: Only packages actually restored during build/test execution are known to exist;
+       the remaining package versions are NOT verified against nuget.org.
+       Before updating or adding packages, run:
+          dotnet list package, with the outdated and include-transitive options
        ===================================================================== -->
   <PropertyGroup>
     <ManagePackageVersionsCentrally>true</ManagePackageVersionsCentrally>
@@ -20,6 +17,7 @@
     <PackageVersion Include="Microsoft.OpenApi" Version="2.7.5" />
     <PackageVersion Include="Microsoft.AspNetCore.Identity.EntityFrameworkCore" Version="10.0.0" />
     <PackageVersion Include="Microsoft.AspNetCore.Authentication.JwtBearer" Version="10.0.0" />
+    <PackageVersion Include="Microsoft.Extensions.DependencyInjection" Version="10.0.0" />
     <PackageVersion Include="Microsoft.Extensions.DependencyInjection.Abstractions" Version="10.0.0" />
     <PackageVersion Include="Microsoft.EntityFrameworkCore" Version="10.0.0" />
     <PackageVersion Include="Microsoft.EntityFrameworkCore.Design" Version="10.0.0" />
