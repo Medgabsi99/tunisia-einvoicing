@@ -1,7 +1,11 @@
 namespace TunisiaEInvoicing.Invoicing.IntegrationTests;
 
+using System.Data;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.Diagnostics;
+using Microsoft.EntityFrameworkCore.Storage;
 using Microsoft.Extensions.DependencyInjection;
+using Npgsql;
 using TunisiaEInvoicing.Infrastructure.Shared;
 using TunisiaEInvoicing.Modules.Audit;
 using TunisiaEInvoicing.Modules.Audit.Contracts;
@@ -24,7 +28,10 @@ public sealed class IssueInvoiceServiceTests
         _fixture = fixture;
     }
 
-    private ServiceProvider BuildServiceProvider(TenantId tenantId, IAuditLogWriter? customAuditWriter = null)
+    private ServiceProvider BuildServiceProvider(
+        TenantId tenantId,
+        IAuditLogWriter? customAuditWriter = null,
+        IInterceptor? invoicingInterceptor = null)
     {
         var services = new ServiceCollection();
         services.AddSingleton<ISystemClock, SystemClock>();
@@ -37,8 +44,60 @@ public sealed class IssueInvoiceServiceTests
 
         if (customAuditWriter is not null)
         {
+            var descriptor = services.First(d => d.ServiceType == typeof(IAuditLogWriter));
+            services.Remove(descriptor);
             services.AddScoped<IAuditLogWriter>(_ => customAuditWriter);
         }
+
+        if (invoicingInterceptor is not null)
+        {
+            var contextDescriptors = services.Where(d =>
+                d.ServiceType == typeof(InvoicingDbContext) ||
+                d.ServiceType == typeof(DbContextOptions<InvoicingDbContext>) ||
+                d.ServiceType == typeof(DbContextOptions)).ToList();
+            foreach (var d in contextDescriptors)
+            {
+                services.Remove(d);
+            }
+
+            services.AddDbContext<InvoicingDbContext>((sp, options) =>
+            {
+                var uow = sp.GetRequiredService<IUnitOfWork>();
+                options.UseNpgsql(uow.Connection, npgsqlOptions =>
+                {
+                    npgsqlOptions.MigrationsHistoryTable("__EFMigrationsHistory", "invoicing");
+                });
+                options.AddInterceptors(invoicingInterceptor);
+            });
+        }
+
+        return services.BuildServiceProvider();
+    }
+
+    private ServiceProvider BuildServiceProviderWithAuditDecorator(
+        TenantId tenantId,
+        Action<FaultyAuditDecorator>? onDecoratorCreated = null)
+    {
+        var services = new ServiceCollection();
+        services.AddSingleton<ISystemClock, SystemClock>();
+        services.AddScoped<ITenantContext>(_ => new SimpleTenantContext(tenantId));
+        services.AddScoped<IUnitOfWork>(_ => new UnitOfWork(_fixture.ConnectionString));
+
+        services.AddInvoicingModule();
+        services.AddTaxationModule();
+        services.AddAuditModule();
+
+        var descriptor = services.First(d => d.ServiceType == typeof(IAuditLogWriter));
+        services.Remove(descriptor);
+        services.AddScoped<FaultyAuditDecorator>(sp =>
+        {
+            var auditCtx = sp.GetRequiredService<AuditDbContext>();
+            var realWriter = new AuditLogWriter(auditCtx);
+            var decorator = new FaultyAuditDecorator(realWriter, auditCtx);
+            onDecoratorCreated?.Invoke(decorator);
+            return decorator;
+        });
+        services.AddScoped<IAuditLogWriter>(sp => sp.GetRequiredService<FaultyAuditDecorator>());
 
         return services.BuildServiceProvider();
     }
@@ -191,6 +250,293 @@ public sealed class IssueInvoiceServiceTests
             var res = await issueService.IssueInvoiceAsync(new IssueInvoiceCommand(tenantB.Value, invoiceAId));
             Assert.False(res.IsSuccess);
             Assert.Contains("not found", res.Error);
+        }
+    }
+
+    [Fact]
+    public async Task IssueInvoice_TwoConcurrentCallsOnSameDraft_ExactlyOneSucceedsAndNoGap()
+    {
+        var tenantId = TenantId.New();
+        Guid draft1Id;
+
+        await using (var seedUow = new UnitOfWork(_fixture.ConnectionString))
+        {
+            await using var context = _fixture.CreateInvoicingContext(new SimpleTenantContext(tenantId), seedUow);
+            var customer = new Customer("Concurrent Draft Client", "Tunis", "7654321/B/B/M/000");
+            var draft1 = Invoice.CreateDraft(tenantId, new DateOnly(2026, 4, 1), "1234567/A/A/M/000", customer);
+            draft1.AddLine(new InvoiceLine(Guid.NewGuid(), "Line 1", 1m, 100m, 0.19m));
+            context.Invoices.Add(draft1);
+            await context.SaveChangesAsync();
+            draft1Id = draft1.Id.Value;
+        }
+
+        var task1 = Task.Run(async () =>
+        {
+            await using var sp = BuildServiceProvider(tenantId);
+            var service = sp.GetRequiredService<IIssueInvoiceService>();
+            return await service.IssueInvoiceAsync(new IssueInvoiceCommand(tenantId.Value, draft1Id));
+        });
+
+        var task2 = Task.Run(async () =>
+        {
+            await using var sp = BuildServiceProvider(tenantId);
+            var service = sp.GetRequiredService<IIssueInvoiceService>();
+            return await service.IssueInvoiceAsync(new IssueInvoiceCommand(tenantId.Value, draft1Id));
+        });
+
+        var results = await Task.WhenAll(task1, task2);
+        var success = results.Single(r => r.IsSuccess);
+        var failure = results.Single(r => !r.IsSuccess);
+
+        Assert.Equal("FAC-2026-000001", success.InvoiceNumber);
+        Assert.True(failure.Error!.Contains("Draft state") || failure.Error.Contains("concurrently modified"));
+
+        // Verify sequence has no gap by issuing a second draft
+        Guid draft2Id;
+        await using (var seedUow = new UnitOfWork(_fixture.ConnectionString))
+        {
+            await using var context = _fixture.CreateInvoicingContext(new SimpleTenantContext(tenantId), seedUow);
+            var draft2 = Invoice.CreateDraft(tenantId, new DateOnly(2026, 4, 1), "1234567/A/A/M/000", new Customer("Second Client", "Tunis", "7654321/B/B/M/000"));
+            draft2.AddLine(new InvoiceLine(Guid.NewGuid(), "Line 2", 1m, 100m, 0.19m));
+            context.Invoices.Add(draft2);
+            await context.SaveChangesAsync();
+            draft2Id = draft2.Id.Value;
+        }
+
+        await using (var sp = BuildServiceProvider(tenantId))
+        {
+            var service = sp.GetRequiredService<IIssueInvoiceService>();
+            var res2 = await service.IssueInvoiceAsync(new IssueInvoiceCommand(tenantId.Value, draft2Id));
+            Assert.True(res2.IsSuccess);
+            Assert.Equal("FAC-2026-000002", res2.InvoiceNumber);
+        }
+    }
+
+    [Fact]
+    public async Task IssueInvoice_FailureInAuditWriterDecorator_RollsBackAndNoGapOnRetry()
+    {
+        var tenantId = TenantId.New();
+        Guid draftId;
+
+        await using (var seedUow = new UnitOfWork(_fixture.ConnectionString))
+        {
+            await using var context = _fixture.CreateInvoicingContext(new SimpleTenantContext(tenantId), seedUow);
+            var customer = new Customer("Audit Fail SARL", "Tunis", "7654321/B/B/M/000");
+            var draft = Invoice.CreateDraft(tenantId, new DateOnly(2026, 4, 1), "1234567/A/A/M/000", customer);
+            draft.AddLine(new InvoiceLine(Guid.NewGuid(), "Line A", 1m, 100m, 0.19m));
+            context.Invoices.Add(draft);
+            await context.SaveChangesAsync();
+            draftId = draft.Id.Value;
+        }
+
+        // 1. Issue with decorator throwing after calling the real writer
+        FaultyAuditDecorator? decorator = null;
+        await using (var spFailing = BuildServiceProviderWithAuditDecorator(tenantId, d => decorator = d))
+        {
+            var service = spFailing.GetRequiredService<IIssueInvoiceService>();
+            var ex = await Assert.ThrowsAsync<InvalidOperationException>(() =>
+                service.IssueInvoiceAsync(new IssueInvoiceCommand(tenantId.Value, draftId)));
+            Assert.Contains("Injected audit writer failure", ex.Message);
+
+            Assert.NotNull(decorator);
+            Assert.Equal(1, decorator.AuditRowCountInsideTransaction);
+        }
+
+        // 2. Assert against database with raw SQL in a new scope
+        await using (var rawConn = new NpgsqlConnection(_fixture.ConnectionString))
+        {
+            await rawConn.OpenAsync();
+
+            // Invoice is still Draft with no number
+            await using (var cmd = rawConn.CreateCommand())
+            {
+                cmd.CommandText = "SELECT status, number FROM invoicing.invoices WHERE id = @id;";
+                cmd.Parameters.AddWithValue("@id", draftId);
+                await using var reader = await cmd.ExecuteReaderAsync();
+                Assert.True(await reader.ReadAsync());
+                Assert.Equal((short)InvoiceStatus.Draft, reader.GetInt16(0));
+                Assert.True(reader.IsDBNull(1));
+            }
+
+            // number_sequences has no incremented row (last_value unchanged / null)
+            await using (var cmd = rawConn.CreateCommand())
+            {
+                cmd.CommandText = "SELECT last_value FROM invoicing.number_sequences WHERE tenant_id = @t AND series = 'FAC' AND fiscal_year = 2026;";
+                cmd.Parameters.AddWithValue("@t", tenantId.Value);
+                var val = await cmd.ExecuteScalarAsync();
+                Assert.True(val is null or DBNull);
+            }
+
+            // audit.audit_logs has no row for the invoice
+            await using (var cmd = rawConn.CreateCommand())
+            {
+                cmd.CommandText = "SELECT COUNT(*) FROM audit.audit_logs WHERE tenant_id = @t AND entity_id = @id;";
+                cmd.Parameters.AddWithValue("@t", tenantId.Value);
+                cmd.Parameters.AddWithValue("@id", draftId.ToString());
+                var count = Convert.ToInt64(await cmd.ExecuteScalarAsync(), System.Globalization.CultureInfo.InvariantCulture);
+                Assert.Equal(0, count);
+            }
+
+            // invoicing.outbox_messages has no row
+            await using (var cmd = rawConn.CreateCommand())
+            {
+                cmd.CommandText = "SELECT COUNT(*) FROM invoicing.outbox_messages WHERE payload::text LIKE @pattern;";
+                cmd.Parameters.AddWithValue("@pattern", $"%{draftId}%");
+                var count = Convert.ToInt64(await cmd.ExecuteScalarAsync(), System.Globalization.CultureInfo.InvariantCulture);
+                Assert.Equal(0, count);
+            }
+        }
+
+        // 3. Issue the same draft again through clean service without injection: receives FAC-2026-000001 (no gap)
+        await using (var spClean = BuildServiceProvider(tenantId))
+        {
+            var service = spClean.GetRequiredService<IIssueInvoiceService>();
+            var res = await service.IssueInvoiceAsync(new IssueInvoiceCommand(tenantId.Value, draftId));
+            Assert.True(res.IsSuccess, res.Error);
+            Assert.Equal("FAC-2026-000001", res.InvoiceNumber);
+        }
+    }
+
+    [Fact]
+    public async Task IssueInvoice_FailureInSaveChangesOutboxInterceptor_RollsBackAndNoGapOnRetry()
+    {
+        var tenantId = TenantId.New();
+        Guid draftId;
+
+        await using (var seedUow = new UnitOfWork(_fixture.ConnectionString))
+        {
+            await using var context = _fixture.CreateInvoicingContext(new SimpleTenantContext(tenantId), seedUow);
+            var customer = new Customer("Outbox Fail SARL", "Tunis", "7654321/B/B/M/000");
+            var draft = Invoice.CreateDraft(tenantId, new DateOnly(2026, 4, 1), "1234567/A/A/M/000", customer);
+            draft.AddLine(new InvoiceLine(Guid.NewGuid(), "Line B", 1m, 100m, 0.19m));
+            context.Invoices.Add(draft);
+            await context.SaveChangesAsync();
+            draftId = draft.Id.Value;
+        }
+
+        // 1. Issue with interceptor throwing when second SaveChanges contains OutboxMessage
+        var outboxInterceptor = new OutboxFailureSaveChangesInterceptor();
+        await using (var spFailing = BuildServiceProvider(tenantId, invoicingInterceptor: outboxInterceptor))
+        {
+            var service = spFailing.GetRequiredService<IIssueInvoiceService>();
+            var ex = await Assert.ThrowsAsync<InvalidOperationException>(() =>
+                service.IssueInvoiceAsync(new IssueInvoiceCommand(tenantId.Value, draftId)));
+            Assert.Contains("Injected outbox SaveChanges failure", ex.Message);
+
+            Assert.Equal(1, outboxInterceptor.ObservedOutboxRowCountInsideTransaction);
+        }
+
+        // 2. Assert against database with raw SQL in a new scope
+        await using (var rawConn = new NpgsqlConnection(_fixture.ConnectionString))
+        {
+            await rawConn.OpenAsync();
+
+            // Invoice is still Draft with no number
+            await using (var cmd = rawConn.CreateCommand())
+            {
+                cmd.CommandText = "SELECT status, number FROM invoicing.invoices WHERE id = @id;";
+                cmd.Parameters.AddWithValue("@id", draftId);
+                await using var reader = await cmd.ExecuteReaderAsync();
+                Assert.True(await reader.ReadAsync());
+                Assert.Equal((short)InvoiceStatus.Draft, reader.GetInt16(0));
+                Assert.True(reader.IsDBNull(1));
+            }
+
+            // number_sequences has no consumed row
+            await using (var cmd = rawConn.CreateCommand())
+            {
+                cmd.CommandText = "SELECT last_value FROM invoicing.number_sequences WHERE tenant_id = @t AND series = 'FAC' AND fiscal_year = 2026;";
+                cmd.Parameters.AddWithValue("@t", tenantId.Value);
+                var val = await cmd.ExecuteScalarAsync();
+                Assert.True(val is null or DBNull);
+            }
+
+            // audit.audit_logs has no row for this invoice
+            await using (var cmd = rawConn.CreateCommand())
+            {
+                cmd.CommandText = "SELECT COUNT(*) FROM audit.audit_logs WHERE tenant_id = @t AND entity_id = @id;";
+                cmd.Parameters.AddWithValue("@t", tenantId.Value);
+                cmd.Parameters.AddWithValue("@id", draftId.ToString());
+                var count = Convert.ToInt64(await cmd.ExecuteScalarAsync(), System.Globalization.CultureInfo.InvariantCulture);
+                Assert.Equal(0, count);
+            }
+
+            // invoicing.outbox_messages has no row
+            await using (var cmd = rawConn.CreateCommand())
+            {
+                cmd.CommandText = "SELECT COUNT(*) FROM invoicing.outbox_messages WHERE payload::text LIKE @pattern;";
+                cmd.Parameters.AddWithValue("@pattern", $"%{draftId}%");
+                var count = Convert.ToInt64(await cmd.ExecuteScalarAsync(), System.Globalization.CultureInfo.InvariantCulture);
+                Assert.Equal(0, count);
+            }
+        }
+
+        // 3. Issue the same draft again through clean service: receives FAC-2026-000001 (no gap)
+        await using (var spClean = BuildServiceProvider(tenantId))
+        {
+            var service = spClean.GetRequiredService<IIssueInvoiceService>();
+            var res = await service.IssueInvoiceAsync(new IssueInvoiceCommand(tenantId.Value, draftId));
+            Assert.True(res.IsSuccess, res.Error);
+            Assert.Equal("FAC-2026-000001", res.InvoiceNumber);
+        }
+    }
+
+    private sealed class FaultyAuditDecorator : IAuditLogWriter
+    {
+        private readonly IAuditLogWriter _inner;
+        private readonly AuditDbContext _dbContext;
+
+        public long AuditRowCountInsideTransaction = -1;
+
+        public FaultyAuditDecorator(IAuditLogWriter inner, AuditDbContext dbContext)
+        {
+            _inner = inner;
+            _dbContext = dbContext;
+        }
+
+        public async Task WriteAsync(AuditEntry entry, CancellationToken cancellationToken = default)
+        {
+            await _inner.WriteAsync(entry, cancellationToken);
+
+            AuditRowCountInsideTransaction = await _dbContext.AuditLogs
+                .CountAsync(x => x.EntityId == entry.EntityId, cancellationToken);
+
+            throw new InvalidOperationException("Injected audit writer failure after executing real writer.");
+        }
+    }
+
+    private sealed class OutboxFailureSaveChangesInterceptor : SaveChangesInterceptor
+    {
+        public long ObservedOutboxRowCountInsideTransaction = -1;
+
+        public override async ValueTask<int> SavedChangesAsync(
+            SaveChangesCompletedEventData eventData,
+            int result,
+            CancellationToken cancellationToken = default)
+        {
+            if (eventData.Context is InvoicingDbContext dbContext)
+            {
+                var outboxEntry = dbContext.ChangeTracker.Entries<OutboxMessage>().FirstOrDefault(e => e.Entity is not null);
+                if (outboxEntry is not null)
+                {
+                    var conn = dbContext.Database.GetDbConnection();
+                    await using var cmd = conn.CreateCommand();
+                    cmd.Transaction = dbContext.Database.CurrentTransaction?.GetDbTransaction();
+                    cmd.CommandText = "SELECT COUNT(*) FROM invoicing.outbox_messages WHERE id = @id;";
+                    var p = cmd.CreateParameter();
+                    p.ParameterName = "@id";
+                    p.Value = outboxEntry.Entity.Id;
+                    cmd.Parameters.Add(p);
+
+                    ObservedOutboxRowCountInsideTransaction = Convert.ToInt64(
+                        await cmd.ExecuteScalarAsync(cancellationToken),
+                        System.Globalization.CultureInfo.InvariantCulture);
+
+                    throw new InvalidOperationException("Injected outbox SaveChanges failure after insert executed.");
+                }
+            }
+
+            return await base.SavedChangesAsync(eventData, result, cancellationToken);
         }
     }
 

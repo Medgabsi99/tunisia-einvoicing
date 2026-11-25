@@ -31,6 +31,29 @@ Signing may use a hardware token or remote service that is slow or unavailable (
 
 **Customer visibility [ASSUMPTION: design choice, not a legal rule].** An invoice that is Issued but not yet Registered is not shown to customers and no PDF is produced (ADR 0002, rule 4).
 
+### Failure Contract of IssueInvoiceService
+
+The issuance transaction explicitly distinguishes clean business failure results (returned without throwing) from operational or invariant violations (which abort the transaction, rollback, and throw):
+
+1. **Clean Failure Return (`IssueInvoiceResult(false, null, Error)`)**:
+   - The invoice does not exist or does not belong to the calling tenant (draft row not found under tenant query filter).
+   - The invoice is not in `Draft` state (e.g. already `Issued`, `Signed`, `Submitted`, etc.).
+   - Concurrency conflict on the draft row (`DbUpdateConcurrencyException`).
+   In these scenarios, the service rolls back the transaction using `CancellationToken.None` and returns the descriptive error message, consuming no sequence counter.
+
+2. **Exceptional Abort (Throws and Rolls Back)**:
+   - **Cross-tenant access violation**: The command's `TenantId` does not match the scoped `ITenantContext` (`InvalidOperationException`).
+   - **No active transaction**: Attempting to execute issuance or credit-note locking queries outside an active transaction (`InvalidOperationException`).
+   - **Credit-note reference invalid**:
+     - Credit note is missing original invoice number (`CreditNoteValidationException`).
+     - Original invoice does not exist for the tenant (`CreditNoteValidationException`).
+     - Original referenced document is a credit note, not an invoice (`CreditNoteValidationException`).
+     - Original invoice is in `Draft` or `Rejected` state (`CreditNoteValidationException`).
+     - Prospective credit note total exceeds the remaining creditable balance (`CreditNoteValidationException`).
+   - **Domain validation failures**: Missing supplier matricule fiscal, invalid customer details, line taxes inconsistent, or 999,999 annual numbering sequence overflow (`InvoiceValidationException`, `NumberSequenceOverflowException`).
+   - **Infrastructure / persistence failures**: Failure in writing append-only audit entry, failure in saving outbox message, or PostgreSQL trigger constraint rejection (`InvalidOperationException` / `PostgresException`).
+   In all exceptional scenarios, the transaction is rolled back via `RollbackAsync(CancellationToken.None)` to undo any state mutations and leave sequence counters untouched before rethrowing.
+
 ## Consequences
 
 **Positive**

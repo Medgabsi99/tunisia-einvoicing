@@ -52,24 +52,69 @@ internal sealed class IssueInvoiceService : IIssueInvoiceService
                 $"Cross-tenant access violation: Current tenant is '{_tenantContext.CurrentTenantId.Value}', command specifies '{command.TenantId}'.");
         }
 
+        // UnitOfWork uses IsolationLevel.ReadCommitted (PostgreSQL/Npgsql default for BeginTransactionAsync),
+        // which ensures row-level locks (SELECT ... FOR UPDATE) take effect immediately while allowing
+        // concurrent transactions to queue without serialization anomalies.
         await _unitOfWork.BeginTransactionAsync(cancellationToken);
 
         try
         {
-            // 1. Load draft invoice with tenant filter
+            var currentTx = _dbContext.Database.CurrentTransaction
+                ?? throw new InvalidOperationException("Cannot issue invoice outside an active transaction.");
+
+            var conn = _dbContext.Database.GetDbConnection();
+            if (conn.State != ConnectionState.Open)
+            {
+                await conn.OpenAsync(cancellationToken);
+            }
+
+            // 1. Lock the draft row in PostgreSQL (SELECT ... FOR UPDATE) before loading it
+            await using var lockDraftCmd = conn.CreateCommand();
+            lockDraftCmd.Transaction = currentTx.GetDbTransaction();
+            lockDraftCmd.CommandText = @"
+SELECT status
+FROM invoicing.invoices
+WHERE id = @invoiceId AND tenant_id = @tenantId
+FOR UPDATE;";
+
+            var pDraftId = lockDraftCmd.CreateParameter();
+            pDraftId.ParameterName = "@invoiceId";
+            pDraftId.Value = command.InvoiceId;
+            lockDraftCmd.Parameters.Add(pDraftId);
+
+            var pDraftTenant = lockDraftCmd.CreateParameter();
+            pDraftTenant.ParameterName = "@tenantId";
+            pDraftTenant.Value = command.TenantId;
+            lockDraftCmd.Parameters.Add(pDraftTenant);
+
+            var draftStatusObj = await lockDraftCmd.ExecuteScalarAsync(cancellationToken);
+            if (draftStatusObj is null or DBNull)
+            {
+                await _unitOfWork.RollbackAsync(CancellationToken.None);
+                return new IssueInvoiceResult(false, null, "Invoice not found or does not belong to the current tenant.");
+            }
+
+            var draftStatus = (InvoiceStatus)Convert.ToInt16(draftStatusObj, System.Globalization.CultureInfo.InvariantCulture);
+            if (draftStatus != InvoiceStatus.Draft)
+            {
+                await _unitOfWork.RollbackAsync(CancellationToken.None);
+                return new IssueInvoiceResult(false, null, $"Invoice is not in Draft state (current: {draftStatus}).");
+            }
+
+            // Load draft invoice aggregate with lines under tenant filter
             var invoice = await _dbContext.Invoices
                 .Include(i => i.Lines)
                 .FirstOrDefaultAsync(i => i.Id == new InvoiceId(command.InvoiceId), cancellationToken);
 
             if (invoice is null)
             {
-                await _unitOfWork.RollbackAsync(cancellationToken);
+                await _unitOfWork.RollbackAsync(CancellationToken.None);
                 return new IssueInvoiceResult(false, null, "Invoice not found or does not belong to the current tenant.");
             }
 
             if (invoice.Status != InvoiceStatus.Draft)
             {
-                await _unitOfWork.RollbackAsync(cancellationToken);
+                await _unitOfWork.RollbackAsync(CancellationToken.None);
                 return new IssueInvoiceResult(false, null, $"Invoice is not in Draft state (current: {invoice.Status}).");
             }
 
@@ -135,34 +180,38 @@ internal sealed class IssueInvoiceService : IIssueInvoiceService
 
             return new IssueInvoiceResult(true, invoiceNumber.Value, null);
         }
+        // Defence in depth: row lock (SELECT ... FOR UPDATE) normally prevents concurrency conflicts.
+        catch (DbUpdateConcurrencyException)
+        {
+            await _unitOfWork.RollbackAsync(CancellationToken.None);
+            return new IssueInvoiceResult(false, null, "Invoice was concurrently modified.");
+        }
         catch
         {
-            await _unitOfWork.RollbackAsync(cancellationToken);
+            await _unitOfWork.RollbackAsync(CancellationToken.None);
             throw;
         }
     }
 
-    private async Task ValidateCreditNoteCumulativeAmountAsync(
+    internal async Task ValidateCreditNoteCumulativeAmountAsync(
         Invoice creditNote,
         CancellationToken cancellationToken)
     {
+        var currentTx = _dbContext.Database.CurrentTransaction
+            ?? throw new InvalidOperationException("Cannot execute credit note validation outside an active transaction.");
+
         var conn = _dbContext.Database.GetDbConnection();
         if (conn.State != ConnectionState.Open)
         {
             await conn.OpenAsync(cancellationToken);
         }
 
-        var currentTx = _dbContext.Database.CurrentTransaction;
-
-        // A. Lock original invoice row (SELECT ... FOR UPDATE)
+        // A. Lock original invoice row (SELECT ... FOR UPDATE) and verify kind & status
         await using var lockCmd = conn.CreateCommand();
-        if (currentTx is not null)
-        {
-            lockCmd.Transaction = currentTx.GetDbTransaction();
-        }
+        lockCmd.Transaction = currentTx.GetDbTransaction();
 
         lockCmd.CommandText = @"
-SELECT total_payable
+SELECT kind, status, total_payable
 FROM invoicing.invoices
 WHERE tenant_id = @tenantId AND number = @originalNumber
 FOR UPDATE;";
@@ -177,30 +226,44 @@ FOR UPDATE;";
         pOrigNum1.Value = creditNote.OriginalInvoiceNumber!.Value;
         lockCmd.Parameters.Add(pOrigNum1);
 
-        var originalTotalObj = await lockCmd.ExecuteScalarAsync(cancellationToken);
-        if (originalTotalObj is null or DBNull)
+        decimal originalInvoiceTotal;
+        await using (var reader = await lockCmd.ExecuteReaderAsync(cancellationToken))
         {
-            throw new CreditNoteValidationException(
-                $"Original invoice '{creditNote.OriginalInvoiceNumber.Value}' was not found for tenant '{creditNote.TenantId.Value}'.");
-        }
+            if (!await reader.ReadAsync(cancellationToken))
+            {
+                throw new CreditNoteValidationException(
+                    $"Original invoice '{creditNote.OriginalInvoiceNumber.Value}' was not found for tenant '{creditNote.TenantId.Value}'.");
+            }
 
-        var originalInvoiceTotal = Convert.ToDecimal(originalTotalObj, System.Globalization.CultureInfo.InvariantCulture);
+            var kind = (DocumentKind)reader.GetInt16(reader.GetOrdinal("kind"));
+            var status = (InvoiceStatus)reader.GetInt16(reader.GetOrdinal("status"));
+            originalInvoiceTotal = reader.GetDecimal(reader.GetOrdinal("total_payable"));
+
+            if (kind != DocumentKind.Invoice)
+            {
+                throw new CreditNoteValidationException(
+                    $"Original document '{creditNote.OriginalInvoiceNumber.Value}' is a credit note, not an invoice.");
+            }
+
+            if (status is InvoiceStatus.Draft or InvoiceStatus.Rejected)
+            {
+                throw new CreditNoteValidationException(
+                    $"Original invoice '{creditNote.OriginalInvoiceNumber.Value}' is in Draft/Rejected state (current status: {status}).");
+            }
+        }
 
         // B. Sum already-issued credit notes for this original invoice
-        // [ASSUMPTION A15]: Total payable (incl. tax and stamp) is the basis; rejected credit notes (status=6) do not consume balance [OPEN question 5].
+        // [ASSUMPTION A26]: Total payable (incl. tax and stamp) is the basis; rejected credit notes (status=6) do not consume balance [OPEN question 7].
         await using var sumCmd = conn.CreateCommand();
-        if (currentTx is not null)
-        {
-            sumCmd.Transaction = currentTx.GetDbTransaction();
-        }
+        sumCmd.Transaction = currentTx.GetDbTransaction();
 
         sumCmd.CommandText = @"
 SELECT COALESCE(SUM(total_payable), 0)
 FROM invoicing.invoices
 WHERE tenant_id = @tenantId
   AND original_invoice_number = @originalNumber
-  AND kind = 2
-  AND status IN (2, 3, 4, 5);";
+  AND kind = @creditNoteKind
+  AND status IN (@statusIssued, @statusSigned, @statusSubmitted, @statusRegistered);";
 
         var pTenant2 = sumCmd.CreateParameter();
         pTenant2.ParameterName = "@tenantId";
@@ -211,6 +274,31 @@ WHERE tenant_id = @tenantId
         pOrigNum2.ParameterName = "@originalNumber";
         pOrigNum2.Value = creditNote.OriginalInvoiceNumber.Value;
         sumCmd.Parameters.Add(pOrigNum2);
+
+        var pKind = sumCmd.CreateParameter();
+        pKind.ParameterName = "@creditNoteKind";
+        pKind.Value = (short)DocumentKind.CreditNote;
+        sumCmd.Parameters.Add(pKind);
+
+        var pStatusIssued = sumCmd.CreateParameter();
+        pStatusIssued.ParameterName = "@statusIssued";
+        pStatusIssued.Value = (short)InvoiceStatus.Issued;
+        sumCmd.Parameters.Add(pStatusIssued);
+
+        var pStatusSigned = sumCmd.CreateParameter();
+        pStatusSigned.ParameterName = "@statusSigned";
+        pStatusSigned.Value = (short)InvoiceStatus.Signed;
+        sumCmd.Parameters.Add(pStatusSigned);
+
+        var pStatusSubmitted = sumCmd.CreateParameter();
+        pStatusSubmitted.ParameterName = "@statusSubmitted";
+        pStatusSubmitted.Value = (short)InvoiceStatus.Submitted;
+        sumCmd.Parameters.Add(pStatusSubmitted);
+
+        var pStatusRegistered = sumCmd.CreateParameter();
+        pStatusRegistered.ParameterName = "@statusRegistered";
+        pStatusRegistered.Value = (short)InvoiceStatus.Registered;
+        sumCmd.Parameters.Add(pStatusRegistered);
 
         var previouslyCreditedObj = await sumCmd.ExecuteScalarAsync(cancellationToken);
         var previouslyCreditedTotal = Convert.ToDecimal(previouslyCreditedObj, System.Globalization.CultureInfo.InvariantCulture);
