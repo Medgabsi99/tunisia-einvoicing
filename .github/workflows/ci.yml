@@ -6,14 +6,23 @@ on:
   pull_request:
     branches: [ "main" ]
 
-# Explicit least-privilege permissions at the workflow level
 permissions:
   contents: read
 
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  DOTNET_CLI_UI_LANGUAGE: en
+  DOTNET_NOLOGO: true
+  DOTNET_CLI_TELEMETRY_OPTOUT: true
+
 jobs:
   build-and-test:
-    name: Build, Test, Verify & Scan
+    name: Build, Verify, Test & Scan
     runs-on: ubuntu-latest
+    timeout-minutes: 20
 
     steps:
       - name: Checkout Code
@@ -27,27 +36,66 @@ jobs:
       - name: Restore Dependencies
         run: dotnet restore TunisiaEInvoicing.sln
 
-      - name: Build Solution
-        run: dotnet build TunisiaEInvoicing.sln --no-restore --configuration Release
-
-      - name: Run Architecture & Unit Tests
-        run: dotnet test TunisiaEInvoicing.sln --no-build --configuration Release --verbosity normal --logger "trx;LogFileName=test-results.trx"
-
       - name: Check Formatting (dotnet format)
         run: dotnet format TunisiaEInvoicing.sln --verify-no-changes --no-restore
 
       - name: Scan Vulnerable Packages
         shell: bash
         run: |
-          echo "Scanning dependencies for known security vulnerabilities..."
-          # Note: The grep pattern matches the standard English output of 'dotnet list package --vulnerable'.
-          # On non-English environments or localized SDKs, ensure LANG=en_US.UTF-8 or DOTNET_CLI_UI_LANGUAGE=en.
-          REPORT=$(dotnet list package --vulnerable --include-transitive)
+          REPORT=$(dotnet list TunisiaEInvoicing.sln package --vulnerable --include-transitive)
           echo "$REPORT"
           if echo "$REPORT" | grep -Ei "has the following vulnerable packages|has vulnerable packages"; then
             echo "::error::Vulnerable NuGet packages detected in the dependency graph!"
             exit 1
           fi
+          if ! echo "$REPORT" | grep -qi "has no vulnerable packages"; then
+            echo "::error::Vulnerability scan produced no usable result (restore or network failure?)."
+            exit 1
+          fi
 
-      - name: Build Docker Container
+      - name: Build Solution
+        run: dotnet build TunisiaEInvoicing.sln --no-restore --configuration Release
+
+      - name: Run Architecture, Unit & Integration Tests (Testcontainers needs Docker)
+        run: dotnet test TunisiaEInvoicing.sln --no-build --configuration Release --verbosity normal --logger "trx;LogFileName=test-results.trx"
+
+      - name: Upload Test Results
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: test-results
+          path: "**/TestResults/*.trx"
+          if-no-files-found: warn
+
+      - name: Build Docker Image
         run: docker build -f docker/Dockerfile -t tunisia-einvoicing-api:ci .
+
+      - name: Compose Smoke Test (migrations on empty database)
+        shell: bash
+        env:
+          CI_DB_PASSWORD: ci-only-throwaway-password
+        run: |
+          cp .env.example docker/.env
+          sed -i "s/^POSTGRES_PASSWORD=.*/POSTGRES_PASSWORD=${CI_DB_PASSWORD}/" docker/.env
+          sed -i "s/^APPLY_MIGRATIONS=.*/APPLY_MIGRATIONS=true/" docker/.env
+          grep -E "^(POSTGRES_PASSWORD|APPLY_MIGRATIONS)=" docker/.env | sed 's/PASSWORD=.*/PASSWORD=***/'
+
+          docker compose -f docker/docker-compose.yml up --build -d
+
+          healthy=0
+          for i in $(seq 1 30); do
+            if [ "$(curl -s http://localhost:8080/health/ready)" = "Healthy" ]; then
+              healthy=1; echo "Ready after ${i} attempts"; break
+            fi
+            sleep 2
+          done
+
+          tables=$(docker compose -f docker/docker-compose.yml exec -T db psql -U postgres -d tunisia_einvoicing -tA -c \
+            "SELECT to_regclass('invoicing.invoices') IS NOT NULL AND to_regclass('taxation.vat_rates') IS NOT NULL AND to_regclass('audit.audit_logs') IS NOT NULL")
+          echo "Migrated tables present: ${tables}"
+
+          docker compose -f docker/docker-compose.yml logs api | tail -50
+          docker compose -f docker/docker-compose.yml down -v
+
+          [ "${healthy}" = "1" ] || { echo "::error::API never became healthy"; exit 1; }
+          [ "${tables}" = "t" ] || { echo "::error::Migrations did not create the expected tables"; exit 1; }
