@@ -7,6 +7,7 @@
   <ItemGroup>
     <InternalsVisibleTo Include="TunisiaEInvoicing.Invoicing.UnitTests" />
     <InternalsVisibleTo Include="TunisiaEInvoicing.Invoicing.IntegrationTests" />
+    <InternalsVisibleTo Include="TunisiaEInvoicing.Api.IntegrationTests" />
   </ItemGroup>
 
   <ItemGroup>

@@ -264,6 +264,18 @@ public sealed class IdentityIntegrationTests
             Assert.Equal(5, user.FailedAttemptCount);
             Assert.NotNull(user.LockoutEnd);
             Assert.True(Math.Abs((user.LockoutEnd.Value - clock.UtcNow.AddMinutes(15)).TotalMilliseconds) < 100);
+
+            var auditDb = scope.ServiceProvider.GetRequiredService<AuditDbContext>();
+            var failedAudits = await auditDb.AuditLogs
+                .Where(a => a.TenantId == tenantId.Value && a.EntityId == user.Id.ToString() && a.Action == "UserLoginFailed")
+                .ToListAsync();
+            Assert.Equal(5, failedAudits.Count);
+            Assert.All(failedAudits, audit =>
+            {
+                Assert.NotNull(audit.Details);
+                Assert.Contains(user.Id.ToString(), audit.Details, StringComparison.OrdinalIgnoreCase);
+                Assert.DoesNotContain(email, audit.Details, StringComparison.OrdinalIgnoreCase);
+            });
         }
 
         // 3. 6th attempt with CORRECT password fails because account is locked out
@@ -358,6 +370,9 @@ public sealed class IdentityIntegrationTests
             Assert.NotNull(auditLog);
             Assert.Equal("User", auditLog.EntityType);
             Assert.Equal(result.User.Id.ToString(), auditLog.EntityId);
+            Assert.NotNull(auditLog.Details);
+            Assert.Contains(result.User.Id.ToString(), auditLog.Details, StringComparison.OrdinalIgnoreCase);
+            Assert.DoesNotContain(email, auditLog.Details, StringComparison.OrdinalIgnoreCase);
         }
     }
 

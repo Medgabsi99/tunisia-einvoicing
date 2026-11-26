@@ -70,15 +70,18 @@ jobs:
       - name: Build Docker Image
         run: docker build -f docker/Dockerfile -t tunisia-einvoicing-api:ci .
 
-      - name: Compose Smoke Test (migrations on empty database)
+      - name: Compose Smoke Test (migrations, dev user seed & auth verification)
         shell: bash
         env:
           CI_DB_PASSWORD: ci-only-throwaway-password
+          CI_DEV_SEED_PASSWORD: CiOnly-Throwaway-Password-2026!
         run: |
           cp .env.example docker/.env
           sed -i "s/^POSTGRES_PASSWORD=.*/POSTGRES_PASSWORD=${CI_DB_PASSWORD}/" docker/.env
           sed -i "s/^APPLY_MIGRATIONS=.*/APPLY_MIGRATIONS=true/" docker/.env
-          grep -E "^(POSTGRES_PASSWORD|APPLY_MIGRATIONS)=" docker/.env | sed 's/PASSWORD=.*/PASSWORD=***/'
+          sed -i "s/^SEED_DEV_USERS=.*/SEED_DEV_USERS=true/" docker/.env
+          sed -i "s/^DEV_SEED_PASSWORD=.*/DEV_SEED_PASSWORD=${CI_DEV_SEED_PASSWORD}/" docker/.env
+          grep -E "^(POSTGRES_PASSWORD|APPLY_MIGRATIONS|SEED_DEV_USERS|DEV_SEED_PASSWORD)=" docker/.env | sed 's/PASSWORD=.*/PASSWORD=***/'
 
           docker compose -f docker/docker-compose.yml up --build -d
 
@@ -94,8 +97,30 @@ jobs:
             "SELECT to_regclass('invoicing.invoices') IS NOT NULL AND to_regclass('taxation.vat_rates') IS NOT NULL AND to_regclass('audit.audit_logs') IS NOT NULL AND to_regclass('identity.users') IS NOT NULL")
           echo "Migrated tables present: ${tables}"
 
+          unauth_code=$(curl -s -o /dev/null -w "%{http_code}" http://localhost:8080/api/v1/auth/me)
+          echo "Unauthenticated /api/v1/auth/me HTTP status: ${unauth_code}"
+
+          token=$(curl -sf -X POST http://localhost:8080/api/v1/auth/login \
+            -H "Content-Type: application/json" \
+            -d "{\"email\":\"admin@tunisia-einvoicing.local\",\"password\":\"${CI_DEV_SEED_PASSWORD}\"}" \
+            | python3 -c "import sys, json; print(json.load(sys.stdin)['accessToken'])") || token=""
+
+          auth_me_code=$(curl -s -o /dev/null -w "%{http_code}" \
+            -H "Authorization: Bearer ${token}" \
+            http://localhost:8080/api/v1/auth/me)
+          echo "Authenticated /api/v1/auth/me HTTP status: ${auth_me_code}"
+
+          perm_code=$(curl -s -o /dev/null -w "%{http_code}" \
+            -H "Authorization: Bearer ${token}" \
+            http://localhost:8080/api/v1/verification/permissions/user-manage)
+          echo "Authenticated /api/v1/verification/permissions/user-manage HTTP status: ${perm_code}"
+
           docker compose -f docker/docker-compose.yml logs api | tail -50
           docker compose -f docker/docker-compose.yml down -v
 
           [ "${healthy}" = "1" ] || { echo "::error::API never became healthy"; exit 1; }
           [ "${tables}" = "t" ] || { echo "::error::Migrations did not create the expected tables"; exit 1; }
+          [ "${unauth_code}" = "401" ] || { echo "::error::Unauthenticated call expected 401 but got ${unauth_code}"; exit 1; }
+          [ -n "${token}" ] || { echo "::error::Failed to obtain JWT access token from seeded dev admin"; exit 1; }
+          [ "${auth_me_code}" = "200" ] || { echo "::error::Authenticated /api/v1/auth/me expected 200 but got ${auth_me_code}"; exit 1; }
+          [ "${perm_code}" = "200" ] || { echo "::error::Authenticated verification endpoint expected 200 but got ${perm_code}"; exit 1; }

@@ -7,6 +7,11 @@
   <ItemGroup>
     <InternalsVisibleTo Include="TunisiaEInvoicing.Identity.UnitTests" />
     <InternalsVisibleTo Include="TunisiaEInvoicing.Identity.IntegrationTests" />
+    <InternalsVisibleTo Include="TunisiaEInvoicing.Api.IntegrationTests" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <FrameworkReference Include="Microsoft.AspNetCore.App" />
   </ItemGroup>
 
   <ItemGroup>

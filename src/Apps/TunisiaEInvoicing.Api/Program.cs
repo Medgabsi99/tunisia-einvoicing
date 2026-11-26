@@ -1,4 +1,11 @@
 using System.Globalization;
+using System.Threading.RateLimiting;
+using Microsoft.AspNetCore.Authentication.JwtBearer;
+using Microsoft.AspNetCore.Authorization;
+using Microsoft.AspNetCore.Builder;
+using Microsoft.AspNetCore.Http;
+using Microsoft.AspNetCore.Mvc;
+using Microsoft.AspNetCore.RateLimiting;
 using Serilog;
 using Serilog.Events;
 using TunisiaEInvoicing.Api.Endpoints;
@@ -7,6 +14,7 @@ using TunisiaEInvoicing.Infrastructure.Shared;
 using TunisiaEInvoicing.Modules.Audit;
 using TunisiaEInvoicing.Modules.Compliance.Teif;
 using TunisiaEInvoicing.Modules.Identity;
+using TunisiaEInvoicing.Modules.Identity.Contracts;
 using TunisiaEInvoicing.Modules.Invoicing;
 using TunisiaEInvoicing.Modules.Submission;
 using TunisiaEInvoicing.Modules.Taxation;
@@ -18,11 +26,14 @@ Log.Logger = new LoggerConfiguration()
     .WriteTo.Console(
         outputTemplate: "[{Timestamp:HH:mm:ss} {Level:u3}] {Message:lj} {Properties:j}{NewLine}{Exception}",
         formatProvider: CultureInfo.InvariantCulture)
-    .CreateBootstrapLogger();
+    .CreateLogger();
 
 try
 {
     var builder = WebApplication.CreateBuilder(args);
+
+    // Kestrel hardening: eliminate Server header (ADR 0005)
+    builder.WebHost.ConfigureKestrel(options => options.AddServerHeader = false);
 
     builder.Host.UseSerilog((context, services, configuration) => configuration
         .ReadFrom.Configuration(context.Configuration)
@@ -31,9 +42,11 @@ try
         .Enrich.With<SensitiveDataEnricher>()
         .WriteTo.Console(
             outputTemplate: "[{Timestamp:HH:mm:ss} {Level:u3}] {Message:lj} {Properties:j}{NewLine}{Exception}",
-            formatProvider: CultureInfo.InvariantCulture));
+            formatProvider: CultureInfo.InvariantCulture),
+        preserveStaticLogger: true);
 
     builder.Services.AddOpenApi();
+    builder.Services.AddProblemDetails();
 
     var connectionString = builder.Configuration.GetConnectionString("DefaultConnection");
 
@@ -54,11 +67,6 @@ try
         builder.Services.AddInfrastructureShared(connectionString);
     }
 
-    if (builder.Environment.IsDevelopment())
-    {
-        builder.Services.AddScoped<ITenantContext, DevTenantContext>();
-    }
-
     // Register modular monolith bounded contexts (ADR 0001)
     builder.Services.AddInvoicingModule();
     builder.Services.AddTaxationModule(builder.Configuration);
@@ -67,7 +75,117 @@ try
     builder.Services.AddAuditModule(builder.Configuration);
     builder.Services.AddIdentityModule(builder.Configuration);
 
+    // Authentication: JwtBearer configured strictly from Identity module (ADR 0005)
+    builder.Services.AddAuthentication(JwtBearerDefaults.AuthenticationScheme)
+        .AddJwtBearer();
+
+    // Authorization: Default-deny fallback policy + fine-grained permission policies
+    builder.Services.AddAuthorization(options =>
+    {
+        options.FallbackPolicy = new AuthorizationPolicyBuilder()
+            .RequireAuthenticatedUser()
+            .Build();
+
+        options.AddPolicy("invoice:create", policy =>
+            policy.RequireRole("Admin", "Accountant"));
+
+        options.AddPolicy("invoice:issue", policy =>
+            policy.RequireRole("Admin", "Accountant"));
+
+        options.AddPolicy("invoice:read", policy =>
+            policy.RequireRole("Admin", "Accountant", "Auditor"));
+
+        options.AddPolicy("audit:read", policy =>
+            policy.RequireRole("Admin", "Auditor"));
+
+        options.AddPolicy("user:manage", policy =>
+            policy.RequireRole("Admin"));
+    });
+
+    // Rate Limiting on login endpoint: sliding window + concurrency limit per IP (ADR 0005, A30, A31)
+    builder.Services.AddRateLimiter(options =>
+    {
+        options.RejectionStatusCode = StatusCodes.Status429TooManyRequests;
+        options.OnRejected = async (context, token) =>
+        {
+            context.HttpContext.Response.StatusCode = StatusCodes.Status429TooManyRequests;
+            context.HttpContext.Response.ContentType = "application/problem+json";
+
+            var retryAfterSeconds = 60;
+            if (context.Lease.TryGetMetadata(MetadataName.RetryAfter, out var retryAfterSpan))
+            {
+                retryAfterSeconds = Math.Max(1, (int)retryAfterSpan.TotalSeconds);
+            }
+            context.HttpContext.Response.Headers.RetryAfter = retryAfterSeconds.ToString(CultureInfo.InvariantCulture);
+
+            var problem = new ProblemDetails
+            {
+                Status = StatusCodes.Status429TooManyRequests,
+                Title = "Too Many Requests",
+                Detail = "Rate limit exceeded. Too many login attempts. Please try again later.",
+                Instance = context.HttpContext.Request.Path,
+                Type = "https://tools.ietf.org/html/rfc6585#section-4"
+            };
+
+            await context.HttpContext.Response.WriteAsync(
+                System.Text.Json.JsonSerializer.Serialize(problem),
+                cancellationToken: token);
+        };
+
+        options.AddPolicy("LoginPolicy", httpContext =>
+        {
+            var ip = httpContext.Connection.RemoteIpAddress?.ToString() ?? "unknown";
+
+            return RateLimitPartition.Get(ip, _ => new TunisiaEInvoicing.Api.Security.CompositeRateLimiter(
+                new SlidingWindowRateLimiter(new SlidingWindowRateLimiterOptions
+                {
+                    PermitLimit = 10,
+                    Window = TimeSpan.FromMinutes(1),
+                    SegmentsPerWindow = 6,
+                    QueueLimit = 0
+                }),
+                new ConcurrencyLimiter(new ConcurrencyLimiterOptions
+                {
+                    PermitLimit = 3,
+                    QueueLimit = 0
+                })));
+        });
+    });
+
+    builder.Services.AddHsts(options =>
+    {
+        options.Preload = true;
+        options.IncludeSubDomains = true;
+        options.MaxAge = TimeSpan.FromDays(365);
+    });
+
+    // Configure HTTPS redirection port only when an HTTPS endpoint/port is actually configured.
+    // Eliminates "Failed to determine the https port for redirect" warning on HTTP-only hosts
+    // (e.g. HTTP 8080 container behind TLS proxy) without disabling redirects where HTTPS is active.
+    var httpsPortString = builder.Configuration["ASPNETCORE_HTTPS_PORT"]
+        ?? Environment.GetEnvironmentVariable("ASPNETCORE_HTTPS_PORT")
+        ?? (builder.Configuration["HTTPS_PORTS"] ?? Environment.GetEnvironmentVariable("HTTPS_PORTS"))
+            ?.Split(';', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
+            .FirstOrDefault();
+
+    var urlsString = builder.Configuration["ASPNETCORE_URLS"]
+        ?? Environment.GetEnvironmentVariable("ASPNETCORE_URLS")
+        ?? string.Empty;
+    var hasHttpsUrl = urlsString.Contains("https://", StringComparison.OrdinalIgnoreCase);
+
+    var hasExplicitHttpsPort = int.TryParse(httpsPortString, NumberStyles.Integer, CultureInfo.InvariantCulture, out var httpsPort)
+        && httpsPort > 0;
+    if (hasExplicitHttpsPort)
+    {
+        builder.Services.AddHttpsRedirection(options => options.HttpsPort = httpsPort);
+    }
+
     var app = builder.Build();
+
+    // Fail-fast on startup: validate JWT signing key material before serving requests (ADR 0005).
+    // Throws InvalidOperationException outside Development/Testing when Identity:Jwt:PrivateKeyPem is missing,
+    // and logs an ephemeral-key warning when Development/Testing falls back to an in-memory key.
+    _ = app.Services.GetRequiredService<ITokenService>();
 
     // Opt-in automatic migration execution in Development
     if (app.Environment.IsDevelopment() && string.Equals(app.Configuration["APPLY_MIGRATIONS"], "true", StringComparison.OrdinalIgnoreCase))
@@ -97,39 +215,75 @@ try
             ex != null || httpContext.Response.StatusCode >= 500 ? LogEventLevel.Error : LogEventLevel.Information;
     });
 
+    // Security headers middleware (ADR 0005)
+    app.Use(async (context, next) =>
+    {
+        context.Response.Headers["X-Content-Type-Options"] = "nosniff";
+        context.Response.Headers["X-Frame-Options"] = "DENY";
+        context.Response.Headers["Referrer-Policy"] = "strict-origin-when-cross-origin";
+        context.Response.Headers["Content-Security-Policy"] = "default-src 'none'; frame-ancestors 'none'";
+        await next();
+    });
+
+    app.UseExceptionHandler(exceptionHandlerApp =>
+    {
+        exceptionHandlerApp.Run(async context =>
+        {
+            context.Response.StatusCode = StatusCodes.Status500InternalServerError;
+            context.Response.ContentType = "application/problem+json";
+
+            var problem = new ProblemDetails
+            {
+                Type = "https://tools.ietf.org/html/rfc9110#section-15.6.1",
+                Status = StatusCodes.Status500InternalServerError,
+                Title = "Internal Server Error",
+                Detail = "An unexpected error occurred.",
+                Instance = context.Request.Path
+            };
+
+            await context.Response.WriteAsync(
+                System.Text.Json.JsonSerializer.Serialize(problem),
+                context.RequestAborted);
+        });
+    });
+
+    if (!app.Environment.IsDevelopment())
+    {
+        app.UseHsts();
+    }
+
+    if (hasExplicitHttpsPort || hasHttpsUrl)
+    {
+        app.UseHttpsRedirection();
+    }
+
+    app.UseRateLimiter();
+    app.UseAuthentication();
+    app.UseAuthorization();
+
     if (app.Environment.IsDevelopment())
     {
         app.MapOpenApi();
-    }
-
-    // Only enable HTTPS redirection when not running in a container without HTTPS,
-    // or when an explicit HTTPS port is configured.
-    // Containerized deployments typically terminate TLS at the reverse proxy/ingress and listen on HTTP 8080.
-    var isRunningInContainer = string.Equals(
-        Environment.GetEnvironmentVariable("DOTNET_RUNNING_IN_CONTAINER"),
-        "true",
-        StringComparison.OrdinalIgnoreCase);
-
-    var hasHttpsPortConfigured = !string.IsNullOrWhiteSpace(Environment.GetEnvironmentVariable("ASPNETCORE_HTTPS_PORT")) ||
-                                 !string.IsNullOrWhiteSpace(Environment.GetEnvironmentVariable("HTTPS_PORTS"));
-
-    if (!isRunningInContainer || hasHttpsPortConfigured)
-    {
-        app.UseHttpsRedirection();
     }
 
     // Health check endpoints: /health/live (liveness), /health/ready (readiness), /health (detailed)
     app.MapHealthChecks("/health/live", new Microsoft.AspNetCore.Diagnostics.HealthChecks.HealthCheckOptions
     {
         Predicate = _ => false
-    });
+    }).AllowAnonymous();
+
     app.MapHealthChecks("/health/ready", new Microsoft.AspNetCore.Diagnostics.HealthChecks.HealthCheckOptions
     {
         Predicate = check => check.Tags.Contains("ready")
-    });
-    app.MapHealthChecks("/health");
+    }).AllowAnonymous();
+
+    app.MapHealthChecks("/health").AllowAnonymous();
 
     app.MapAuthEndpoints();
+    if (app.Environment.IsDevelopment() || app.Environment.IsEnvironment("Testing"))
+    {
+        app.MapVerificationEndpoints();
+    }
 
     app.MapGet("/", (ISystemClock clock) => Results.Ok(new
     {
@@ -137,7 +291,7 @@ try
         Status = "Operational",
         Environment = app.Environment.EnvironmentName,
         TimestampUtc = clock.UtcNow
-    }));
+    })).AllowAnonymous();
 
     app.Run();
 }

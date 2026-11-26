@@ -71,5 +71,10 @@ internal sealed class User
         PasswordHash = newPasswordHash;
     }
 
+    public void Deactivate()
+    {
+        IsActive = false;
+    }
+
     public UserDto ToDto() => new(Id, TenantId.Value, Email, Role, IsActive, CreatedAt);
 }

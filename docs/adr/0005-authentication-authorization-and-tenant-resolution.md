@@ -1,7 +1,7 @@
 # ADR 0005: Authentication, authorization and tenant resolution
 
 ## Status
-Accepted (2026-11-25: Phase 4 Part A)
+Accepted (2026-11-25: Phase 4 Part A; 2026-11-26: Phase 4 Part B Amendment)
 
 ## Context
 Phases 0-3 established a modular monolith with domain invariants, multi-schema persistence (`invoicing`, `taxation`, `audit`), gapless numbering, transactional outbox, and append-only auditing. However, until Phase 4:
@@ -83,10 +83,10 @@ Tunisian legislation (Code TVA art. 18 § II ter; decree 2016-1066) defines requ
   - All types are `internal` except `IdentityModuleExtensions` (ADR 0001 Rule 4).
   - Modules never reference the API host (ADR 0001 Rule 3).
 - **`TunisiaEInvoicing.Api`**:
-  - Registers JWT Bearer authentication, configures authorization policies, and exposes HTTP endpoints (e.g., `POST /api/v1/auth/login`) (authentication middleware and policies: Part B; only the login endpoint exists in Part A).
+  - Registers JWT Bearer authentication, configures authorization policies and login rate limiting, applies security headers, and exposes HTTP endpoints (`POST /api/v1/auth/login`, `GET /api/v1/auth/me`, and `/api/v1/verification/*`).
 - **Tenant Context Resolution (`ITenantContext`)**:
-  - In `Infrastructure.Shared`, `ClaimsTenantContext` extracts `tenant_id` from `IHttpContextAccessor.HttpContext.User` (implemented in Part B).
-  - `DevTenantContext` is restricted to `Development` environments and disabled when an authenticated principal is present (implemented in Part B).
+  - In `Infrastructure.Shared`, `ClaimsTenantContext` extracts `tenant_id` exclusively from `IHttpContextAccessor.HttpContext.User`.
+  - Development fallback to `DevTenantContext.DefaultTenantId` applies **only** when `_environment.IsDevelopment()` and the request is unauthenticated; any authenticated principal disables fallback immediately. Non-Development environments throw `InvalidOperationException` when unauthenticated (fail-closed).
 - **Tenant Query Filter & Login Bypass (ADR 0001 Rule 5)**:
   - `identity.users` has an EF Core global query filter (`u => u.TenantId == _tenantContext.CurrentTenantId`).
   - During login, the user is unauthenticated, so the tenant is not yet established.
@@ -105,8 +105,8 @@ Tunisian legislation (Code TVA art. 18 § II ter; decree 2016-1066) defines requ
   - The failure counter is not reset when the lockout expires. The first failed attempt after expiry therefore re-locks the account for another 15 minutes; only a successful login resets the counter.
 - **Lockout-DoS Trade-off**:
   - Because 5 consecutive failed attempts lock the account for 15 minutes, an attacker who knows or discovers a valid user's email address can intentionally submit 5 invalid passwords every 15 minutes to persistently lock out a legitimate user.
-  - This is an accepted trade-off in Part A to prioritize brute-force password resistance over availability.
-  - Mitigation via IP-based and endpoint rate limiting (preventing the attacker from issuing automated repeated bursts) will be implemented in Part B.
+  - This is an accepted trade-off to prioritize brute-force password resistance over availability.
+  - In Part B, per-IP sliding-window (10 req/min) and concurrency (3 concurrent) limits are applied via `CompositeRateLimiter`. This reduces automated burst and parallel lockout-DoS risk, **but does not remove it**: counters are stored in-process (single instance), shared NAT/proxy IPs are pooled together, and low-and-slow (e.g. 5 attempts per 15 min) or distributed multi-IP attackers knowing a valid email can still trigger lockouts.
 - **Password Policy**: Minimum 8 characters, maximum 128 characters; must contain at least one uppercase letter, one lowercase letter, one digit, and one non-alphanumeric character. Validated via `PasswordPolicy` domain class and enforced by seeder.
 - **Password Hashing**: Utilizes `Microsoft.AspNetCore.Identity.PasswordHasher<User>` implementing ASP.NET Core Identity's documented V3 format:
   - Format marker byte `0x01` (V3 format).
@@ -139,11 +139,54 @@ Tunisian legislation (Code TVA art. 18 § II ter; decree 2016-1066) defines requ
 - Fully self-contained authentication and authorization system capable of running in CI, Docker Compose, and offline developer environments.
 - Asymmetric RS256 prevents token forgery across architectural boundaries.
 - Strict tenant isolation enforced from the cryptographically validated token claim down to EF global query filters.
-- Mitigations against brute-force attacks, timing analysis and user enumeration (hashing parity, atomic lockout, generic errors); rate limiting follows in Part B.
+- Mitigations against brute-force attacks, timing analysis and user enumeration (hashing parity, atomic lockout, generic errors, plus per-IP sliding-window and concurrency rate limiting on login via `CompositeRateLimiter`).
 - Full compliance with ADR 0001 architecture rules and modular boundaries.
 
 ### Negative & Trade-offs
 - The application owns user credential tables and password hashing operations, requiring maintenance of lockout states and migration scripts.
 - Absence of refresh tokens in Phase 4 requires users to re-login every 15 minutes; refresh tokens will be evaluated in future phases.
 - Single-tenant user association limits cross-tenant administrative delegation without re-authenticating under separate accounts.
-- Account lockout policy introduces a temporary denial-of-service vector against known accounts until rate limiting is introduced in Part B.
+- Account lockout policy introduces a temporary denial-of-service vector against known accounts; per-IP rate limiting in `CompositeRateLimiter` (10 req/min sliding window + 3 concurrent in-flight) reduces burst/parallel abuse, **but does not remove the risk** due to in-process per-instance state, shared IPs behind NAT/proxies, slow-rate attempts, and distributed attackers.
+
+---
+
+## Amendment: Phase 4 Part B (2026-11-26)
+
+### 9. Single Source of Truth for Token Validation
+- **Decision**: Rather than duplicating `TokenValidationParameters` in `TunisiaEInvoicing.Api` or building a custom `AuthenticationHandler` around `ITokenService.ValidateTokenToPrincipalAsync`, the Identity module registers `ConfigureJwtBearerOptions : IConfigureNamedOptions<JwtBearerOptions>` which populates `JwtBearerOptions.TokenValidationParameters` directly from `TokenService.CreateValidationParameters()`.
+- **Trade-offs**:
+  - *Option A (Custom `AuthenticationHandler` delegating to `ITokenService.ValidateTokenToPrincipalAsync`)*: Keeps validation parameters completely private inside `TokenService`, but requires re-implementing Authorization header parsing, Bearer extraction, challenge lifecycle, and event hooks.
+  - *Option B (`IConfigureNamedOptions<JwtBearerOptions>` in Identity module — Chosen)*: Preserves `TokenService.CreateValidationParameters()` as the **single source of truth** (zero `TokenValidationParameters` in the API host) while reusing ASP.NET Core's mature `JwtBearerHandler` pipeline (`MapInboundClaims = false`, `NameClaimType = "sub"`, `RoleClaimType = "role"`, pinned `RS256`, `Issuer`, `Audience`, `5s` skew, and `OnTokenValidated` rejection if `"sub"` or `"tenant_id"` claims are missing/malformed).
+  - Under ADR 0001 Rules 3-4, `ConfigureJwtBearerOptions` remains `internal` inside `TunisiaEInvoicing.Modules.Identity`.
+
+### 10. Login Abuse Controls & Reverse Proxy Assumptions
+- **Decision**: Apply ASP.NET Core rate limiting (`"LoginPolicy"`) strictly to `POST /api/v1/auth/login` using a `CompositeRateLimiter` partitioned by client IP (`httpContext.Connection.RemoteIpAddress`), chaining:
+  1. Sliding window limiter: `PermitLimit = 10`, `Window = 1 minute`, `SegmentsPerWindow = 6`, `QueueLimit = 0`.
+  2. Concurrency limiter: `PermitLimit = 3`, `QueueLimit = 0`, preventing bursts of parallel guesses from queuing/completing simultaneous PBKDF2 checks before atomic lockout applies.
+- Rejected requests return HTTP `429 Too Many Requests` (`application/problem+json`) with a `Retry-After` header. Health check endpoints (`/health`, `/health/live`, `/health/ready`) and all other endpoints are excluded from `"LoginPolicy"`.
+- **Reverse Proxy Case [ASSUMPTION A31 / OPEN: question 13]**: The API does **not** register `UseForwardedHeaders()` or trust `X-Forwarded-For` / `X-Forwarded-Proto` by default, because blindly trusting `X-Forwarded-For` lets attackers spoof arbitrary client IPs and bypass per-IP rate limiting. Production deployment behind a reverse proxy or ingress requires explicitly configuring `ForwardedHeadersOptions` with trusted `KnownProxies` / `KnownNetworks` (and stripping untrusted client headers at the edge).
+
+### 11. RFC 7807 / RFC 9110 ProblemDetails & `WWW-Authenticate` Behaviour
+- All `401 Unauthorized`, `403 Forbidden`, `404 Not Found` (verification probes), `429 Too Many Requests`, and unhandled `500 Internal Server Error` responses emit `application/problem+json` without stack traces or internal exception/validation diagnostics (e.g., raw `Microsoft.IdentityModel` `IDX*` strings are suppressed).
+- **`WWW-Authenticate` Behaviour**:
+  - Protected endpoints (`JwtBearerHandler.OnChallenge`) emit `WWW-Authenticate: Bearer` when credentials are missing, or `WWW-Authenticate: Bearer error="invalid_token"` per RFC 6750 when a token was rejected (omitting `error_description` to avoid leaking expected issuer/audience/expiry internals).
+  - `POST /api/v1/auth/login` (`AllowAnonymous`) returns `401` `ProblemDetails` on failed credentials **without** a `WWW-Authenticate: Bearer` header, as it accepts a JSON credential payload rather than HTTP Bearer/Basic challenge schemes. `auth/*` responses also emit `Cache-Control: no-store`.
+
+### 12. Transport Security (HSTS / HTTPS Redirection), Security Headers & CORS
+- **HTTPS Redirection & Container Behaviour [ASSUMPTION A33]**: The Docker container listens solely on plain HTTP port `8080` (`ASPNETCORE_HTTP_PORTS=8080`) assuming TLS termination happens at a reverse proxy/load balancer. Unconditionally calling `app.UseHttpsRedirection()` without an HTTPS port causes ASP.NET Core to emit `"Failed to determine the https port for redirect"` warnings and risks breaking reverse-proxy traffic. Therefore `UseHttpsRedirection()` (with configured `HttpsPort` when specified) is added **only** when `ASPNETCORE_HTTPS_PORT`, `HTTPS_PORTS`, or an `https://` URL in `ASPNETCORE_URLS` is configured — eliminating the warning cleanly on HTTP-only hosts while preserving redirects wherever TLS/HTTPS is bound.
+- **HSTS**: `AddHsts` (`MaxAge = 365 days`, `IncludeSubDomains = true`, `Preload = true`) and `app.UseHsts()` are enabled outside `Development`. Per ASP.NET Core behavior, `Strict-Transport-Security` is emitted only over HTTPS requests (or proxy-terminated HTTPS once trusted `ForwardedHeaders` are configured, or directly at the edge proxy).
+- **Security Headers & Kestrel Hardening**: Every HTTP response receives:
+  - `X-Content-Type-Options: nosniff`
+  - `X-Frame-Options: DENY`
+  - `Referrer-Policy: strict-origin-when-cross-origin`
+  - `Content-Security-Policy: default-src 'none'; frame-ancestors 'none'`
+  - Kestrel `AddServerHeader = false` suppresses the `Server` response header.
+- **CORS [ASSUMPTION A34]**: **None by default.** No CORS services or middleware (`AddCors` / `UseCors`) are registered, enforcing browser same-origin isolation by default until an explicit frontend origin allow-list is designed.
+
+### 13. Audit Log PII Exclusion
+- Per **[ASSUMPTION A32]**, Identity audit log `Details` (`UserLoginFailed`, `UserLoginSuccess`) record the opaque `user.Id` (`Guid`) only and omit `user.Email` PII.
+
+### 14. Startup Key Validation, Verification Probes & `Testing` Environment Boundary
+- **Startup Fail-Fast**: `Program.cs` resolves `ITokenService` eagerly right after `builder.Build()` before serving any request, so missing `Identity:Jwt:PrivateKeyPem` outside `Development`/`Testing` fails immediately at host startup (not lazily at first token use). Both `Development` and `Testing` log `EphemeralJwtKey` warnings if generating an in-memory key.
+- **Verification Endpoints Only in Non-Production**: `/api/v1/verification/*` routes are non-production probes for tenant-resolution, permission-policy, and fallback tests; `MapVerificationEndpoints()` is mapped only when `app.Environment.IsDevelopment() || app.Environment.IsEnvironment("Testing")` (never in `Production` or `Staging`, where all `/api/v1/verification/*` paths return `404`). `/api/v1/auth/me` remains active in all environments.
+- **`Testing` Is Not a Security Boundary**: Running with `ASPNETCORE_ENVIRONMENT=Testing` and no connection string skips PostgreSQL/Npgsql health registration and permits ephemeral in-memory signing keys; therefore `ASPNETCORE_ENVIRONMENT=Testing` must **never** be configured in any production deployment.

@@ -15,8 +15,8 @@ using TunisiaEInvoicing.Modules.Identity.Contracts;
 
 internal sealed class TokenService : ITokenService, IDisposable
 {
-    private static readonly Action<ILogger, Exception?> LogEphemeralKeyWarning =
-        LoggerMessage.Define(LogLevel.Warning, new EventId(1, "EphemeralJwtKey"), "Development environment detected with no configured JWT key. Using an ephemeral in-memory RSA key. Tokens will be invalidated upon restart.");
+    private static readonly Action<ILogger, string, Exception?> LogEphemeralKeyWarning =
+        LoggerMessage.Define<string>(LogLevel.Warning, new EventId(1, "EphemeralJwtKey"), "{Environment} environment detected with no configured JWT key. Using an ephemeral in-memory RSA key. Tokens will be invalidated upon restart.");
 
     private readonly RSA _rsaKey;
     private readonly bool _ownsKey;
@@ -84,10 +84,7 @@ internal sealed class TokenService : ITokenService, IDisposable
                 _rsaKey = RSA.Create(2048);
                 _ownsKey = true;
 
-                if (isDev)
-                {
-                    LogEphemeralKeyWarning(logger, null);
-                }
+                LogEphemeralKeyWarning(logger, environment.EnvironmentName, null);
             }
             else
             {
@@ -210,7 +207,7 @@ internal sealed class TokenService : ITokenService, IDisposable
         return new ClaimsPrincipal(result.ClaimsIdentity);
     }
 
-    private TokenValidationParameters CreateValidationParameters()
+    internal TokenValidationParameters CreateValidationParameters()
     {
         return new TokenValidationParameters
         {
@@ -224,7 +221,9 @@ internal sealed class TokenService : ITokenService, IDisposable
             IssuerSigningKey = _validationKey,
             ValidAlgorithms = [SecurityAlgorithms.RsaSha256], // Pinned: strictly rejects "none" and algorithm substitution
             RequireSignedTokens = true,
-            RequireExpirationTime = true
+            RequireExpirationTime = true,
+            NameClaimType = "sub",
+            RoleClaimType = "role"
         };
     }
 

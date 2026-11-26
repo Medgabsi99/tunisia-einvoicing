@@ -29,6 +29,8 @@ services:
     environment:
       ASPNETCORE_ENVIRONMENT: "Development"
       APPLY_MIGRATIONS: "${APPLY_MIGRATIONS:-false}"
+      SEED_DEV_USERS: "${SEED_DEV_USERS:-false}"
+      DEV_SEED_PASSWORD: "${DEV_SEED_PASSWORD:-}"
       ConnectionStrings__DefaultConnection: "Host=db;Port=5432;Database=${POSTGRES_DB:-tunisia_einvoicing};Username=${POSTGRES_USER:-postgres};Password=${POSTGRES_PASSWORD};"
     ports:
       - "8080:8080"

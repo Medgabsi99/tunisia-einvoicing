@@ -7,6 +7,8 @@ public static class DependencyInjection
     public static IServiceCollection AddInfrastructureShared(this IServiceCollection services, string? connectionString = null)
     {
         services.AddSingleton<ISystemClock, SystemClock>();
+        services.AddHttpContextAccessor();
+        services.AddScoped<ITenantContext, ClaimsTenantContext>();
 
         if (!string.IsNullOrWhiteSpace(connectionString))
         {

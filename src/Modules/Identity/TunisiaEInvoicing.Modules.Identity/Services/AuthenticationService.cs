@@ -116,7 +116,7 @@ internal sealed class AuthenticationService : IAuthenticationService
                 "User",
                 user.Id.ToString(),
                 "UserLoginFailed",
-                $"Failed password attempt for user '{user.Email}'. Failed count: {failedCount}.",
+                $"Failed password attempt for user '{user.Id}'. Failed count: {failedCount}.",
                 now), cancellationToken);
 
             if (lockoutEnd.HasValue && lockoutEnd.Value > now)
@@ -147,7 +147,7 @@ internal sealed class AuthenticationService : IAuthenticationService
             "User",
             user.Id.ToString(),
             "UserLoginSuccess",
-            $"User '{user.Email}' logged in successfully.",
+            $"User '{user.Id}' logged in successfully.",
             now), cancellationToken);
 
         return new LoginResult(true, token, _tokenService.ExpirationSeconds, userDto, null);

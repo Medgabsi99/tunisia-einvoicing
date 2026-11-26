@@ -1,12 +1,14 @@
 namespace TunisiaEInvoicing.Modules.Identity;
 
 using System;
+using Microsoft.AspNetCore.Authentication.JwtBearer;
 using Microsoft.AspNetCore.Identity;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Options;
 using TunisiaEInvoicing.Infrastructure.Shared;
 using TunisiaEInvoicing.Modules.Identity.Contracts;
 using TunisiaEInvoicing.Modules.Identity.Domain;
@@ -53,7 +55,11 @@ public static class IdentityModuleExtensions
             return new TokenService(config, env, logger);
         });
         services.AddScoped<IAuthenticationService, AuthenticationService>();
+        services.AddScoped<ITenantUserVerificationService, TenantUserVerificationService>();
         services.AddScoped<IDevDataSeeder, IdentitySeedService>();
+
+        // Configure JwtBearer options using TokenService as the single source of truth (ADR 0005)
+        services.AddSingleton<IConfigureOptions<JwtBearerOptions>, ConfigureJwtBearerOptions>();
 
         return services;
     }
