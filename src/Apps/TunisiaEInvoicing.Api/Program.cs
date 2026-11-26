@@ -6,6 +6,8 @@ using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.AspNetCore.RateLimiting;
+using Microsoft.Extensions.Configuration;
+using Microsoft.Extensions.DependencyInjection.Extensions;
 using Serilog;
 using Serilog.Events;
 using TunisiaEInvoicing.Api.Endpoints;
@@ -21,12 +23,35 @@ using TunisiaEInvoicing.Modules.Taxation;
 
 Log.Logger = new LoggerConfiguration()
     .MinimumLevel.Information()
+    .MinimumLevel.Override("Microsoft.AspNetCore.Hosting.Diagnostics", LogEventLevel.Warning)
+    .MinimumLevel.Override("Microsoft.AspNetCore.HttpLogging", LogEventLevel.Warning)
+    .MinimumLevel.Override("Microsoft.AspNetCore.Server.Kestrel", LogEventLevel.Warning)
     .Enrich.FromLogContext()
     .Enrich.With<SensitiveDataEnricher>()
     .WriteTo.Console(
         outputTemplate: "[{Timestamp:HH:mm:ss} {Level:u3}] {Message:lj} {Properties:j}{NewLine}{Exception}",
         formatProvider: CultureInfo.InvariantCulture)
     .CreateLogger();
+
+static LoggerConfiguration ConfigureHostSerilog(
+    LoggerConfiguration configuration,
+    IConfiguration appConfiguration,
+    IServiceProvider services)
+{
+    return configuration
+        .ReadFrom.Configuration(appConfiguration)
+        .ReadFrom.Services(services)
+        // Suppress framework URL/query logs (e.g. "Request starting ... GET ...?customerName=...")
+        // while preserving Serilog request logging without query strings.
+        .MinimumLevel.Override("Microsoft.AspNetCore.Hosting.Diagnostics", LogEventLevel.Warning)
+        .MinimumLevel.Override("Microsoft.AspNetCore.HttpLogging", LogEventLevel.Warning)
+        .MinimumLevel.Override("Microsoft.AspNetCore.Server.Kestrel", LogEventLevel.Warning)
+        .Enrich.FromLogContext()
+        .Enrich.With<SensitiveDataEnricher>()
+        .WriteTo.Console(
+            outputTemplate: "[{Timestamp:HH:mm:ss} {Level:u3}] {Message:lj} {Properties:j}{NewLine}{Exception}",
+            formatProvider: CultureInfo.InvariantCulture);
+}
 
 try
 {
@@ -35,15 +60,12 @@ try
     // Kestrel hardening: eliminate Server header (ADR 0005)
     builder.WebHost.ConfigureKestrel(options => options.AddServerHeader = false);
 
-    builder.Host.UseSerilog((context, services, configuration) => configuration
-        .ReadFrom.Configuration(context.Configuration)
-        .ReadFrom.Services(services)
-        .Enrich.FromLogContext()
-        .Enrich.With<SensitiveDataEnricher>()
-        .WriteTo.Console(
-            outputTemplate: "[{Timestamp:HH:mm:ss} {Level:u3}] {Message:lj} {Properties:j}{NewLine}{Exception}",
-            formatProvider: CultureInfo.InvariantCulture),
+    builder.Host.UseSerilog(
+        (context, services, configuration) => ConfigureHostSerilog(configuration, context.Configuration, services),
         preserveStaticLogger: true);
+
+    builder.Services.TryAddSingleton<Serilog.ILogger>(sp =>
+        ConfigureHostSerilog(new LoggerConfiguration(), builder.Configuration, sp).CreateLogger());
 
     builder.Services.AddOpenApi();
     builder.Services.AddProblemDetails();
@@ -100,6 +122,9 @@ try
 
         options.AddPolicy("user:manage", policy =>
             policy.RequireRole("Admin"));
+
+        options.AddPolicy("auth:me", policy =>
+            policy.RequireAuthenticatedUser());
     });
 
     // Rate Limiting on login endpoint: sliding window + concurrency limit per IP (ADR 0005, A30, A31)
@@ -211,6 +236,7 @@ try
 
     app.UseSerilogRequestLogging(options =>
     {
+        options.Logger = app.Services.GetRequiredService<Serilog.ILogger>();
         options.IncludeQueryInRequestPath = false;
         options.GetLevel = (httpContext, elapsed, ex) =>
             ex != null || httpContext.Response.StatusCode >= 500 ? LogEventLevel.Error : LogEventLevel.Information;
@@ -230,6 +256,48 @@ try
     {
         exceptionHandlerApp.Run(async context =>
         {
+            var error = context.Features.Get<Microsoft.AspNetCore.Diagnostics.IExceptionHandlerFeature>()?.Error;
+            if (error is BadHttpRequestException badHttp)
+            {
+                var status = badHttp.StatusCode;
+                var (type, title, detail, code) = status switch
+                {
+                    StatusCodes.Status413PayloadTooLarge => (
+                        "https://tools.ietf.org/html/rfc9110#section-15.5.14",
+                        "Payload Too Large",
+                        "Request body exceeds the maximum allowed size.",
+                        "request.payload_too_large"),
+                    StatusCodes.Status415UnsupportedMediaType => (
+                        "https://tools.ietf.org/html/rfc9110#section-15.5.16",
+                        "Unsupported Media Type",
+                        "The request content type is not supported.",
+                        "request.unsupported_media_type"),
+                    _ => (
+                        "https://tools.ietf.org/html/rfc9110#section-15.5.1",
+                        "Bad Request",
+                        "The request payload is malformed or invalid.",
+                        "request.malformed_request")
+                };
+
+                context.Response.StatusCode = status;
+                context.Response.ContentType = "application/problem+json";
+
+                var clientProblem = new ProblemDetails
+                {
+                    Type = type,
+                    Status = status,
+                    Title = title,
+                    Detail = detail,
+                    Instance = context.Request.Path
+                };
+                clientProblem.Extensions["code"] = code;
+
+                await context.Response.WriteAsync(
+                    System.Text.Json.JsonSerializer.Serialize(clientProblem),
+                    context.RequestAborted);
+                return;
+            }
+
             context.Response.StatusCode = StatusCodes.Status500InternalServerError;
             context.Response.ContentType = "application/problem+json";
 
@@ -241,6 +309,7 @@ try
                 Detail = "An unexpected error occurred.",
                 Instance = context.Request.Path
             };
+            problem.Extensions["code"] = "server.internal_error";
 
             await context.Response.WriteAsync(
                 System.Text.Json.JsonSerializer.Serialize(problem),
@@ -281,6 +350,8 @@ try
     app.MapHealthChecks("/health").AllowAnonymous();
 
     app.MapAuthEndpoints();
+    app.MapInvoiceEndpoints();
+    app.MapAuditEndpoints();
     if (app.Environment.IsDevelopment() || app.Environment.IsEnvironment("Testing"))
     {
         app.MapVerificationEndpoints();

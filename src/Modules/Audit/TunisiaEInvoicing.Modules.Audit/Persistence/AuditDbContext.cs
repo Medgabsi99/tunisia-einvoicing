@@ -5,11 +5,19 @@ using TunisiaEInvoicing.Infrastructure.Shared;
 
 internal sealed class AuditDbContext : DbContext
 {
+    private readonly ITenantContext? _tenantContext;
+
+    public Guid? CurrentTenantId => _tenantContext?.CurrentTenantId.Value;
+
     public DbSet<AuditLogEntry> AuditLogs => Set<AuditLogEntry>();
 
-    public AuditDbContext(DbContextOptions<AuditDbContext> options, IUnitOfWork? unitOfWork = null)
+    public AuditDbContext(
+        DbContextOptions<AuditDbContext> options,
+        IUnitOfWork? unitOfWork = null,
+        ITenantContext? tenantContext = null)
         : base(options)
     {
+        _tenantContext = tenantContext;
         unitOfWork?.Enlist(this);
     }
 
@@ -32,6 +40,8 @@ internal sealed class AuditDbContext : DbContext
 
             b.HasIndex(x => new { x.TenantId, x.CreatedAt })
                 .HasDatabaseName("IX_audit_logs_tenant_id_created_at");
+
+            b.HasQueryFilter(e => CurrentTenantId == null || e.TenantId == CurrentTenantId);
         });
     }
 }

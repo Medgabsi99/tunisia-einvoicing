@@ -239,6 +239,34 @@ public sealed class SensitiveDataEnricherTests
         Assert.Equal(safeValue, scalar.Value);
     }
 
+    [Theory]
+    [InlineData("QueryString", "?customerName=SecretCustomer&entityId=123", "?***REDACTED***")]
+    [InlineData("QueryString", "", "")]
+    [InlineData("RequestPath", "/api/v1/invoices?customerName=Secret", "/api/v1/invoices?***REDACTED***")]
+    [InlineData("RequestPath", "/api/v1/invoices", "/api/v1/invoices")]
+    public void Enrich_QueryStringOrUrlWithQuery_IsRedactedSafely(
+        string propertyName,
+        string rawValue,
+        string expectedValue)
+    {
+        var properties = new List<LogEventProperty>
+        {
+            new(propertyName, new ScalarValue(rawValue))
+        };
+        var logEvent = new LogEvent(
+            DateTimeOffset.UtcNow,
+            LogEventLevel.Information,
+            exception: null,
+            _template,
+            properties);
+
+        _enricher.Enrich(logEvent, new SimplePropertyFactory());
+
+        Assert.True(logEvent.Properties.TryGetValue(propertyName, out var propValue));
+        var scalar = Assert.IsType<ScalarValue>(propValue);
+        Assert.Equal(expectedValue, scalar.Value);
+    }
+
     private sealed class SimplePropertyFactory : Serilog.Core.ILogEventPropertyFactory
     {
         public LogEventProperty CreateProperty(string name, object? value, bool destructureObjects = false)

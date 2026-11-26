@@ -242,6 +242,25 @@ public sealed class GaplessNumberingIntegrationTests
         }
     }
 
+    [Fact]
+    public async Task AllocateNext_Exceeding999999_ThrowsNumberSequenceOverflowException()
+    {
+        var tenantId = TenantId.New();
+
+        await using var uow = new UnitOfWork(_fixture.ConnectionString);
+        await uow.BeginTransactionAsync();
+        await using var context = _fixture.CreateInvoicingContext(new SimpleTenantContext(tenantId), uow);
+
+        await context.Database.ExecuteSqlRawAsync(
+            "INSERT INTO invoicing.number_sequences (tenant_id, series, fiscal_year, last_value) VALUES ({0}, 'FAC', 2026, 999999)",
+            tenantId.Value);
+
+        var allocator = new PostgresNumberSequenceAllocator(context);
+
+        await Assert.ThrowsAsync<NumberSequenceOverflowException>(() =>
+            allocator.AllocateNextAsync(tenantId, "FAC", 2026));
+    }
+
     private sealed class SimpleTenantContext : ITenantContext
     {
         public TenantId CurrentTenantId { get; }

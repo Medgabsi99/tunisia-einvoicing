@@ -14,7 +14,9 @@ using Microsoft.Extensions.DependencyInjection;
 using Serilog.Core;
 using Serilog.Events;
 using TunisiaEInvoicing.Api.Endpoints;
+using TunisiaEInvoicing.Modules.Audit.Contracts;
 using TunisiaEInvoicing.Modules.Identity.Contracts;
+using TunisiaEInvoicing.Modules.Invoicing.Contracts;
 using Xunit;
 
 public sealed class LogHygieneTests
@@ -79,6 +81,240 @@ public sealed class LogHygieneTests
 
             CheckProperties(logEvent.Properties, secretPassword, rawJwtToken);
         }
+    }
+
+    [Fact]
+    public async Task InvoiceEndpoints_DoNotLogCustomerNames_Matricules_Addresses_OrLineDescriptions()
+    {
+        var sink = new InMemoryLogSink();
+        const string markerCustomer = "MARKER-CUSTOMER-NAME-9988";
+        const string markerAddress = "MARKER-STREET-ADDRESS-7766";
+        const string markerSupplierMf = "1234567/A/A/M/000";
+        const string markerCustomerMf = "7654321/B/B/M/000";
+        const string markerLineDesc = "MARKER-COMMERCIAL-LINE-5544";
+
+        using var factory = new WebApplicationFactory<Program>().WithWebHostBuilder(builder =>
+        {
+            builder.UseSetting("ConnectionStrings:DefaultConnection", "Host=127.0.0.1;Port=54329;Database=dummy_unreachable;Username=postgres;Password=dummy;Timeout=1;Command Timeout=1;");
+            builder.UseSetting("Database:ApplyMigrationsOnStartup", "false");
+            builder.ConfigureServices(services =>
+            {
+                services.AddSingleton<ILogEventSink>(sink);
+                services.AddScoped<IInvoiceApplicationService, StubInvoiceServiceForLogTest>();
+                services.AddScoped<IIssueInvoiceService, StubIssueServiceForLogTest>();
+            });
+        });
+
+        string adminToken;
+        using (var scope = factory.Services.CreateScope())
+        {
+            var tokenService = scope.ServiceProvider.GetRequiredService<ITokenService>();
+            var admin = new UserDto(Guid.NewGuid(), Guid.NewGuid(), "log-hygiene@tenant.tn", UserRole.Admin, true, DateTimeOffset.UtcNow);
+            adminToken = tokenService.GenerateAccessToken(admin, Guid.NewGuid(), DateTimeOffset.UtcNow);
+        }
+
+        var client = factory.CreateClient();
+        client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", adminToken);
+
+        var draftBody = new
+        {
+            issueDate = "2026-05-15",
+            supplierMatriculeFiscal = markerSupplierMf,
+            customer = new
+            {
+                name = markerCustomer,
+                address = markerAddress,
+                matriculeFiscal = markerCustomerMf
+            },
+            lines = new[]
+            {
+                new
+                {
+                    description = markerLineDesc,
+                    quantity = 2m,
+                    unitPriceExclTax = 100m,
+                    vatRate = 0.19m
+                }
+            }
+        };
+
+        var createResp = await client.PostAsJsonAsync("/api/v1/invoices", draftBody);
+        Assert.Equal(System.Net.HttpStatusCode.Created, createResp.StatusCode);
+
+        var createdEtag = createResp.Headers.ETag!.ToString();
+        using var putReq = new HttpRequestMessage(HttpMethod.Put, $"/api/v1/invoices/{Guid.NewGuid()}")
+        {
+            Content = JsonContent.Create(draftBody)
+        };
+        putReq.Headers.TryAddWithoutValidation("If-Match", createdEtag);
+        var putResp = await client.SendAsync(putReq);
+        Assert.True(putResp.IsSuccessStatusCode);
+
+        var issueResp = await client.PostAsync($"/api/v1/invoices/{Guid.NewGuid()}/issue", null);
+        Assert.True(issueResp.IsSuccessStatusCode);
+
+        var cnResp = await client.PostAsJsonAsync(
+            $"/api/v1/invoices/{Guid.NewGuid()}/credit-notes",
+            new
+            {
+                issueDate = "2026-05-16",
+                lines = new[]
+                {
+                    new { description = markerLineDesc, quantity = 1m, unitPriceExclTax = 50m, vatRate = 0.19m }
+                }
+            });
+        Assert.Equal(System.Net.HttpStatusCode.Created, cnResp.StatusCode);
+
+        Assert.Contains(sink.Events, e => e.RenderMessage(CultureInfo.InvariantCulture).Contains("/api/v1/invoices", StringComparison.Ordinal));
+
+        string[] forbiddenMarkers =
+        [
+            markerCustomer,
+            markerAddress,
+            markerSupplierMf,
+            markerCustomerMf,
+            markerLineDesc,
+            adminToken
+        ];
+
+        foreach (var logEvent in sink.Events)
+        {
+            var message = logEvent.RenderMessage(CultureInfo.InvariantCulture);
+            foreach (var marker in forbiddenMarkers)
+            {
+                Assert.DoesNotContain(marker, message, StringComparison.OrdinalIgnoreCase);
+                foreach (var prop in logEvent.Properties.Values)
+                {
+                    Assert.DoesNotContain(marker, prop.ToString(), StringComparison.OrdinalIgnoreCase);
+                }
+            }
+        }
+    }
+
+    [Fact]
+    public async Task GetInvoicesAndAuditEndpoints_WithQueryStringFilters_DoNotLeakQueryMarkersIntoAnyLogSink()
+    {
+        var sink = new InMemoryLogSink();
+        const string markerCustomerFilter = "MARKER-QS-CUST-7744";
+        const string markerEntityIdFilter = "MARKER-QS-ENTITY-8855";
+        const string markerDateFrom = "2026-05-13";
+        const string markerDateTo = "2026-05-14";
+        const string markerTsFrom = "2026-05-13T11:22:33Z";
+        const string markerTsTo = "2026-05-14T22:11:00Z";
+
+        using var factory = new WebApplicationFactory<Program>().WithWebHostBuilder(builder =>
+        {
+            builder.UseSetting("ConnectionStrings:DefaultConnection", "Host=127.0.0.1;Port=54329;Database=dummy_unreachable;Username=postgres;Password=dummy;Timeout=1;Command Timeout=1;");
+            builder.UseSetting("Database:ApplyMigrationsOnStartup", "false");
+            builder.ConfigureServices(services =>
+            {
+                services.AddSingleton<ILogEventSink>(sink);
+                services.AddScoped<IInvoiceApplicationService, StubInvoiceServiceForLogTest>();
+                services.AddScoped<IIssueInvoiceService, StubIssueServiceForLogTest>();
+                services.AddScoped<IAuditLogQueryService, StubAuditQueryServiceForLogTest>();
+            });
+        });
+
+        string adminToken;
+        using (var scope = factory.Services.CreateScope())
+        {
+            var tokenService = scope.ServiceProvider.GetRequiredService<ITokenService>();
+            var admin = new UserDto(Guid.NewGuid(), Guid.NewGuid(), "qs-hygiene@tenant.tn", UserRole.Admin, true, DateTimeOffset.UtcNow);
+            adminToken = tokenService.GenerateAccessToken(admin, Guid.NewGuid(), DateTimeOffset.UtcNow);
+        }
+
+        var client = factory.CreateClient();
+        client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", adminToken);
+
+        var invoicesResp = await client.GetAsync(
+            $"/api/v1/invoices?customerName={Uri.EscapeDataString(markerCustomerFilter)}&issueDateFrom={markerDateFrom}&issueDateTo={markerDateTo}");
+        Assert.Equal(System.Net.HttpStatusCode.OK, invoicesResp.StatusCode);
+
+        var auditResp = await client.GetAsync(
+            $"/api/v1/audit?entityType=Invoice&entityId={Uri.EscapeDataString(markerEntityIdFilter)}&from={Uri.EscapeDataString(markerTsFrom)}&to={Uri.EscapeDataString(markerTsTo)}");
+        Assert.Equal(System.Net.HttpStatusCode.OK, auditResp.StatusCode);
+
+        // 1. Assert no query-string filter marker appears in any captured log message or property
+        Assert.NotEmpty(sink.Events);
+
+        string[] forbiddenMarkers =
+        [
+            markerCustomerFilter,
+            markerEntityIdFilter,
+            markerDateFrom,
+            markerDateTo,
+            markerTsFrom,
+            markerTsTo,
+            adminToken
+        ];
+
+        foreach (var logEvent in sink.Events)
+        {
+            var message = logEvent.RenderMessage(CultureInfo.InvariantCulture);
+            foreach (var marker in forbiddenMarkers)
+            {
+                Assert.DoesNotContain(marker, message, StringComparison.OrdinalIgnoreCase);
+                foreach (var prop in logEvent.Properties.Values)
+                {
+                    Assert.DoesNotContain(marker, prop.ToString(), StringComparison.OrdinalIgnoreCase);
+                }
+            }
+        }
+
+        // 2. Keep Serilog request logging active without query strings (non-vacuity)
+        Assert.Contains(
+            sink.Events,
+            e => e.MessageTemplate.Text.Contains("HTTP {RequestMethod} {RequestPath} responded", StringComparison.Ordinal)
+                 && e.RenderMessage(CultureInfo.InvariantCulture).Contains("/api/v1/invoices", StringComparison.Ordinal));
+        Assert.Contains(
+            sink.Events,
+            e => e.MessageTemplate.Text.Contains("HTTP {RequestMethod} {RequestPath} responded", StringComparison.Ordinal)
+                 && e.RenderMessage(CultureInfo.InvariantCulture).Contains("/api/v1/audit", StringComparison.Ordinal));
+    }
+
+    private sealed class StubInvoiceServiceForLogTest : IInvoiceApplicationService
+    {
+        private static InvoiceDetailContractDto MakeDto(Guid id, string kind = "Invoice", string status = "Draft") => new(
+            id,
+            kind,
+            status,
+            status == "Issued" ? "FAC-2026-000001" : null,
+            kind == "CreditNote" ? "FAC-2026-000001" : null,
+            new DateOnly(2026, 5, 15),
+            status == "Issued" ? DateTimeOffset.UtcNow : null,
+            "1234567/A/A/M/000",
+            new InvoiceCustomerContractDto("C", "A", null),
+            [new InvoiceLineContractDto(Guid.NewGuid(), "D", 1m, 100m, 0.19m, 100m, 19m)],
+            new InvoiceTotalsContractDto([new InvoiceVatSummaryContractDto(0.19m, 100m, 19m)], 100m, 19m, 1m, 120m),
+            null,
+            1u);
+
+        public Task<InvoiceDetailContractDto> CreateDraftAsync(CreateDraftInvoiceCommand command, CancellationToken cancellationToken = default)
+            => Task.FromResult(MakeDto(Guid.NewGuid()));
+
+        public Task<InvoiceDetailContractDto?> GetByIdAsync(Guid invoiceId, CancellationToken cancellationToken = default)
+            => Task.FromResult<InvoiceDetailContractDto?>(MakeDto(invoiceId, status: "Issued"));
+
+        public Task<InvoicePageContractDto> ListAsync(InvoiceListQuery query, CancellationToken cancellationToken = default)
+            => Task.FromResult(new InvoicePageContractDto([], 1, 20, 0));
+
+        public Task<InvoiceDetailContractDto?> ReplaceDraftAsync(ReplaceDraftInvoiceCommand command, CancellationToken cancellationToken = default)
+            => Task.FromResult<InvoiceDetailContractDto?>(MakeDto(command.InvoiceId));
+
+        public Task<InvoiceDetailContractDto?> CreateCreditNoteDraftAsync(CreateCreditNoteDraftCommand command, CancellationToken cancellationToken = default)
+            => Task.FromResult<InvoiceDetailContractDto?>(MakeDto(Guid.NewGuid(), kind: "CreditNote"));
+    }
+
+    private sealed class StubIssueServiceForLogTest : IIssueInvoiceService
+    {
+        public Task<IssueInvoiceResult> IssueInvoiceAsync(IssueInvoiceCommand command, CancellationToken cancellationToken = default)
+            => Task.FromResult(new IssueInvoiceResult(true, "FAC-2026-000001", null));
+    }
+
+    private sealed class StubAuditQueryServiceForLogTest : IAuditLogQueryService
+    {
+        public Task<AuditLogPage> QueryAsync(AuditLogQuery query, CancellationToken cancellationToken = default)
+            => Task.FromResult(new AuditLogPage([], 1, 20, 0));
     }
 
     private static void CheckProperties(

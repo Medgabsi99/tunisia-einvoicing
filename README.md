@@ -105,3 +105,63 @@ $token = $loginResponse.accessToken
 $headers = @{ Authorization = "Bearer $token" }
 Invoke-RestMethod -Method Get -Uri "http://localhost:8080/api/v1/auth/me" -Headers $headers
 ```
+
+## Invoice API
+
+Phase 5 Part A exposes tenant-scoped draft creation/replacement, atomic issuance (`FAC-{YYYY}-{NNNNNN}` / `AV-{YYYY}-{NNNNNN}`), linked credit notes, invoice querying/paging (`pageSize <= 100`), and audit log querying under `/api/v1/invoices` and `/api/v1/audit` per [ADR 0006](docs/adr/0006-invoice-api-design.md). **No TEIF XML generation, electronic signature, or TTN submission exists yet** (planned for Phases 6–7).
+
+- **Known limitation (`A35` vs `A08`)**: Because no tenant supplier profile entity exists yet, draft creation and replacement currently accept a client-supplied `supplierMatriculeFiscal`. This **contradicts assumption `A08`** (`one tenant = one legal entity = one matricule fiscal`) and is documented as a temporary limitation (open question 14) until a tenant supplier profile stores the issuer's matricule fiscal server-side.
+
+### PowerShell Example Against Docker Compose (`Development`)
+
+Assuming the Compose stack is running with `APPLY_MIGRATIONS=true` and `SEED_DEV_USERS=true`:
+
+```powershell
+# 1. Authenticate as the seeded Development admin (or accountant)
+$loginBody = @{
+    email    = "admin@tunisia-einvoicing.local"
+    password = "YourStrongDevPassword#2026!"
+} | ConvertTo-Json
+
+$token = (Invoke-RestMethod -Method Post `
+    -Uri "http://localhost:8080/api/v1/auth/login" `
+    -ContentType "application/json" `
+    -Body $loginBody).accessToken
+
+$headers = @{ Authorization = "Bearer $token" }
+
+# 2. Create a draft invoice (server computes VAT & totals)
+$draftBody = @{
+    issueDate               = "2026-05-15"
+    supplierMatriculeFiscal = "1234567/A/A/M/000"
+    customer                = @{
+        name            = "Acme Tunisia SARL"
+        address         = "10 Avenue Habib Bourguiba, Tunis"
+        matriculeFiscal = "7654321/B/B/M/000"
+    }
+    lines                   = @(
+        @{
+            description      = "Engineering Advisory"
+            quantity         = 2.000
+            unitPriceExclTax = 250.000
+            vatRate          = 0.19
+        }
+    )
+} | ConvertTo-Json -Depth 4
+
+$draft = Invoke-RestMethod -Method Post `
+    -Uri "http://localhost:8080/api/v1/invoices" `
+    -Headers $headers `
+    -ContentType "application/json" `
+    -Body $draftBody
+
+# 3. Atomically issue the draft (allocates uninterrupted number and seals contentHash)
+$issued = Invoke-RestMethod -Method Post `
+    -Uri "http://localhost:8080/api/v1/invoices/$($draft.id)/issue" `
+    -Headers $headers
+
+# 4. Fetch the issued invoice (response also includes ETag header for concurrency tracking)
+Invoke-RestMethod -Method Get `
+    -Uri "http://localhost:8080/api/v1/invoices/$($issued.id)" `
+    -Headers $headers
+```

@@ -4,6 +4,7 @@ using System.Data;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Storage;
 using TunisiaEInvoicing.Infrastructure.Shared;
+using TunisiaEInvoicing.Modules.Invoicing.Contracts;
 
 internal sealed class PostgresNumberSequenceAllocator : INumberSequenceAllocator
 {
@@ -66,7 +67,11 @@ RETURNING last_value;";
         var nextVal = Convert.ToInt32(result, System.Globalization.CultureInfo.InvariantCulture);
         if (nextVal > 999_999)
         {
-            throw new InvalidOperationException($"Sequence number {nextVal} exceeds maximum allowed 999,999 for series '{series}' in fiscal year {fiscalYear} [ASSUMPTION A14].");
+            throw new NumberSequenceOverflowException(
+                series,
+                fiscalYear,
+                nextVal,
+                $"Sequence number {nextVal} exceeds maximum allowed 999,999 for series '{series}' in fiscal year {fiscalYear} [ASSUMPTION A14].");
         }
 
         return nextVal;

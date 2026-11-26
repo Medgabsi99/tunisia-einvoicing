@@ -49,17 +49,36 @@ public sealed class SensitiveDataEnricher : ILogEventEnricher
         "Count"
     };
 
+    private static readonly HashSet<string> QueryPropertyNames = new(StringComparer.OrdinalIgnoreCase)
+    {
+        "QueryString",
+        "Query",
+        "RawTarget",
+        "RequestQuery"
+    };
+
+    private static readonly HashSet<string> UrlPathPropertyNames = new(StringComparer.OrdinalIgnoreCase)
+    {
+        "Url",
+        "Uri",
+        "Path",
+        "RequestPath",
+        "PathAndQuery",
+        "OriginalPath"
+    };
+
     public void Enrich(LogEvent logEvent, ILogEventPropertyFactory propertyFactory)
     {
         var propertiesToUpdate = new List<KeyValuePair<string, LogEventPropertyValue>>();
 
         foreach (var property in logEvent.Properties)
         {
-            if (IsSensitiveKey(property.Key))
+            if (TrySanitizeByKey(property.Key, property.Value, out var redactedByKey))
             {
-                propertiesToUpdate.Add(new KeyValuePair<string, LogEventPropertyValue>(
-                    property.Key,
-                    new ScalarValue(RedactedValue)));
+                if (!ReferenceEquals(redactedByKey, property.Value))
+                {
+                    propertiesToUpdate.Add(new KeyValuePair<string, LogEventPropertyValue>(property.Key, redactedByKey));
+                }
             }
             else
             {
@@ -77,6 +96,41 @@ public sealed class SensitiveDataEnricher : ILogEventEnricher
         {
             logEvent.AddOrUpdateProperty(new LogEventProperty(update.Key, update.Value));
         }
+    }
+
+    private static bool TrySanitizeByKey(
+        string key,
+        LogEventPropertyValue currentValue,
+        out LogEventPropertyValue sanitizedValue)
+    {
+        if (IsSensitiveKey(key))
+        {
+            sanitizedValue = new ScalarValue(RedactedValue);
+            return true;
+        }
+
+        if (currentValue is ScalarValue { Value: string stringValue })
+        {
+            if (QueryPropertyNames.Contains(key))
+            {
+                sanitizedValue = string.IsNullOrEmpty(stringValue)
+                    ? currentValue
+                    : new ScalarValue(stringValue.StartsWith('?') ? "?***REDACTED***" : RedactedValue);
+                return true;
+            }
+
+            if (UrlPathPropertyNames.Contains(key))
+            {
+                var queryIndex = stringValue.IndexOf('?', StringComparison.Ordinal);
+                sanitizedValue = queryIndex >= 0
+                    ? new ScalarValue(string.Concat(stringValue.AsSpan(0, queryIndex), "?***REDACTED***"))
+                    : currentValue;
+                return true;
+            }
+        }
+
+        sanitizedValue = currentValue;
+        return false;
     }
 
     private static LogEventPropertyValue SanitizePropertyValue(LogEventPropertyValue value)
@@ -97,10 +151,13 @@ public sealed class SensitiveDataEnricher : ILogEventEnricher
 
         foreach (var prop in structure.Properties)
         {
-            if (IsSensitiveKey(prop.Name))
+            if (TrySanitizeByKey(prop.Name, prop.Value, out var redacted))
             {
-                newProperties.Add(new LogEventProperty(prop.Name, new ScalarValue(RedactedValue)));
-                changed = true;
+                if (!ReferenceEquals(redacted, prop.Value))
+                {
+                    changed = true;
+                }
+                newProperties.Add(new LogEventProperty(prop.Name, redacted));
             }
             else
             {
@@ -124,12 +181,13 @@ public sealed class SensitiveDataEnricher : ILogEventEnricher
         foreach (var kvp in dictionary.Elements)
         {
             var keyString = kvp.Key.Value?.ToString();
-            if (!string.IsNullOrEmpty(keyString) && IsSensitiveKey(keyString))
+            if (!string.IsNullOrEmpty(keyString) && TrySanitizeByKey(keyString, kvp.Value, out var redacted))
             {
-                newElements.Add(new KeyValuePair<ScalarValue, LogEventPropertyValue>(
-                    kvp.Key,
-                    new ScalarValue(RedactedValue)));
-                changed = true;
+                if (!ReferenceEquals(redacted, kvp.Value))
+                {
+                    changed = true;
+                }
+                newElements.Add(new KeyValuePair<ScalarValue, LogEventPropertyValue>(kvp.Key, redacted));
             }
             else
             {

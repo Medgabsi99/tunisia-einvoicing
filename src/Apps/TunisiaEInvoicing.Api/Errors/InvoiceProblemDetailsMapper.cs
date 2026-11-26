@@ -1,0 +1,239 @@
+namespace TunisiaEInvoicing.Api.Errors;
+
+using System;
+using System.Collections.Generic;
+using System.Linq;
+using Microsoft.AspNetCore.Http;
+using TunisiaEInvoicing.Modules.Invoicing.Contracts;
+using TunisiaEInvoicing.Modules.Taxation.Contracts;
+
+public sealed record MappedProblem(
+    int StatusCode,
+    string Type,
+    string Title,
+    string Detail,
+    string Code,
+    Dictionary<string, string[]>? Errors = null);
+
+/// <summary>
+/// Maps IssueInvoiceService results and Invoicing/Taxation contract exceptions
+/// to deterministic RFC 9110 ProblemDetails with stable machine-readable "code" extensions.
+/// </summary>
+public static class InvoiceProblemDetailsMapper
+{
+    public static MappedProblem FromException(Exception exception)
+    {
+        ArgumentNullException.ThrowIfNull(exception);
+
+        return exception switch
+        {
+            DraftConcurrencyException => new MappedProblem(
+                StatusCodes.Status412PreconditionFailed,
+                "https://tools.ietf.org/html/rfc9110#section-15.5.13",
+                "Precondition Failed",
+                "The draft invoice was modified by another request. Fetch the latest representation and retry with its ETag.",
+                "invoice.precondition_failed"),
+
+            InvoiceStateConflictException stateEx => new MappedProblem(
+                StatusCodes.Status409Conflict,
+                "https://tools.ietf.org/html/rfc9110#section-15.5.10",
+                "Conflict",
+                $"Operation cannot be performed because the invoice is in '{stateEx.CurrentStatus}' state.",
+                "invoice.not_draft"),
+
+            NumberSequenceOverflowException overflowEx => new MappedProblem(
+                StatusCodes.Status422UnprocessableEntity,
+                "https://tools.ietf.org/html/rfc4918#section-11.2",
+                "Unprocessable Entity",
+                overflowEx.Message,
+                "invoice.number_sequence_overflow"),
+
+            CreditNoteDomainValidationException cnEx => MapCreditNoteException(cnEx),
+
+            InvoiceDomainValidationException invEx => MapInvoiceValidationException(invEx),
+
+            TaxCalculationException taxEx => new MappedProblem(
+                StatusCodes.Status422UnprocessableEntity,
+                "https://tools.ietf.org/html/rfc4918#section-11.2",
+                "Unprocessable Entity",
+                taxEx.Message,
+                "tax.calculation_failed"),
+
+            _ => new MappedProblem(
+                StatusCodes.Status500InternalServerError,
+                "https://tools.ietf.org/html/rfc9110#section-15.6.1",
+                "Internal Server Error",
+                "An unexpected error occurred.",
+                "server.internal_error")
+        };
+    }
+
+    public static MappedProblem FromIssueResult(IssueInvoiceResult result)
+    {
+        ArgumentNullException.ThrowIfNull(result);
+
+        var error = result.Error ?? string.Empty;
+
+        if (error.Contains("not found", StringComparison.OrdinalIgnoreCase))
+        {
+            return new MappedProblem(
+                StatusCodes.Status404NotFound,
+                "https://tools.ietf.org/html/rfc9110#section-15.5.5",
+                "Not Found",
+                "Invoice was not found.",
+                "invoice.not_found");
+        }
+
+        if (error.Contains("concurrently modified", StringComparison.OrdinalIgnoreCase))
+        {
+            return new MappedProblem(
+                StatusCodes.Status409Conflict,
+                "https://tools.ietf.org/html/rfc9110#section-15.5.10",
+                "Conflict",
+                "The invoice was concurrently modified while issuing.",
+                "invoice.concurrency_conflict");
+        }
+
+        return new MappedProblem(
+            StatusCodes.Status409Conflict,
+            "https://tools.ietf.org/html/rfc9110#section-15.5.10",
+            "Conflict",
+            "Invoice cannot be issued because it is not in Draft state.",
+            "invoice.not_draft");
+    }
+
+    public static IResult ToHttpResult(MappedProblem problem, string? instance = null)
+    {
+        ArgumentNullException.ThrowIfNull(problem);
+
+        var extensions = new Dictionary<string, object?>(StringComparer.Ordinal)
+        {
+            ["code"] = problem.Code
+        };
+
+        if (problem.Errors is not null && problem.Errors.Count > 0)
+        {
+            extensions["errors"] = problem.Errors;
+        }
+
+        return Results.Problem(
+            detail: problem.Detail,
+            instance: instance,
+            statusCode: problem.StatusCode,
+            title: problem.Title,
+            type: problem.Type,
+            extensions: extensions);
+    }
+
+    public static IResult ValidationProblem(
+        Dictionary<string, string[]> errors,
+        string code = "request.validation_failed",
+        string detail = "One or more validation errors occurred.",
+        string? instance = null)
+    {
+        var extensions = new Dictionary<string, object?>(StringComparer.Ordinal)
+        {
+            ["code"] = code,
+            ["errors"] = errors
+        };
+
+        return Results.Problem(
+            detail: detail,
+            instance: instance,
+            statusCode: StatusCodes.Status400BadRequest,
+            title: "Bad Request",
+            type: "https://tools.ietf.org/html/rfc9110#section-15.5.1",
+            extensions: extensions);
+    }
+
+    private static MappedProblem MapCreditNoteException(CreditNoteDomainValidationException ex)
+    {
+        var msg = ex.Message;
+
+        if (msg.Contains("exceeds the remaining creditable balance", StringComparison.OrdinalIgnoreCase))
+        {
+            return new MappedProblem(
+                StatusCodes.Status422UnprocessableEntity,
+                "https://tools.ietf.org/html/rfc4918#section-11.2",
+                "Unprocessable Entity",
+                msg,
+                "credit_note.exceeds_balance");
+        }
+
+        if (msg.Contains("is a credit note", StringComparison.OrdinalIgnoreCase) ||
+            msg.Contains("against another credit note", StringComparison.OrdinalIgnoreCase))
+        {
+            return new MappedProblem(
+                StatusCodes.Status422UnprocessableEntity,
+                "https://tools.ietf.org/html/rfc4918#section-11.2",
+                "Unprocessable Entity",
+                msg,
+                "credit_note.original_is_credit_note");
+        }
+
+        if (msg.Contains("Draft/Rejected", StringComparison.OrdinalIgnoreCase) ||
+            msg.Contains("active issued state", StringComparison.OrdinalIgnoreCase))
+        {
+            return new MappedProblem(
+                StatusCodes.Status422UnprocessableEntity,
+                "https://tools.ietf.org/html/rfc4918#section-11.2",
+                "Unprocessable Entity",
+                msg,
+                "credit_note.invalid_original_status");
+        }
+
+        if (msg.Contains("was not found", StringComparison.OrdinalIgnoreCase))
+        {
+            return new MappedProblem(
+                StatusCodes.Status422UnprocessableEntity,
+                "https://tools.ietf.org/html/rfc4918#section-11.2",
+                "Unprocessable Entity",
+                msg,
+                "credit_note.original_not_found");
+        }
+
+        return new MappedProblem(
+            StatusCodes.Status422UnprocessableEntity,
+            "https://tools.ietf.org/html/rfc4918#section-11.2",
+            "Unprocessable Entity",
+            msg,
+            "credit_note.validation_failed");
+    }
+
+    private static MappedProblem MapInvoiceValidationException(InvoiceDomainValidationException ex)
+    {
+        var hasMatriculeError = ex.Errors.Any(e =>
+            e.Contains("Matricule Fiscal", StringComparison.OrdinalIgnoreCase));
+
+        var code = hasMatriculeError && ex.Errors.All(e => e.Contains("Matricule Fiscal", StringComparison.OrdinalIgnoreCase))
+            ? "invoice.invalid_matricule_fiscal"
+            : "invoice.validation_failed";
+
+        var errorDict = new Dictionary<string, string[]>(StringComparer.Ordinal);
+        foreach (var err in ex.Errors)
+        {
+            var key = err.Contains("Supplier Matricule Fiscal", StringComparison.OrdinalIgnoreCase)
+                ? "supplierMatriculeFiscal"
+                : err.Contains("Customer Matricule Fiscal", StringComparison.OrdinalIgnoreCase)
+                    ? "customer.matriculeFiscal"
+                    : "invoice";
+
+            if (errorDict.TryGetValue(key, out var existing))
+            {
+                errorDict[key] = [.. existing, err];
+            }
+            else
+            {
+                errorDict[key] = [err];
+            }
+        }
+
+        return new MappedProblem(
+            StatusCodes.Status422UnprocessableEntity,
+            "https://tools.ietf.org/html/rfc4918#section-11.2",
+            "Unprocessable Entity",
+            ex.Message,
+            code,
+            errorDict);
+    }
+}

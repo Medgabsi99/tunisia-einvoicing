@@ -1,0 +1,502 @@
+namespace TunisiaEInvoicing.Api.Endpoints;
+
+using System;
+using System.Collections.Generic;
+using System.Linq;
+using System.Threading;
+using Microsoft.AspNetCore.Builder;
+using Microsoft.AspNetCore.Http;
+using Microsoft.AspNetCore.Mvc;
+using Microsoft.AspNetCore.Routing;
+using Microsoft.Extensions.Logging;
+using TunisiaEInvoicing.Api.Contracts.Invoices;
+using TunisiaEInvoicing.Api.Errors;
+using TunisiaEInvoicing.Api.Security;
+using TunisiaEInvoicing.Api.Validation;
+using TunisiaEInvoicing.Infrastructure.Shared;
+using TunisiaEInvoicing.Modules.Invoicing.Contracts;
+
+public static class InvoiceEndpoints
+{
+    private const string LoggerCategory = "TunisiaEInvoicing.Api.Endpoints.InvoiceEndpoints";
+
+    private static readonly Action<ILogger, Exception?> LogCreateUnhandled =
+        LoggerMessage.Define(LogLevel.Error, new EventId(301, "CreateDraftUnhandled"), "Unhandled failure during POST /api/v1/invoices");
+
+    private static readonly Action<ILogger, int, string, Exception?> LogCreateRejected =
+        LoggerMessage.Define<int, string>(LogLevel.Warning, new EventId(302, "CreateDraftRejected"), "Rejected draft creation with status {StatusCode} code {Code}");
+
+    private static readonly Action<ILogger, Guid, Exception?> LogUpdateUnhandled =
+        LoggerMessage.Define<Guid>(LogLevel.Error, new EventId(303, "ReplaceDraftUnhandled"), "Unhandled failure during PUT /api/v1/invoices/{InvoiceId}");
+
+    private static readonly Action<ILogger, Guid, int, string, Exception?> LogUpdateRejected =
+        LoggerMessage.Define<Guid, int, string>(LogLevel.Warning, new EventId(304, "ReplaceDraftRejected"), "Rejected draft update for invoice {InvoiceId} with status {StatusCode} code {Code}");
+
+    private static readonly Action<ILogger, Guid, Guid, int, string, Exception?> LogIssueRejected =
+        LoggerMessage.Define<Guid, Guid, int, string>(LogLevel.Warning, new EventId(305, "IssueRejected"), "Issue rejected for invoice {InvoiceId} tenant {TenantId} with status {StatusCode} code {Code}");
+
+    private static readonly Action<ILogger, Guid, Guid, string, Exception?> LogIssueSucceeded =
+        LoggerMessage.Define<Guid, Guid, string>(LogLevel.Information, new EventId(306, "IssueSucceeded"), "Issued invoice {InvoiceId} for tenant {TenantId} with status {Status}");
+
+    private static readonly Action<ILogger, Guid, Guid, Exception?> LogIssueUnhandled =
+        LoggerMessage.Define<Guid, Guid>(LogLevel.Error, new EventId(307, "IssueUnhandled"), "Unhandled failure while issuing invoice {InvoiceId} for tenant {TenantId}");
+
+    private static readonly Action<ILogger, Guid, Exception?> LogCreditNoteUnhandled =
+        LoggerMessage.Define<Guid>(LogLevel.Error, new EventId(308, "CreditNoteUnhandled"), "Unhandled failure while creating credit note for original {OriginalInvoiceId}");
+
+    private static readonly Action<ILogger, Guid, int, string, Exception?> LogCreditNoteRejected =
+        LoggerMessage.Define<Guid, int, string>(LogLevel.Warning, new EventId(309, "CreditNoteRejected"), "Rejected credit note draft creation for original {OriginalInvoiceId} with status {StatusCode} code {Code}");
+
+    public static IEndpointRouteBuilder MapInvoiceEndpoints(this IEndpointRouteBuilder endpoints)
+    {
+        var group = endpoints.MapGroup("/api/v1/invoices");
+
+        // 1. POST /api/v1/invoices (create draft invoice)
+        group.MapPost("/", async (
+            HttpContext httpContext,
+            IInvoiceApplicationService invoiceService,
+            ILoggerFactory loggerFactory,
+            CancellationToken cancellationToken) =>
+        {
+            var parse = await StrictJsonBodyParser.ParseRequiredAsync<CreateDraftInvoiceHttpRequest>(
+                httpContext.Request,
+                cancellationToken);
+
+            if (!parse.IsSuccess)
+            {
+                return BuildParseError(parse, httpContext.Request.Path);
+            }
+
+            var req = parse.Value!;
+            var validationErrors = InvoiceRequestValidator.ValidateCreateDraft(req);
+            if (validationErrors.Count > 0)
+            {
+                return InvoiceProblemDetailsMapper.ValidationProblem(validationErrors, instance: httpContext.Request.Path);
+            }
+
+            var command = new CreateDraftInvoiceCommand(
+                req.IssueDate!.Value,
+                req.SupplierMatriculeFiscal!.Trim(),
+                new InvoiceCustomerCommand(
+                    req.Customer!.Name!.Trim(),
+                    req.Customer.Address!.Trim(),
+                    string.IsNullOrWhiteSpace(req.Customer.MatriculeFiscal) ? null : req.Customer.MatriculeFiscal.Trim()),
+                req.Lines!.Select(l => new InvoiceLineCommand(
+                    l.Description!.Trim(),
+                    l.Quantity!.Value,
+                    l.UnitPriceExclTax!.Value,
+                    l.VatRate!.Value)).ToList());
+
+            try
+            {
+                var created = await invoiceService.CreateDraftAsync(command, cancellationToken);
+                httpContext.Response.Headers.ETag = InvoiceEtag.Format(created.ConcurrencyToken);
+                var location = $"/api/v1/invoices/{created.Id}";
+                return Results.Created(location, MapToDetailResponse(created));
+            }
+            catch (Exception ex) when (ex is not OperationCanceledException)
+            {
+                var logger = loggerFactory.CreateLogger(LoggerCategory);
+                var mapped = InvoiceProblemDetailsMapper.FromException(ex);
+                if (mapped.StatusCode >= 500)
+                {
+                    LogCreateUnhandled(logger, ex);
+                }
+                else
+                {
+                    LogCreateRejected(logger, mapped.StatusCode, mapped.Code, null);
+                }
+
+                return InvoiceProblemDetailsMapper.ToHttpResult(mapped, httpContext.Request.Path);
+            }
+        })
+        .RequireAuthorization("invoice:create")
+        .WithMetadata(new RequestSizeLimitAttribute(StrictJsonBodyParser.MaxInvoiceRequestBodyBytes))
+        .WithName("CreateDraftInvoice")
+        .WithSummary("Creates a new draft invoice.");
+
+        // 2. GET /api/v1/invoices/{id}
+        group.MapGet("/{id}", async (
+            string id,
+            HttpContext httpContext,
+            IInvoiceApplicationService invoiceService,
+            CancellationToken cancellationToken) =>
+        {
+            if (!Guid.TryParse(id, out var invoiceId) || invoiceId == Guid.Empty)
+            {
+                return InvalidIdProblem(httpContext.Request.Path);
+            }
+
+            var detail = await invoiceService.GetByIdAsync(invoiceId, cancellationToken);
+            if (detail is null)
+            {
+                return NotFoundInvoice(httpContext.Request.Path);
+            }
+
+            httpContext.Response.Headers.ETag = InvoiceEtag.Format(detail.ConcurrencyToken);
+            return Results.Ok(MapToDetailResponse(detail));
+        })
+        .RequireAuthorization("invoice:read")
+        .WithName("GetInvoiceById")
+        .WithSummary("Retrieves a single invoice or credit note for the current tenant.");
+
+        // 3. GET /api/v1/invoices
+        group.MapGet("/", async (
+            HttpContext httpContext,
+            IInvoiceApplicationService invoiceService,
+            CancellationToken cancellationToken) =>
+        {
+            if (!InvoiceRequestValidator.TryParseInvoiceListQuery(httpContext.Request.Query, out var listQuery, out var errors))
+            {
+                return InvoiceProblemDetailsMapper.ValidationProblem(errors, instance: httpContext.Request.Path);
+            }
+
+            var pageResult = await invoiceService.ListAsync(listQuery!, cancellationToken);
+            var responseItems = pageResult.Items.Select(MapToSummaryResponse).ToList();
+
+            return Results.Ok(new PagedResponse<InvoiceSummaryResponse>(
+                responseItems,
+                pageResult.Page,
+                pageResult.PageSize,
+                pageResult.Total));
+        })
+        .RequireAuthorization("invoice:read")
+        .WithName("ListInvoices")
+        .WithSummary("Lists tenant invoices with filtering, deterministic sorting, and paging.");
+
+        // 4. PUT /api/v1/invoices/{id} (replace a Draft invoice; If-Match required)
+        group.MapPut("/{id}", async (
+            string id,
+            HttpContext httpContext,
+            IInvoiceApplicationService invoiceService,
+            ILoggerFactory loggerFactory,
+            CancellationToken cancellationToken) =>
+        {
+            if (!Guid.TryParse(id, out var invoiceId) || invoiceId == Guid.Empty)
+            {
+                return InvalidIdProblem(httpContext.Request.Path);
+            }
+
+            var ifMatchStatus = InvoiceEtag.TryParseIfMatch(httpContext.Request, out var expectedVersion);
+            if (ifMatchStatus == IfMatchStatus.Missing)
+            {
+                return InvoiceProblemDetailsMapper.ToHttpResult(
+                    new MappedProblem(
+                        StatusCodes.Status428PreconditionRequired,
+                        "https://tools.ietf.org/html/rfc6585#section-3",
+                        "Precondition Required",
+                        "The If-Match header is required when updating a draft invoice.",
+                        "invoice.precondition_required"),
+                    httpContext.Request.Path);
+            }
+
+            if (ifMatchStatus == IfMatchStatus.InvalidOrWeak)
+            {
+                return InvoiceProblemDetailsMapper.ToHttpResult(
+                    new MappedProblem(
+                        StatusCodes.Status412PreconditionFailed,
+                        "https://tools.ietf.org/html/rfc9110#section-15.5.13",
+                        "Precondition Failed",
+                        "The supplied If-Match ETag is invalid or does not match.",
+                        "invoice.precondition_failed"),
+                    httpContext.Request.Path);
+            }
+
+            var parse = await StrictJsonBodyParser.ParseRequiredAsync<ReplaceDraftInvoiceHttpRequest>(
+                httpContext.Request,
+                cancellationToken);
+
+            if (!parse.IsSuccess)
+            {
+                return BuildParseError(parse, httpContext.Request.Path);
+            }
+
+            var req = parse.Value!;
+            var validationErrors = InvoiceRequestValidator.ValidateReplaceDraft(req);
+            if (validationErrors.Count > 0)
+            {
+                return InvoiceProblemDetailsMapper.ValidationProblem(validationErrors, instance: httpContext.Request.Path);
+            }
+
+            var command = new ReplaceDraftInvoiceCommand(
+                invoiceId,
+                expectedVersion,
+                req.IssueDate!.Value,
+                req.SupplierMatriculeFiscal!.Trim(),
+                new InvoiceCustomerCommand(
+                    req.Customer!.Name!.Trim(),
+                    req.Customer.Address!.Trim(),
+                    string.IsNullOrWhiteSpace(req.Customer.MatriculeFiscal) ? null : req.Customer.MatriculeFiscal.Trim()),
+                req.Lines!.Select(l => new InvoiceLineCommand(
+                    l.Description!.Trim(),
+                    l.Quantity!.Value,
+                    l.UnitPriceExclTax!.Value,
+                    l.VatRate!.Value)).ToList());
+
+            try
+            {
+                var updated = await invoiceService.ReplaceDraftAsync(command, cancellationToken);
+                if (updated is null)
+                {
+                    return NotFoundInvoice(httpContext.Request.Path);
+                }
+
+                httpContext.Response.Headers.ETag = InvoiceEtag.Format(updated.ConcurrencyToken);
+                return Results.Ok(MapToDetailResponse(updated));
+            }
+            catch (Exception ex) when (ex is not OperationCanceledException)
+            {
+                var logger = loggerFactory.CreateLogger(LoggerCategory);
+                var mapped = InvoiceProblemDetailsMapper.FromException(ex);
+                if (mapped.StatusCode >= 500)
+                {
+                    LogUpdateUnhandled(logger, invoiceId, ex);
+                }
+                else
+                {
+                    LogUpdateRejected(logger, invoiceId, mapped.StatusCode, mapped.Code, null);
+                }
+
+                return InvoiceProblemDetailsMapper.ToHttpResult(mapped, httpContext.Request.Path);
+            }
+        })
+        .RequireAuthorization("invoice:create")
+        .WithMetadata(new RequestSizeLimitAttribute(StrictJsonBodyParser.MaxInvoiceRequestBodyBytes))
+        .WithName("ReplaceDraftInvoice")
+        .WithSummary("Replaces a draft invoice using optimistic concurrency (If-Match).");
+
+        // 5. POST /api/v1/invoices/{id}/issue
+        group.MapPost("/{id}/issue", async (
+            string id,
+            HttpContext httpContext,
+            ITenantContext tenantContext,
+            IIssueInvoiceService issueInvoiceService,
+            IInvoiceApplicationService invoiceService,
+            ILoggerFactory loggerFactory,
+            CancellationToken cancellationToken) =>
+        {
+            if (!Guid.TryParse(id, out var invoiceId) || invoiceId == Guid.Empty)
+            {
+                return InvalidIdProblem(httpContext.Request.Path);
+            }
+
+            var bodyCheck = await StrictJsonBodyParser.ParseOptionalEmptyObjectAsync(
+                httpContext.Request,
+                cancellationToken);
+
+            if (!bodyCheck.IsSuccess)
+            {
+                return BuildParseError(bodyCheck, httpContext.Request.Path);
+            }
+
+            var tenantId = tenantContext.CurrentTenantId.Value;
+            var logger = loggerFactory.CreateLogger(LoggerCategory);
+
+            try
+            {
+                var issueResult = await issueInvoiceService.IssueInvoiceAsync(
+                    new IssueInvoiceCommand(tenantId, invoiceId),
+                    cancellationToken);
+
+                if (!issueResult.IsSuccess)
+                {
+                    var failureProblem = InvoiceProblemDetailsMapper.FromIssueResult(issueResult);
+                    LogIssueRejected(logger, invoiceId, tenantId, failureProblem.StatusCode, failureProblem.Code, null);
+                    return InvoiceProblemDetailsMapper.ToHttpResult(failureProblem, httpContext.Request.Path);
+                }
+
+                var issued = await invoiceService.GetByIdAsync(invoiceId, cancellationToken);
+                if (issued is null)
+                {
+                    return NotFoundInvoice(httpContext.Request.Path);
+                }
+
+                LogIssueSucceeded(logger, issued.Id, tenantId, issued.Status, null);
+
+                httpContext.Response.Headers.ETag = InvoiceEtag.Format(issued.ConcurrencyToken);
+                return Results.Ok(MapToDetailResponse(issued));
+            }
+            catch (Exception ex) when (ex is not OperationCanceledException)
+            {
+                var mapped = InvoiceProblemDetailsMapper.FromException(ex);
+                if (mapped.StatusCode >= 500)
+                {
+                    LogIssueUnhandled(logger, invoiceId, tenantId, ex);
+                }
+                else
+                {
+                    LogIssueRejected(logger, invoiceId, tenantId, mapped.StatusCode, mapped.Code, null);
+                }
+
+                return InvoiceProblemDetailsMapper.ToHttpResult(mapped, httpContext.Request.Path);
+            }
+        })
+        .RequireAuthorization("invoice:issue")
+        .WithMetadata(new RequestSizeLimitAttribute(StrictJsonBodyParser.MaxInvoiceRequestBodyBytes))
+        .WithName("IssueInvoice")
+        .WithSummary("Atomically allocates a number, seals the business hash, and issues a draft invoice.");
+
+        // 6. POST /api/v1/invoices/{id}/credit-notes
+        group.MapPost("/{id}/credit-notes", async (
+            string id,
+            HttpContext httpContext,
+            IInvoiceApplicationService invoiceService,
+            ILoggerFactory loggerFactory,
+            CancellationToken cancellationToken) =>
+        {
+            if (!Guid.TryParse(id, out var originalInvoiceId) || originalInvoiceId == Guid.Empty)
+            {
+                return InvalidIdProblem(httpContext.Request.Path);
+            }
+
+            var parse = await StrictJsonBodyParser.ParseRequiredAsync<CreateCreditNoteDraftHttpRequest>(
+                httpContext.Request,
+                cancellationToken);
+
+            if (!parse.IsSuccess)
+            {
+                return BuildParseError(parse, httpContext.Request.Path);
+            }
+
+            var req = parse.Value!;
+            var validationErrors = InvoiceRequestValidator.ValidateCreateCreditNote(req);
+            if (validationErrors.Count > 0)
+            {
+                return InvoiceProblemDetailsMapper.ValidationProblem(validationErrors, instance: httpContext.Request.Path);
+            }
+
+            var command = new CreateCreditNoteDraftCommand(
+                originalInvoiceId,
+                req.IssueDate!.Value,
+                req.Lines!.Select(l => new InvoiceLineCommand(
+                    l.Description!.Trim(),
+                    l.Quantity!.Value,
+                    l.UnitPriceExclTax!.Value,
+                    l.VatRate!.Value)).ToList());
+
+            try
+            {
+                var created = await invoiceService.CreateCreditNoteDraftAsync(command, cancellationToken);
+                if (created is null)
+                {
+                    return NotFoundInvoice(httpContext.Request.Path);
+                }
+
+                httpContext.Response.Headers.ETag = InvoiceEtag.Format(created.ConcurrencyToken);
+                var location = $"/api/v1/invoices/{created.Id}";
+                return Results.Created(location, MapToDetailResponse(created));
+            }
+            catch (Exception ex) when (ex is not OperationCanceledException)
+            {
+                var logger = loggerFactory.CreateLogger(LoggerCategory);
+                var mapped = InvoiceProblemDetailsMapper.FromException(ex);
+                if (mapped.StatusCode >= 500)
+                {
+                    LogCreditNoteUnhandled(logger, originalInvoiceId, ex);
+                }
+                else
+                {
+                    LogCreditNoteRejected(logger, originalInvoiceId, mapped.StatusCode, mapped.Code, null);
+                }
+
+                return InvoiceProblemDetailsMapper.ToHttpResult(mapped, httpContext.Request.Path);
+            }
+        })
+        .RequireAuthorization("invoice:create")
+        .WithMetadata(new RequestSizeLimitAttribute(StrictJsonBodyParser.MaxInvoiceRequestBodyBytes))
+        .WithName("CreateCreditNoteDraft")
+        .WithSummary("Creates a draft credit note referencing an issued invoice.");
+
+        return endpoints;
+    }
+
+    private static IResult BuildParseError<T>(StrictJsonParseResult<T> parse, string? instance)
+    {
+        return InvoiceProblemDetailsMapper.ToHttpResult(
+            new MappedProblem(
+                parse.StatusCode,
+                parse.StatusCode == StatusCodes.Status413PayloadTooLarge
+                    ? "https://tools.ietf.org/html/rfc9110#section-15.5.14"
+                    : "https://tools.ietf.org/html/rfc9110#section-15.5.1",
+                parse.StatusCode == StatusCodes.Status413PayloadTooLarge ? "Payload Too Large" : "Bad Request",
+                parse.Detail!,
+                parse.ErrorCode!,
+                parse.Errors),
+            instance);
+    }
+
+    private static IResult InvalidIdProblem(string? instance)
+    {
+        return InvoiceProblemDetailsMapper.ValidationProblem(
+            new Dictionary<string, string[]> { ["id"] = ["Invoice id must be a valid non-empty GUID."] },
+            code: "request.invalid_id",
+            detail: "Invalid invoice identifier format.",
+            instance: instance);
+    }
+
+    private static IResult NotFoundInvoice(string? instance)
+    {
+        return InvoiceProblemDetailsMapper.ToHttpResult(
+            new MappedProblem(
+                StatusCodes.Status404NotFound,
+                "https://tools.ietf.org/html/rfc9110#section-15.5.5",
+                "Not Found",
+                "Invoice was not found.",
+                "invoice.not_found"),
+            instance);
+    }
+
+    private static InvoiceDetailResponse MapToDetailResponse(InvoiceDetailContractDto dto)
+    {
+        return new InvoiceDetailResponse(
+            dto.Id,
+            dto.Kind,
+            dto.Status,
+            dto.Number,
+            dto.OriginalInvoiceNumber,
+            dto.IssueDate,
+            dto.IssuedAt,
+            dto.SupplierMatriculeFiscal,
+            new InvoiceCustomerResponse(dto.Customer.Name, dto.Customer.Address, dto.Customer.MatriculeFiscal),
+            dto.Lines.Select(l => new InvoiceLineResponse(
+                l.Id,
+                l.Description,
+                l.Quantity,
+                l.UnitPriceExclTax,
+                l.VatRate,
+                l.NetAmount,
+                l.VatAmount)).ToList(),
+            MapTotalsResponse(dto.Totals),
+            dto.ContentHash);
+    }
+
+    private static InvoiceSummaryResponse MapToSummaryResponse(InvoiceSummaryContractDto dto)
+    {
+        return new InvoiceSummaryResponse(
+            dto.Id,
+            dto.Kind,
+            dto.Status,
+            dto.Number,
+            dto.OriginalInvoiceNumber,
+            dto.IssueDate,
+            dto.IssuedAt,
+            dto.SupplierMatriculeFiscal,
+            new InvoiceCustomerResponse(dto.Customer.Name, dto.Customer.Address, dto.Customer.MatriculeFiscal),
+            MapTotalsResponse(dto.Totals));
+    }
+
+    private static InvoiceTotalsResponse? MapTotalsResponse(InvoiceTotalsContractDto? totals)
+    {
+        if (totals is null)
+        {
+            return null;
+        }
+
+        return new InvoiceTotalsResponse(
+            totals.VatSummaries.Select(v => new VatRateSummaryResponse(v.VatRate, v.TaxableAmount, v.VatAmount)).ToList(),
+            totals.TotalExclTax,
+            totals.TotalVat,
+            totals.FiscalStamp,
+            totals.TotalPayable);
+    }
+}

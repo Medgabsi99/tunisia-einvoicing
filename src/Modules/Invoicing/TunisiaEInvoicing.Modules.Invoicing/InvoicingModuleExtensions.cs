@@ -25,6 +25,7 @@ public static class InvoicingModuleExtensions
         services.AddScoped<AdministrativeInvoiceQueryHandler>();
         services.AddScoped<INumberSequenceAllocator, PostgresNumberSequenceAllocator>();
         services.AddScoped<IIssueInvoiceService, IssueInvoiceService>();
+        services.AddScoped<IInvoiceApplicationService, InvoiceApplicationService>();
 
         return services;
     }

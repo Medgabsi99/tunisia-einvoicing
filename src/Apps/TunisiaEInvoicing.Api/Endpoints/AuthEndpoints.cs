@@ -66,6 +66,7 @@ public static class AuthEndpoints
                 role
             });
         })
+        .RequireAuthorization("auth:me")
         .WithName("GetCurrentUser")
         .WithSummary("Returns claims for the authenticated user and resolved tenant.");
 
