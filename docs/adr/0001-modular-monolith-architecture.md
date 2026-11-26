@@ -19,7 +19,7 @@ A **modular monolith** on .NET 10 / ASP.NET Core, one deployable, one PostgreSQL
 
 Modules (bounded contexts): `Invoicing`, `Taxation`, `Compliance.Teif`, `Submission`, `Audit`, `Identity`.
 
-**Issue transaction.** One local ACID transaction performs: validate the draft → lock the tenant's counter row (`SELECT … FOR UPDATE`) → assign the next number → seal the business content (content hash) → set state `Issued` → append the audit event → insert the outbox message. Signing and submission happen afterwards (ADR 0003).
+**Issue transaction.** One local ACID transaction performs: validate the draft → allocate the next number from the tenant/series/year counter row (row lock via INSERT … ON CONFLICT DO UPDATE … RETURNING, A22) → seal the business content (content hash) → set state `Issued` → append the audit event → insert the outbox message. Signing and submission happen afterwards (ADR 0003).
 
 **Boundary rules**
 
@@ -27,7 +27,17 @@ Modules (bounded contexts): `Invoicing`, `Taxation`, `Compliance.Teif`, `Submiss
 - Cross-module reactions use in-process domain events and the outbox, not shared tables.
 - Enforced by architecture tests that fail the build on forbidden references.
 - One schema per module inside the same database.
-- **The one allowed cross-schema write path** is the Issue transaction, which writes Invoicing rows (invoice, counter), an Audit event and a Submission outbox message atomically. It does so through a shared unit of work (one connection and one transaction) owned by `Infrastructure.Shared`; modules do not open their own transactions for it **[ASSUMPTION]**. Confirm in Phase 3, because it decides whether each module gets its own `DbContext`.
+- **The one allowed cross-schema write path** is the Issue transaction, which writes Invoicing rows (invoice, counter), an Audit event and a Submission outbox message atomically. It does so through a shared unit of work (one connection and one transaction) owned by `Infrastructure.Shared`; modules do not open their own transactions for it **[ASSUMPTION]**. Confirmed in Phase 3: each module has its own DbContext, coordinated by the shared unit of work (ADR 0004).
+
+## Enforced architecture rules
+
+These rules are enforced by the architecture tests (`ModuleBoundaryTests`). Each has a proof test that fails on a violating input.
+
+1. **Rule 1:** a module implementation assembly references no other module's implementation, only its `*.Contracts`.
+2. **Rule 2:** `*.Contracts` assemblies reference no module implementation, `Infrastructure.Shared`, EF Core or ASP.NET Core.
+3. **Rule 3:** module assemblies do not reference the Api host.
+4. **Rule 4:** the only public types in a module implementation assembly are `*ModuleExtensions`.
+5. **Rule 5:** `IgnoreQueryFilters` may be called only from allow-listed types: `AdministrativeInvoiceQueryHandler` (Invoicing) and `AuthenticationService` (Identity login lookup, ADR 0005). Enforced by an IL scan with a non-vacuity test.
 
 ## Consequences
 

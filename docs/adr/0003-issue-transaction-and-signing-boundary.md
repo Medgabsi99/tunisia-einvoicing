@@ -1,7 +1,7 @@
 # ADR 0003: What happens inside the Issue transaction, and where signing lives
 
 ## Status
-Accepted (new, 2026-11-23). Supersedes the ambiguity in ADR 0001 between "Issued" and "cryptographically immutable".
+Accepted (new, 2026-11-23); amended 2026-11-25 (failure contract of IssueInvoiceService). Supersedes the ambiguity in ADR 0001 between "Issued" and "cryptographically immutable".
 
 ## Context
 The lifecycle is `Draft → Issued → Signed → Submitted → Registered | Rejected` (A09). Two questions were left open:
@@ -15,7 +15,7 @@ Signing may use a hardware token or remote service that is slow or unavailable (
 **Inside the Issue transaction (fast, local, database only):**
 
 1. Validate the draft (Code TVA art. 18 § II mentions, totals recomputed).
-2. Lock the tenant counter row and allocate the number.
+2. Allocate the number from the tenant/series/year counter row (row lock held until commit; baseline A22).
 3. Compute the **content hash** (SHA-256 over a canonical serialisation of the business content: number, date, parties, lines, taxes, totals).
 4. Set state `Issued`; persist the hash; append the audit event.
 5. Insert the outbox message `InvoiceIssued`.
@@ -36,7 +36,7 @@ Signing may use a hardware token or remote service that is slow or unavailable (
 The issuance transaction explicitly distinguishes clean business failure results (returned without throwing) from operational or invariant violations (which abort the transaction, rollback, and throw):
 
 1. **Clean Failure Return (`IssueInvoiceResult(false, null, Error)`)**:
-   - The invoice does not exist or does not belong to the calling tenant (draft row not found under tenant query filter).
+   - The invoice does not exist or does not belong to the calling tenant (draft row not found for this tenant).
    - The invoice is not in `Draft` state (e.g. already `Issued`, `Signed`, `Submitted`, etc.).
    - Concurrency conflict on the draft row (`DbUpdateConcurrencyException`).
    In these scenarios, the service rolls back the transaction using `CancellationToken.None` and returns the descriptive error message, consuming no sequence counter.
