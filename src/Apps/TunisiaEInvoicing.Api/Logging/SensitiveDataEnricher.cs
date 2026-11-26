@@ -23,6 +23,7 @@ public sealed class SensitiveDataEnricher : ILogEventEnricher
     private static readonly HashSet<string> SensitiveWords = new(StringComparer.OrdinalIgnoreCase)
     {
         "Password",
+        "PasswordHash",
         "Secret",
         "ClientSecret",
         "PrivateKey",
@@ -30,8 +31,13 @@ public sealed class SensitiveDataEnricher : ILogEventEnricher
         "AuthToken",
         "AccessToken",
         "RefreshToken",
+        "IdToken",
+        "BearerToken",
+        "Bearer",
+        "Jwt",
         "ApiKey",
         "Authorization",
+        "AuthorizationHeader",
         "CertPassword",
         "MatriculeFiscalSecret"
     };

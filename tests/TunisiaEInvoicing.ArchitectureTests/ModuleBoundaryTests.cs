@@ -79,7 +79,8 @@ public sealed class ModuleBoundaryTests
     {
         var allowedCallers = new HashSet<string>(StringComparer.Ordinal)
         {
-            "TunisiaEInvoicing.Modules.Invoicing.Persistence.AdministrativeInvoiceQueryHandler"
+            "TunisiaEInvoicing.Modules.Invoicing.Persistence.AdministrativeInvoiceQueryHandler",
+            "TunisiaEInvoicing.Modules.Identity.Services.AuthenticationService"
         };
 
         var violations = FindRule5Violations(ModuleAssemblies, allowedCallers);
@@ -137,7 +138,8 @@ public sealed class ModuleBoundaryTests
         // ArchitectureTests contains ViolatingQueryFiltersCaller which invokes IgnoreQueryFilters().
         var allowedCallers = new HashSet<string>(StringComparer.Ordinal)
         {
-            "TunisiaEInvoicing.Modules.Invoicing.Persistence.AdministrativeInvoiceQueryHandler"
+            "TunisiaEInvoicing.Modules.Invoicing.Persistence.AdministrativeInvoiceQueryHandler",
+            "TunisiaEInvoicing.Modules.Identity.Services.AuthenticationService"
         };
 
         var violations = FindRule5Violations([typeof(ViolatingQueryFiltersCaller).Assembly], allowedCallers);
@@ -156,6 +158,25 @@ public sealed class ModuleBoundaryTests
         var targetMethod = handlerType.GetMethod("GetAllInvoicesUnfilteredAsync")!;
 
         var stateMachineType = handlerType.GetNestedTypes(BindingFlags.NonPublic)
+            .First(t => t.Name.Contains(targetMethod.Name, StringComparison.Ordinal));
+
+        var moveNextMethod = stateMachineType
+            .GetMethod("MoveNext", BindingFlags.NonPublic | BindingFlags.Instance)!;
+
+        var il = moveNextMethod.GetMethodBody()!.GetILAsByteArray()!;
+        Assert.True(CallsMethodNamed(il, moveNextMethod.Module, "IgnoreQueryFilters"));
+    }
+
+    [Fact]
+    public void Rule5_NonVacuity_DetectsIgnoreQueryFiltersInAuthenticationService()
+    {
+        var serviceType = IdentityAssembly.GetType(
+            "TunisiaEInvoicing.Modules.Identity.Services.AuthenticationService",
+            throwOnError: true)!;
+
+        var targetMethod = serviceType.GetMethod("LoginAsync")!;
+
+        var stateMachineType = serviceType.GetNestedTypes(BindingFlags.NonPublic)
             .First(t => t.Name.Contains(targetMethod.Name, StringComparison.Ordinal));
 
         var moveNextMethod = stateMachineType

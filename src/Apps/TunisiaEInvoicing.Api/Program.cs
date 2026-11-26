@@ -1,6 +1,7 @@
 using System.Globalization;
 using Serilog;
 using Serilog.Events;
+using TunisiaEInvoicing.Api.Endpoints;
 using TunisiaEInvoicing.Api.Logging;
 using TunisiaEInvoicing.Infrastructure.Shared;
 using TunisiaEInvoicing.Modules.Audit;
@@ -64,7 +65,7 @@ try
     builder.Services.AddComplianceTeifModule();
     builder.Services.AddSubmissionModule();
     builder.Services.AddAuditModule(builder.Configuration);
-    builder.Services.AddIdentityModule();
+    builder.Services.AddIdentityModule(builder.Configuration);
 
     var app = builder.Build();
 
@@ -76,6 +77,16 @@ try
         foreach (var runner in migrationRunners)
         {
             await runner.MigrateAsync();
+        }
+
+        // Opt-in development user seeding (ADR 0005)
+        if (string.Equals(app.Configuration["SEED_DEV_USERS"], "true", StringComparison.OrdinalIgnoreCase))
+        {
+            var seeders = scope.ServiceProvider.GetServices<IDevDataSeeder>();
+            foreach (var seeder in seeders)
+            {
+                await seeder.SeedAsync();
+            }
         }
     }
 
@@ -117,6 +128,8 @@ try
         Predicate = check => check.Tags.Contains("ready")
     });
     app.MapHealthChecks("/health");
+
+    app.MapAuthEndpoints();
 
     app.MapGet("/", (ISystemClock clock) => Results.Ok(new
     {

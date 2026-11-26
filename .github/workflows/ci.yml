@@ -91,7 +91,7 @@ jobs:
           done
 
           tables=$(docker compose -f docker/docker-compose.yml exec -T db psql -U postgres -d tunisia_einvoicing -tA -c \
-            "SELECT to_regclass('invoicing.invoices') IS NOT NULL AND to_regclass('taxation.vat_rates') IS NOT NULL AND to_regclass('audit.audit_logs') IS NOT NULL")
+            "SELECT to_regclass('invoicing.invoices') IS NOT NULL AND to_regclass('taxation.vat_rates') IS NOT NULL AND to_regclass('audit.audit_logs') IS NOT NULL AND to_regclass('identity.users') IS NOT NULL")
           echo "Migrated tables present: ${tables}"
 
           docker compose -f docker/docker-compose.yml logs api | tail -50
