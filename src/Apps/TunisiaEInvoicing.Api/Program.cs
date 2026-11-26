@@ -79,7 +79,7 @@ try
     builder.Services.AddAuthentication(JwtBearerDefaults.AuthenticationScheme)
         .AddJwtBearer();
 
-    // Authorization: Default-deny fallback policy + fine-grained permission policies
+    // Authorization: Default-deny fallback policy + role-based policies (RequireRole) mapped to the permission matrix
     builder.Services.AddAuthorization(options =>
     {
         options.FallbackPolicy = new AuthorizationPolicyBuilder()
@@ -154,7 +154,8 @@ try
 
     builder.Services.AddHsts(options =>
     {
-        options.Preload = true;
+        // Preload is deliberately not enabled in the template; enabling preload must be a deployer decision.
+        options.Preload = false;
         options.IncludeSubDomains = true;
         options.MaxAge = TimeSpan.FromDays(365);
     });
@@ -289,7 +290,6 @@ try
     {
         Service = "TunisiaEInvoicing.Api",
         Status = "Operational",
-        Environment = app.Environment.EnvironmentName,
         TimestampUtc = clock.UtcNow
     })).AllowAnonymous();
 

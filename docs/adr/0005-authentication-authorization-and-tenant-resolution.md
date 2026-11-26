@@ -13,7 +13,7 @@ To transition from a development prototype to an authenticatable system, we must
 1. An identity store and credential verification mechanism.
 2. A cryptographically sound token issuance and validation model.
 3. A strict mapping from validated credentials to tenant identity (`ITenantContext`).
-4. Role-based and permission-based authorization with default-deny policies.
+4. Role-based authorization policies (`RequireRole`) mapped to the permission matrix, with default-deny fallback policies.
 5. Strict adherence to ADR 0001 modular monolith boundaries (no leakage of ASP.NET Core or EF Core into contracts, encapsulated internal module implementations, and controlled query filter bypass).
 
 **Legal & Regulatory Note**:
@@ -58,11 +58,11 @@ Tunisian legislation (Code TVA art. 18 § II ter; decree 2016-1066) defines requ
 - **Single-Tenant Association and Globally Unique Email [ASSUMPTION A27]**: Each user belongs to exactly one tenant (`TenantId` column on `identity.users`, NOT NULL). Normalized email is globally unique across the system (`IX_users_email` unique index on `email`). Multi-tenant users and cross-tenant switching are recorded as **[OPEN: question 12]**.
 - **Sole Source of Tenant Identity**: `TenantId` is derived **exclusively** from the validated `tenant_id` claim in the authenticated JWT. It is **never** accepted from HTTP request headers, query parameters, route segments, or request bodies.
 
-### 4. Authorization Model: Roles, Permissions, and Default-Deny
-- **Roles & Permissions Matrix**:
-  We define three primary roles mapped to fine-grained permission claims:
+### 4. Authorization Model: Role-Based Policies, Permission Matrix, and Default-Deny
+- **Role-Based Policy Mapping (`RequireRole`)**:
+  Authorization is implemented via ASP.NET Core named policies configured with `RequireRole(...)` mapped to the permission matrix below. Issued JWT access tokens carry a single `"role"` claim (`Admin`, `Accountant`, or `Auditor`); separate permission claims do **not** exist in the token or identity model.
 
-| Permission | Description | Admin | Accountant | Auditor (Read-Only) |
+| Policy (Permission Name) | Description | Admin | Accountant | Auditor (Read-Only) |
 |---|---|:---:|:---:|:---:|
 | `invoice:create` | Create draft invoices and credit notes | Yes | Yes | No |
 | `invoice:issue` | Issue invoices (allocate numbers, seal hash) | Yes | Yes | No |
@@ -174,7 +174,7 @@ Tunisian legislation (Code TVA art. 18 § II ter; decree 2016-1066) defines requ
 
 ### 12. Transport Security (HSTS / HTTPS Redirection), Security Headers & CORS
 - **HTTPS Redirection & Container Behaviour [ASSUMPTION A33]**: The Docker container listens solely on plain HTTP port `8080` (`ASPNETCORE_HTTP_PORTS=8080`) assuming TLS termination happens at a reverse proxy/load balancer. Unconditionally calling `app.UseHttpsRedirection()` without an HTTPS port causes ASP.NET Core to emit `"Failed to determine the https port for redirect"` warnings and risks breaking reverse-proxy traffic. Therefore `UseHttpsRedirection()` (with configured `HttpsPort` when specified) is added **only** when `ASPNETCORE_HTTPS_PORT`, `HTTPS_PORTS`, or an `https://` URL in `ASPNETCORE_URLS` is configured — eliminating the warning cleanly on HTTP-only hosts while preserving redirects wherever TLS/HTTPS is bound.
-- **HSTS**: `AddHsts` (`MaxAge = 365 days`, `IncludeSubDomains = true`, `Preload = true`) and `app.UseHsts()` are enabled outside `Development`. Per ASP.NET Core behavior, `Strict-Transport-Security` is emitted only over HTTPS requests (or proxy-terminated HTTPS once trusted `ForwardedHeaders` are configured, or directly at the edge proxy).
+- **HSTS**: `AddHsts` (`MaxAge = 365 days`, `IncludeSubDomains = true`, `Preload = false`) and `app.UseHsts()` are enabled outside `Development`. HSTS `Preload` is deliberately **not** enabled in the template because browser preload list inclusion permanently affects an entire domain hierarchy and must be a conscious deployer decision. Per ASP.NET Core behavior, `Strict-Transport-Security` is emitted only over HTTPS requests (or proxy-terminated HTTPS once trusted `ForwardedHeaders` are configured, or directly at the edge proxy).
 - **Security Headers & Kestrel Hardening**: Every HTTP response receives:
   - `X-Content-Type-Options: nosniff`
   - `X-Frame-Options: DENY`

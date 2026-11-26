@@ -15,6 +15,7 @@ internal sealed class ConfigureJwtBearerOptions : IConfigureNamedOptions<JwtBear
 
     public ConfigureJwtBearerOptions(ITokenService tokenService)
     {
+        ArgumentNullException.ThrowIfNull(tokenService);
         _tokenService = tokenService;
     }
 
@@ -30,10 +31,13 @@ internal sealed class ConfigureJwtBearerOptions : IConfigureNamedOptions<JwtBear
     {
         ArgumentNullException.ThrowIfNull(options);
 
-        if (_tokenService is TokenService concreteService)
+        if (_tokenService is not TokenService concreteService)
         {
-            options.TokenValidationParameters = concreteService.CreateValidationParameters();
+            throw new InvalidOperationException(
+                $"Configured {nameof(ITokenService)} implementation '{_tokenService.GetType().FullName}' must be the internal {nameof(TokenService)} so JWT bearer validation parameters stay consistent.");
         }
+
+        options.TokenValidationParameters = concreteService.CreateValidationParameters();
 
         options.MapInboundClaims = false;
 

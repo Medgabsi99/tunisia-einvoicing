@@ -46,7 +46,7 @@ The script backs up any pre-existing `docker/.env` and restores it in a `finally
 
 ## Authentication
 
-Phase 4 implements an in-app identity store (`identity` schema), asymmetric `RS256` short-lived JWT access tokens, default-deny authorization, and token-based tenant resolution (`tenant_id` claim). See [ADR 0005](docs/adr/0005-authentication-authorization-and-tenant-resolution.md) for trade-offs and security boundaries (no invoice endpoints, TEIF XML, or TTN transmission exist yet).
+Phase 4 implements an in-app identity store (`identity` schema), asymmetric `RS256` short-lived JWT access tokens, default-deny authorization, role-based authorization policies (`RequireRole`) mapped to the permission matrix (`invoice:create`, `invoice:issue`, `invoice:read`, `audit:read`, `user:manage` over roles `Admin`, `Accountant`, `Auditor` via the single `"role"` claim—no permission claims are issued), and token-based tenant resolution (`tenant_id` claim). See [ADR 0005](docs/adr/0005-authentication-authorization-and-tenant-resolution.md) for trade-offs and security boundaries (no invoice endpoints, TEIF XML, or TTN transmission exist yet).
 
 ### Seeded Development Accounts (Development Only)
 
@@ -67,17 +67,22 @@ In `Staging`/`Production`, `Identity:Jwt:PrivateKeyPem` (or `JWT_PRIVATE_KEY_PEM
 
 The `/api/v1/verification/*` probe endpoints are mapped **only** in `Development` and `Testing` environments (returning `404` in `Production`/`Staging`), whereas `/api/v1/auth/me` exists in all environments.
 
-### Obtaining a Token & Calling Protected Endpoints (`curl.exe`)
+### Obtaining a Token & Calling Protected Endpoints (`curl.exe` in PowerShell)
 
-```bash
-# 1. Authenticate and extract access token
-curl.exe -s -X POST http://localhost:8080/api/v1/auth/login ^
-  -H "Content-Type: application/json" ^
-  -d "{\"email\":\"admin@tunisia-einvoicing.local\",\"password\":\"YourStrongDevPassword#2026!\"}"
+```powershell
+# 1. Authenticate and extract the access token
+$loginBody = @{
+    email    = "admin@tunisia-einvoicing.local"
+    password = "YourStrongDevPassword#2026!"
+} | ConvertTo-Json -Compress
 
-# 2. Call the authenticated user-info endpoint (replace <ACCESS_TOKEN>)
-curl.exe -i http://localhost:8080/api/v1/auth/me ^
-  -H "Authorization: Bearer <ACCESS_TOKEN>"
+$token = ($loginBody | curl.exe -s -X POST http://localhost:8080/api/v1/auth/login `
+    -H "Content-Type: application/json" `
+    --data-binary "@-" | ConvertFrom-Json).accessToken
+
+# 2. Call the authenticated user-info endpoint
+curl.exe -i http://localhost:8080/api/v1/auth/me `
+    -H "Authorization: Bearer $token"
 ```
 
 ### Obtaining a Token & Calling Protected Endpoints (PowerShell)

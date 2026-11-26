@@ -6,10 +6,13 @@ using System.Globalization;
 using System.Linq;
 using System.Net;
 using System.Net.Http;
+using System.Text.Json;
 using System.Threading.Tasks;
 using Microsoft.AspNetCore.Hosting;
+using Microsoft.AspNetCore.HttpsPolicy;
 using Microsoft.AspNetCore.Mvc.Testing;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Options;
 using Serilog.Core;
 using Serilog.Events;
 using Xunit;
@@ -63,6 +66,36 @@ public sealed class SecurityHeadersTests : IClassFixture<WebApplicationFactory<P
         Assert.DoesNotContain(
             sink.Events,
             e => e.RenderMessage(CultureInfo.InvariantCulture).Contains("Failed to determine the https port", StringComparison.OrdinalIgnoreCase));
+    }
+
+    [Fact]
+    public async Task RootEndpoint_DoesNotExposeEnvironmentName()
+    {
+        var client = _factory.CreateClient();
+
+        var response = await client.GetAsync("/");
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+
+        var body = await response.Content.ReadAsStringAsync();
+        using var json = JsonDocument.Parse(body);
+        var root = json.RootElement;
+
+        Assert.Equal("TunisiaEInvoicing.Api", root.GetProperty("service").GetString());
+        Assert.Equal("Operational", root.GetProperty("status").GetString());
+        Assert.True(root.TryGetProperty("timestampUtc", out _));
+        Assert.False(root.TryGetProperty("environment", out _));
+        Assert.False(root.TryGetProperty("environmentName", out _));
+    }
+
+    [Fact]
+    public void HstsOptions_PreloadIsDisabledByDefault()
+    {
+        using var scope = _factory.Services.CreateScope();
+        var hstsOptions = scope.ServiceProvider.GetRequiredService<IOptions<HstsOptions>>().Value;
+
+        Assert.False(hstsOptions.Preload);
+        Assert.True(hstsOptions.IncludeSubDomains);
+        Assert.Equal(TimeSpan.FromDays(365), hstsOptions.MaxAge);
     }
 
     private static void AssertSecurityHeaders(HttpResponseMessage response)
