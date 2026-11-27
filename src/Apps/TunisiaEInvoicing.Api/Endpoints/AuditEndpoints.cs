@@ -1,5 +1,6 @@
 namespace TunisiaEInvoicing.Api.Endpoints;
 
+using System.Collections.Generic;
 using System.Linq;
 using System.Threading;
 using Microsoft.AspNetCore.Builder;
@@ -7,6 +8,7 @@ using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Routing;
 using TunisiaEInvoicing.Api.Contracts.Invoices;
 using TunisiaEInvoicing.Api.Errors;
+using TunisiaEInvoicing.Api.OpenApi;
 using TunisiaEInvoicing.Api.Validation;
 using TunisiaEInvoicing.Modules.Audit.Contracts;
 
@@ -43,7 +45,16 @@ public static class AuditEndpoints
         })
         .RequireAuthorization("audit:read")
         .WithName("ListAuditEntries")
-        .WithSummary("Reads tenant-scoped append-only audit log entries with filtering and paging.");
+        .WithSummary("Reads tenant-scoped append-only audit log entries with filtering and paging.")
+        .WithMetadata(new ApiEndpointOpenApiMetadata(
+            SuccessStatusCode: 200,
+            SuccessResponseType: typeof(PagedResponse<AuditLogItemResponse>),
+            ProblemResponses: new Dictionary<int, (string, string[])>
+            {
+                [400] = ("Invalid paging or filter query parameters.", ["request.validation_failed"]),
+                [401] = ("Missing or invalid Bearer token.", []),
+                [403] = ("Authenticated role lacks audit:read policy.", [])
+            }));
 
         return endpoints;
     }

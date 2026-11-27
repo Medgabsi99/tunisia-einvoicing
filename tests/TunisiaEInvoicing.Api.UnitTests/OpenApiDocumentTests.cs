@@ -1,0 +1,215 @@
+namespace TunisiaEInvoicing.Api.UnitTests;
+
+using System;
+using System.Collections.Generic;
+using System.Linq;
+using System.Net;
+using System.Net.Http.Headers;
+using System.Security.Cryptography;
+using System.Text.Json;
+using System.Threading.Tasks;
+using Microsoft.AspNetCore.Authorization;
+using Microsoft.AspNetCore.Hosting;
+using Microsoft.AspNetCore.Http;
+using Microsoft.AspNetCore.Mvc.Testing;
+using Microsoft.AspNetCore.Routing;
+using Microsoft.Extensions.DependencyInjection;
+using TunisiaEInvoicing.Modules.Identity.Contracts;
+using Xunit;
+
+public sealed class OpenApiDocumentTests
+{
+    private static readonly HashSet<string> AnonymousAllowList = new(StringComparer.OrdinalIgnoreCase)
+    {
+        "/",
+        "/health",
+        "/health/live",
+        "/health/ready",
+        "/api/v1/auth/login",
+        "/openapi/{documentName}.json"
+    };
+
+    [Fact]
+    public async Task DevelopmentHost_OpenApiDocument_IncludesBearerSchemeAllProtectedRoutesHeadersProblemDetailsAndNoSecrets()
+    {
+        using var factory = new WebApplicationFactory<Program>().WithWebHostBuilder(builder =>
+        {
+            builder.UseEnvironment("Development");
+            builder.UseSetting("ConnectionStrings:DefaultConnection", "Host=127.0.0.1;Port=54329;Database=dummy_unreachable;Username=postgres;Password=dummy;Timeout=1;Command Timeout=1;");
+            builder.UseSetting("Database:ApplyMigrationsOnStartup", "false");
+        });
+
+        var client = factory.CreateClient();
+        var response = await client.GetAsync("/openapi/v1.json");
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+
+        var rawJson = await response.Content.ReadAsStringAsync();
+
+        // Must never contain secrets or example JWT tokens
+        Assert.DoesNotContain("-----BEGIN", rawJson, StringComparison.OrdinalIgnoreCase);
+        Assert.DoesNotContain("eyJ", rawJson, StringComparison.Ordinal);
+        Assert.DoesNotContain("PrivateKey", rawJson, StringComparison.OrdinalIgnoreCase);
+
+        using var doc = JsonDocument.Parse(rawJson);
+        var root = doc.RootElement;
+
+        // 1. Bearer security scheme
+        var securitySchemes = root.GetProperty("components").GetProperty("securitySchemes");
+        Assert.True(securitySchemes.TryGetProperty("Bearer", out var bearerScheme));
+        Assert.Equal("http", bearerScheme.GetProperty("type").GetString());
+        Assert.Equal("bearer", bearerScheme.GetProperty("scheme").GetString());
+        Assert.Equal("JWT", bearerScheme.GetProperty("bearerFormat").GetString());
+
+        // 2. DTO and ProblemDetails schemas present
+        var schemas = root.GetProperty("components").GetProperty("schemas");
+        foreach (var requiredSchema in new[]
+        {
+            "ProblemDetails",
+            "CreateDraftInvoiceHttpRequest",
+            "ReplaceDraftInvoiceHttpRequest",
+            "CreateCreditNoteDraftHttpRequest",
+            "UpsertTenantProfileHttpRequest",
+            "InvoiceDetailResponse",
+            "TenantProfileResponse",
+            "LoginRequest",
+            "LoginResponse"
+        })
+        {
+            Assert.True(schemas.TryGetProperty(requiredSchema, out _), $"Expected schema '{requiredSchema}' in OpenAPI components.schemas.");
+        }
+
+        // 3. Derive expected routes and security requirements dynamically from EndpointDataSource
+        var endpointDataSource = factory.Services.GetRequiredService<EndpointDataSource>();
+        var pathsElement = root.GetProperty("paths");
+
+        var expectedRouteEndpoints = endpointDataSource.Endpoints
+            .OfType<RouteEndpoint>()
+            .Where(e =>
+            {
+                var path = NormalizePath(e.RoutePattern.RawText);
+                return path.StartsWith("/api/v1/invoices", StringComparison.OrdinalIgnoreCase)
+                    || path.StartsWith("/api/v1/audit", StringComparison.OrdinalIgnoreCase)
+                    || path.StartsWith("/api/v1/tenant", StringComparison.OrdinalIgnoreCase)
+                    || path.StartsWith("/api/v1/auth", StringComparison.OrdinalIgnoreCase)
+                    || path.Equals("/", StringComparison.Ordinal);
+            })
+            .ToList();
+
+        Assert.NotEmpty(expectedRouteEndpoints);
+
+        foreach (var endpoint in expectedRouteEndpoints)
+        {
+            var openApiPath = NormalizePath(endpoint.RoutePattern.RawText);
+            Assert.True(pathsElement.TryGetProperty(openApiPath, out var pathItem), $"Missing path '{openApiPath}' in OpenAPI document.");
+
+            var methods = endpoint.Metadata.GetMetadata<HttpMethodMetadata>()?.HttpMethods ?? [];
+            foreach (var httpMethod in methods)
+            {
+                var lowerMethod = httpMethod.ToLowerInvariant();
+                Assert.True(pathItem.TryGetProperty(lowerMethod, out var operation), $"Missing operation '{httpMethod} {openApiPath}' in OpenAPI document.");
+
+                var isAnonymous = endpoint.Metadata.GetMetadata<IAllowAnonymous>() is not null || AnonymousAllowList.Contains(openApiPath);
+                if (isAnonymous)
+                {
+                    Assert.False(operation.TryGetProperty("security", out _), $"Anonymous endpoint '{httpMethod} {openApiPath}' must not require Bearer security.");
+                }
+                else
+                {
+                    Assert.True(operation.TryGetProperty("security", out var secArray), $"Protected endpoint '{httpMethod} {openApiPath}' must require Bearer security.");
+                    var hasBearer = secArray.EnumerateArray().Any(req => req.TryGetProperty("Bearer", out _));
+                    Assert.True(hasBearer, $"Protected endpoint '{httpMethod} {openApiPath}' security array must reference Bearer.");
+                }
+            }
+        }
+
+        // 4. Verify operation summaries, headers (ETag, If-Match, Idempotency-Key), and ProblemDetails status codes
+        var postInvoicesOp = pathsElement.GetProperty("/api/v1/invoices").GetProperty("post");
+        Assert.False(string.IsNullOrWhiteSpace(postInvoicesOp.GetProperty("summary").GetString()));
+        Assert.Contains(postInvoicesOp.GetProperty("parameters").EnumerateArray(), p => p.GetProperty("name").GetString() == "Idempotency-Key");
+        Assert.True(postInvoicesOp.GetProperty("responses").GetProperty("201").GetProperty("headers").TryGetProperty("ETag", out _));
+        Assert.True(postInvoicesOp.GetProperty("responses").GetProperty("201").GetProperty("headers").TryGetProperty("Idempotent-Replayed", out _));
+        Assert.True(postInvoicesOp.GetProperty("responses").TryGetProperty("422", out var post422));
+        Assert.Contains("tenant.supplier_profile_missing", post422.GetProperty("description").GetString()!, StringComparison.Ordinal);
+        Assert.Contains("invoice.issue_date_in_future", post422.GetProperty("description").GetString()!, StringComparison.Ordinal);
+        Assert.Contains("idempotency.key_reuse_mismatch", post422.GetProperty("description").GetString()!, StringComparison.Ordinal);
+        Assert.True(postInvoicesOp.GetProperty("responses").TryGetProperty("409", out var post409));
+        Assert.Contains("idempotency.in_progress", post409.GetProperty("description").GetString()!, StringComparison.Ordinal);
+        Assert.True(post409.GetProperty("headers").TryGetProperty("Retry-After", out _));
+
+        var putInvoiceOp = pathsElement.GetProperty("/api/v1/invoices/{id}").GetProperty("put");
+        Assert.Contains(putInvoiceOp.GetProperty("parameters").EnumerateArray(), p => p.GetProperty("name").GetString() == "If-Match" && p.GetProperty("required").GetBoolean());
+        foreach (var status in new[] { "400", "401", "403", "404", "409", "412", "413", "422", "428" })
+        {
+            Assert.True(putInvoiceOp.GetProperty("responses").TryGetProperty(status, out var respObj), $"Expected status '{status}' on PUT /api/v1/invoices/{{id}}.");
+            Assert.True(respObj.GetProperty("content").TryGetProperty("application/problem+json", out _));
+        }
+
+        var putProfileOp = pathsElement.GetProperty("/api/v1/tenant/profile").GetProperty("put");
+        Assert.Contains(putProfileOp.GetProperty("parameters").EnumerateArray(), p => p.GetProperty("name").GetString() == "If-Match");
+        Assert.True(putProfileOp.GetProperty("responses").TryGetProperty("409", out var profile409));
+        Assert.Contains("tenant.matricule_locked", profile409.GetProperty("description").GetString()!, StringComparison.Ordinal);
+        Assert.Contains("tenant.profile_conflict", profile409.GetProperty("description").GetString()!, StringComparison.Ordinal);
+
+        // No Swagger UI assemblies loaded
+        var loadedAssemblies = AppDomain.CurrentDomain.GetAssemblies().Select(a => a.GetName().Name ?? string.Empty);
+        Assert.DoesNotContain(loadedAssemblies, name => name.Contains("Swashbuckle", StringComparison.OrdinalIgnoreCase) || name.Contains("SwaggerUI", StringComparison.OrdinalIgnoreCase));
+    }
+
+    [Fact]
+    public async Task ProductionHost_OpenApiRouteIsNotMapped_AndReturns404()
+    {
+        using var rsa = RSA.Create(2048);
+        var privateKeyPem = rsa.ExportRSAPrivateKeyPem();
+
+        using var factory = new WebApplicationFactory<Program>().WithWebHostBuilder(builder =>
+        {
+            builder.UseEnvironment("Production");
+            builder.UseSetting("ConnectionStrings:DefaultConnection", "Host=127.0.0.1;Port=54329;Database=dummy_unreachable;Username=postgres;Password=dummy;Timeout=1;Command Timeout=1;");
+            builder.UseSetting("Database:ApplyMigrationsOnStartup", "false");
+            builder.UseSetting("Identity:Jwt:PrivateKeyPem", privateKeyPem);
+        });
+
+        var endpointDataSource = factory.Services.GetRequiredService<EndpointDataSource>();
+        Assert.DoesNotContain(
+            endpointDataSource.Endpoints.OfType<RouteEndpoint>(),
+            e => (e.RoutePattern.RawText ?? string.Empty).Contains("openapi", StringComparison.OrdinalIgnoreCase));
+
+        string token;
+        using (var scope = factory.Services.CreateScope())
+        {
+            var tokenService = scope.ServiceProvider.GetRequiredService<ITokenService>();
+            var admin = new UserDto(Guid.NewGuid(), Guid.NewGuid(), "prod-openapi@tenant.tn", UserRole.Admin, true, DateTimeOffset.UtcNow);
+            token = tokenService.GenerateAccessToken(admin, Guid.NewGuid(), DateTimeOffset.UtcNow);
+        }
+
+        var client = factory.CreateClient();
+        client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", token);
+        var response = await client.GetAsync("/openapi/v1.json");
+        Assert.Equal(HttpStatusCode.NotFound, response.StatusCode);
+    }
+
+    [Fact]
+    public async Task TestingHost_OpenApiRouteRemainsAvailable()
+    {
+        using var factory = new WebApplicationFactory<Program>().WithWebHostBuilder(builder =>
+        {
+            builder.UseEnvironment("Testing");
+            builder.UseSetting("Database:ApplyMigrationsOnStartup", "false");
+        });
+
+        var client = factory.CreateClient();
+        var response = await client.GetAsync("/openapi/v1.json");
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+    }
+
+    private static string NormalizePath(string? raw)
+    {
+        if (string.IsNullOrWhiteSpace(raw) || raw == "/")
+        {
+            return "/";
+        }
+
+        var normalized = "/" + raw.Trim('/');
+        return normalized.TrimEnd('/');
+    }
+}

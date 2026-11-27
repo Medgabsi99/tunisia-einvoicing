@@ -91,6 +91,14 @@ internal sealed class InvoiceConfiguration : IEntityTypeConfiguration<Invoice>
             .HasMaxLength(20)
             .IsRequired();
 
+        builder.Property(x => x.SupplierLegalName)
+            .HasColumnName("supplier_legal_name")
+            .HasMaxLength(200);
+
+        builder.Property(x => x.SupplierAddress)
+            .HasColumnName("supplier_address")
+            .HasMaxLength(300);
+
         builder.Property(x => x.ContentHash)
             .HasColumnName("content_hash")
             .HasColumnType("character(64)");

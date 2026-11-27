@@ -111,6 +111,7 @@ public sealed class IssueInvoiceServiceTests
         await using (var seedUow = new UnitOfWork(_fixture.ConnectionString))
         {
             await using var context = _fixture.CreateInvoicingContext(new SimpleTenantContext(tenantId), seedUow);
+            context.TenantProfiles.Add(new TenantProfile(tenantId, "Atomic Supplier SARL", "1234567/A/A/M/000", "Tunis", DateTimeOffset.UtcNow));
             var customer = new Customer("Atomic Success SARL", "Tunis", "7654321/B/B/M/000");
             var draft = Invoice.CreateDraft(tenantId, new DateOnly(2026, 4, 1), "1234567/A/A/M/000", customer);
             draft.AddLine(new InvoiceLine(Guid.NewGuid(), "Consulting Services", 1m, 1000m, 0.19m));
@@ -173,6 +174,7 @@ public sealed class IssueInvoiceServiceTests
         await using (var seedUow = new UnitOfWork(_fixture.ConnectionString))
         {
             await using var context = _fixture.CreateInvoicingContext(new SimpleTenantContext(tenantId), seedUow);
+            context.TenantProfiles.Add(new TenantProfile(tenantId, "Rollback Supplier SARL", "1234567/A/A/M/000", "Tunis", DateTimeOffset.UtcNow));
             var customer = new Customer("Failing Audit SARL", "Tunis", "7654321/B/B/M/000");
 
             var draft1 = Invoice.CreateDraft(tenantId, new DateOnly(2026, 4, 1), "1234567/A/A/M/000", new Customer("Failing Audit SARL", "Tunis", "7654321/B/B/M/000"));
@@ -262,6 +264,7 @@ public sealed class IssueInvoiceServiceTests
         await using (var seedUow = new UnitOfWork(_fixture.ConnectionString))
         {
             await using var context = _fixture.CreateInvoicingContext(new SimpleTenantContext(tenantId), seedUow);
+            context.TenantProfiles.Add(new TenantProfile(tenantId, "Concurrent Supplier SARL", "1234567/A/A/M/000", "Tunis", DateTimeOffset.UtcNow));
             var customer = new Customer("Concurrent Draft Client", "Tunis", "7654321/B/B/M/000");
             var draft1 = Invoice.CreateDraft(tenantId, new DateOnly(2026, 4, 1), "1234567/A/A/M/000", customer);
             draft1.AddLine(new InvoiceLine(Guid.NewGuid(), "Line 1", 1m, 100m, 0.19m));
@@ -321,6 +324,7 @@ public sealed class IssueInvoiceServiceTests
         await using (var seedUow = new UnitOfWork(_fixture.ConnectionString))
         {
             await using var context = _fixture.CreateInvoicingContext(new SimpleTenantContext(tenantId), seedUow);
+            context.TenantProfiles.Add(new TenantProfile(tenantId, "Audit Decorator Supplier", "1234567/A/A/M/000", "Tunis", DateTimeOffset.UtcNow));
             var customer = new Customer("Audit Fail SARL", "Tunis", "7654321/B/B/M/000");
             var draft = Invoice.CreateDraft(tenantId, new DateOnly(2026, 4, 1), "1234567/A/A/M/000", customer);
             draft.AddLine(new InvoiceLine(Guid.NewGuid(), "Line A", 1m, 100m, 0.19m));
@@ -406,6 +410,7 @@ public sealed class IssueInvoiceServiceTests
         await using (var seedUow = new UnitOfWork(_fixture.ConnectionString))
         {
             await using var context = _fixture.CreateInvoicingContext(new SimpleTenantContext(tenantId), seedUow);
+            context.TenantProfiles.Add(new TenantProfile(tenantId, "Outbox Interceptor Supplier", "1234567/A/A/M/000", "Tunis", DateTimeOffset.UtcNow));
             var customer = new Customer("Outbox Fail SARL", "Tunis", "7654321/B/B/M/000");
             var draft = Invoice.CreateDraft(tenantId, new DateOnly(2026, 4, 1), "1234567/A/A/M/000", customer);
             draft.AddLine(new InvoiceLine(Guid.NewGuid(), "Line B", 1m, 100m, 0.19m));
@@ -479,6 +484,37 @@ public sealed class IssueInvoiceServiceTests
             Assert.True(res.IsSuccess, res.Error);
             Assert.Equal("FAC-2026-000001", res.InvoiceNumber);
         }
+    }
+
+    [Fact]
+    public async Task IssueInvoice_WithoutTenantProfile_ThrowsTenantSupplierProfileMissingExceptionAndConsumesNoNumber()
+    {
+        var tenantId = TenantId.New();
+        Guid draftId;
+
+        await using (var seedUow = new UnitOfWork(_fixture.ConnectionString))
+        {
+            await using var context = _fixture.CreateInvoicingContext(new SimpleTenantContext(tenantId), seedUow);
+            var draft = Invoice.CreateDraft(tenantId, new DateOnly(2026, 4, 1), "1234567/A/A/M/000", new Customer("No Profile Client", "Tunis", "7654321/B/B/M/000"));
+            draft.AddLine(new InvoiceLine(Guid.NewGuid(), "Line", 1m, 100m, 0.19m));
+            context.Invoices.Add(draft);
+            await context.SaveChangesAsync();
+            draftId = draft.Id.Value;
+        }
+
+        await using (var sp = BuildServiceProvider(tenantId))
+        {
+            var issueService = sp.GetRequiredService<IIssueInvoiceService>();
+            await Assert.ThrowsAsync<TenantSupplierProfileMissingException>(() =>
+                issueService.IssueInvoiceAsync(new IssueInvoiceCommand(tenantId.Value, draftId)));
+        }
+
+        await using var rawConn = new NpgsqlConnection(_fixture.ConnectionString);
+        await rawConn.OpenAsync();
+        await using var cmd = rawConn.CreateCommand();
+        cmd.CommandText = "SELECT COUNT(*) FROM invoicing.number_sequences WHERE tenant_id = @t;";
+        cmd.Parameters.AddWithValue("@t", tenantId.Value);
+        Assert.Equal(0L, Convert.ToInt64(await cmd.ExecuteScalarAsync(), System.Globalization.CultureInfo.InvariantCulture));
     }
 
     private sealed class FaultyAuditDecorator : IAuditLogWriter

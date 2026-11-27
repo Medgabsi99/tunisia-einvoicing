@@ -22,6 +22,7 @@ using TunisiaEInvoicing.Infrastructure.Shared;
 using TunisiaEInvoicing.Modules.Identity.Contracts;
 using TunisiaEInvoicing.Modules.Identity.Domain;
 using TunisiaEInvoicing.Modules.Invoicing;
+using TunisiaEInvoicing.Modules.Invoicing.Persistence;
 using Xunit;
 
 [Collection(ApiPostgresDatabaseTestDefinition.Name)]
@@ -45,7 +46,8 @@ public sealed class InvoiceApiLifecycleAndContractTests
         });
     }
 
-    private async Task<(TenantId TenantId, string AdminEmail, string Password)> SeedAdminAsync()
+    private async Task<(TenantId TenantId, string AdminEmail, string Password)> SeedAdminAsync(
+        string supplierMf = "1234567/A/A/M/000")
     {
         var tenantId = TenantId.New();
         var hasher = new PasswordHasher<User>();
@@ -63,6 +65,15 @@ public sealed class InvoiceApiLifecycleAndContractTests
             isActive: true));
         await db.SaveChangesAsync();
 
+        await using var invDb = _fixture.CreateInvoicingContext(new FixedTenantContext(tenantId));
+        invDb.TenantProfiles.Add(new TenantProfile(
+            tenantId,
+            "Tenant Supplier SARL",
+            supplierMf,
+            "10 Avenue Bourguiba, Tunis",
+            DateTimeOffset.UtcNow));
+        await invDb.SaveChangesAsync();
+
         return (tenantId, email, password);
     }
 
@@ -77,7 +88,6 @@ public sealed class InvoiceApiLifecycleAndContractTests
 
     private static object ValidDraftPayload(
         string issueDate = "2026-05-10",
-        string supplierMf = "1234567/A/A/M/000",
         string customerName = "Acme SARL",
         string customerAddress = "10 Rue de Tunis",
         string? customerMf = "7654321/B/B/M/000",
@@ -86,7 +96,6 @@ public sealed class InvoiceApiLifecycleAndContractTests
         decimal vatRate = 0.19m) => new
         {
             issueDate,
-            supplierMatriculeFiscal = supplierMf,
             customer = new
             {
                 name = customerName,
@@ -556,7 +565,6 @@ VALUES (@t, 'FAC', 2026, 999999);";
         var createResp = await client.PostAsJsonAsync("/api/v1/invoices", new
         {
             issueDate = "2026-05-10",
-            supplierMatriculeFiscal = "1234567/A/A/M/000",
             customer = new { name = secretCustomer, address = secretAddress, matriculeFiscal = "7654321/B/B/M/000" },
             lines = new[] { new { description = secretLine, quantity = 1m, unitPriceExclTax = 100m, vatRate = 0.19m } }
         });
@@ -579,14 +587,22 @@ VALUES (@t, 'FAC', 2026, 999999);";
         var client = factory.CreateClient();
         client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", await LoginAsync(client, email, password));
 
-        // 1. Mass assignment (forbidden tenantId / totalPayable) -> 400
+        // 1. Mass assignment (forbidden tenantId / supplierMatriculeFiscal) -> 400
         var massAssign = await client.PostAsync(
             "/api/v1/invoices",
             new StringContent(
-                "{\"issueDate\":\"2026-05-10\",\"supplierMatriculeFiscal\":\"1234567/A/A/M/000\",\"tenantId\":\"22222222-2222-2222-2222-222222222222\",\"customer\":{\"name\":\"A\",\"address\":\"B\"},\"lines\":[{\"description\":\"X\",\"quantity\":1,\"unitPriceExclTax\":10,\"vatRate\":0.19}]}",
+                "{\"issueDate\":\"2026-05-10\",\"tenantId\":\"22222222-2222-2222-2222-222222222222\",\"customer\":{\"name\":\"A\",\"address\":\"B\"},\"lines\":[{\"description\":\"X\",\"quantity\":1,\"unitPriceExclTax\":10,\"vatRate\":0.19}]}",
                 Encoding.UTF8,
                 "application/json"));
         Assert.Equal(HttpStatusCode.BadRequest, massAssign.StatusCode);
+
+        var supplierInDraft = await client.PostAsync(
+            "/api/v1/invoices",
+            new StringContent(
+                "{\"issueDate\":\"2026-05-10\",\"supplierMatriculeFiscal\":\"1234567/A/A/M/000\",\"customer\":{\"name\":\"A\",\"address\":\"B\"},\"lines\":[{\"description\":\"X\",\"quantity\":1,\"unitPriceExclTax\":10,\"vatRate\":0.19}]}",
+                Encoding.UTF8,
+                "application/json"));
+        Assert.Equal(HttpStatusCode.BadRequest, supplierInDraft.StatusCode);
 
         // 2. Malformed JSON -> 400
         var malformed = await client.PostAsync(
@@ -602,10 +618,10 @@ VALUES (@t, 'FAC', 2026, 999999);";
         var badPageSize = await client.GetAsync("/api/v1/invoices?pageSize=101");
         Assert.Equal(HttpStatusCode.BadRequest, badPageSize.StatusCode);
 
-        // 5. Invalid Matricule Fiscal structure -> 422
-        var badMf = await client.PostAsJsonAsync("/api/v1/invoices", ValidDraftPayload(supplierMf: "BAD-MATRICULE"));
-        Assert.Equal(HttpStatusCode.UnprocessableEntity, badMf.StatusCode);
-        using (var mfDoc = JsonDocument.Parse(await badMf.Content.ReadAsStringAsync()))
+        // 5. Invalid Customer Matricule Fiscal structure -> 422
+        var badCustomerMf = await client.PostAsJsonAsync("/api/v1/invoices", ValidDraftPayload(customerMf: "BAD-MATRICULE"));
+        Assert.Equal(HttpStatusCode.UnprocessableEntity, badCustomerMf.StatusCode);
+        using (var mfDoc = JsonDocument.Parse(await badCustomerMf.Content.ReadAsStringAsync()))
         {
             Assert.Equal("invoice.invalid_matricule_fiscal", mfDoc.RootElement.GetProperty("code").GetString());
         }

@@ -94,7 +94,7 @@ jobs:
           done
 
           tables=$(docker compose -f docker/docker-compose.yml exec -T db psql -U postgres -d tunisia_einvoicing -tA -c \
-            "SELECT to_regclass('invoicing.invoices') IS NOT NULL AND to_regclass('taxation.vat_rates') IS NOT NULL AND to_regclass('audit.audit_logs') IS NOT NULL AND to_regclass('identity.users') IS NOT NULL")
+            "SELECT to_regclass('invoicing.invoices') IS NOT NULL AND to_regclass('invoicing.tenant_profiles') IS NOT NULL AND to_regclass('invoicing.idempotency_keys') IS NOT NULL AND to_regclass('taxation.vat_rates') IS NOT NULL AND to_regclass('audit.audit_logs') IS NOT NULL AND to_regclass('identity.users') IS NOT NULL")
           echo "Migrated tables present: ${tables}"
 
           unauth_code=$(curl -s -o /dev/null -w "%{http_code}" http://localhost:8080/api/v1/auth/me)
@@ -115,6 +115,82 @@ jobs:
             http://localhost:8080/api/v1/verification/permissions/user-manage)
           echo "Authenticated /api/v1/verification/permissions/user-manage HTTP status: ${perm_code}"
 
+          profile_code=$(curl -s -o /dev/null -w "%{http_code}" \
+            -H "Authorization: Bearer ${token}" \
+            http://localhost:8080/api/v1/tenant/profile)
+          echo "Admin GET /api/v1/tenant/profile HTTP status: ${profile_code}"
+
+          today_iso=$(date -u +%F)
+          idemp_key="ci-smoke-idempotency-key-0001"
+          draft_payload=$(printf '{"issueDate":"%s","customer":{"name":"CI Smoke SARL","address":"10 Avenue Habib Bourguiba, Tunis","matriculeFiscal":"7654321/B/B/M/000"},"lines":[{"description":"CI Advisory","quantity":2.000,"unitPriceExclTax":100.000,"vatRate":0.19}]}' "${today_iso}")
+
+          create_body=$(mktemp)
+          create_code=$(curl -s -o "${create_body}" -w "%{http_code}" \
+            -X POST http://localhost:8080/api/v1/invoices \
+            -H "Authorization: Bearer ${token}" \
+            -H "Content-Type: application/json" \
+            -H "Idempotency-Key: ${idemp_key}" \
+            -d "${draft_payload}")
+          draft_id=$(python3 -c "import sys, json; print(json.load(open(sys.argv[1])).get('id',''))" "${create_body}") || draft_id=""
+          rm -f "${create_body}"
+          echo "Admin POST /api/v1/invoices HTTP status: ${create_code} (draft_id=${draft_id})"
+
+          replay_headers=$(mktemp)
+          replay_body=$(mktemp)
+          replay_code=$(curl -s -D "${replay_headers}" -o "${replay_body}" -w "%{http_code}" \
+            -X POST http://localhost:8080/api/v1/invoices \
+            -H "Authorization: Bearer ${token}" \
+            -H "Content-Type: application/json" \
+            -H "Idempotency-Key: ${idemp_key}" \
+            -d "${draft_payload}")
+          replay_id=$(python3 -c "import sys, json; print(json.load(open(sys.argv[1])).get('id',''))" "${replay_body}") || replay_id=""
+          replay_hdr=$(grep -i "^Idempotent-Replayed:" "${replay_headers}" | tr -d '\r' | awk '{print $2}' | tr '[:upper:]' '[:lower:]') || replay_hdr=""
+          rm -f "${replay_headers}" "${replay_body}"
+          echo "Idempotent replay HTTP status: ${replay_code} (id=${replay_id}, Idempotent-Replayed=${replay_hdr})"
+
+          issue_body=$(mktemp)
+          issue_code=$(curl -s -o "${issue_body}" -w "%{http_code}" \
+            -X POST "http://localhost:8080/api/v1/invoices/${draft_id}/issue" \
+            -H "Authorization: Bearer ${token}")
+          issued_number=$(python3 -c "import sys, json; print(json.load(open(sys.argv[1])).get('number',''))" "${issue_body}") || issued_number=""
+          rm -f "${issue_body}"
+          echo "Admin POST /api/v1/invoices/{id}/issue HTTP status: ${issue_code} (number=${issued_number})"
+
+          get_body=$(mktemp)
+          get_code=$(curl -s -o "${get_body}" -w "%{http_code}" \
+            -H "Authorization: Bearer ${token}" \
+            "http://localhost:8080/api/v1/invoices/${draft_id}")
+          get_status=$(python3 -c "import sys, json; print(json.load(open(sys.argv[1])).get('status',''))" "${get_body}") || get_status=""
+          rm -f "${get_body}"
+          echo "Admin GET /api/v1/invoices/{id} HTTP status: ${get_code} (status=${get_status})"
+
+          audit_body=$(mktemp)
+          audit_code=$(curl -s -o "${audit_body}" -w "%{http_code}" \
+            -H "Authorization: Bearer ${token}" \
+            "http://localhost:8080/api/v1/audit?entityType=Invoice&entityId=${draft_id}")
+          audit_ok=$(python3 -c "import sys, json; d=json.load(open(sys.argv[1])); a={i.get('action') for i in d.get('items',[])}; print('1' if 'DraftCreated' in a and 'Issued' in a else '0')" "${audit_body}") || audit_ok="0"
+          rm -f "${audit_body}"
+          echo "Admin GET /api/v1/audit HTTP status: ${audit_code} (audit_ok=${audit_ok})"
+
+          auditor_token=$(curl -sf -X POST http://localhost:8080/api/v1/auth/login \
+            -H "Content-Type: application/json" \
+            -d "{\"email\":\"auditor@tunisia-einvoicing.local\",\"password\":\"${CI_DEV_SEED_PASSWORD}\"}" \
+            | python3 -c "import sys, json; print(json.load(sys.stdin)['accessToken'])") || auditor_token=""
+
+          auditor_get_code=$(curl -s -o /dev/null -w "%{http_code}" \
+            -H "Authorization: Bearer ${auditor_token}" \
+            http://localhost:8080/api/v1/invoices)
+          auditor_post_code=$(curl -s -o /dev/null -w "%{http_code}" \
+            -X POST http://localhost:8080/api/v1/invoices \
+            -H "Authorization: Bearer ${auditor_token}" \
+            -H "Content-Type: application/json" \
+            -d "${draft_payload}")
+          unauth_post_code=$(curl -s -o /dev/null -w "%{http_code}" \
+            -X POST http://localhost:8080/api/v1/invoices \
+            -H "Content-Type: application/json" \
+            -d "${draft_payload}")
+          echo "Auditor GET=${auditor_get_code} POST=${auditor_post_code}; Unauth POST=${unauth_post_code}"
+
           docker compose -f docker/docker-compose.yml logs api | tail -50
           docker compose -f docker/docker-compose.yml down -v
 
@@ -124,3 +200,13 @@ jobs:
           [ -n "${token}" ] || { echo "::error::Failed to obtain JWT access token from seeded dev admin"; exit 1; }
           [ "${auth_me_code}" = "200" ] || { echo "::error::Authenticated /api/v1/auth/me expected 200 but got ${auth_me_code}"; exit 1; }
           [ "${perm_code}" = "200" ] || { echo "::error::Authenticated verification endpoint expected 200 but got ${perm_code}"; exit 1; }
+          [ "${profile_code}" = "200" ] || { echo "::error::Admin GET /api/v1/tenant/profile expected 200 but got ${profile_code}"; exit 1; }
+          [ "${create_code}" = "201" ] && [ -n "${draft_id}" ] || { echo "::error::Admin POST /api/v1/invoices expected 201 + id but got ${create_code}"; exit 1; }
+          [ "${replay_code}" = "201" ] && [ "${replay_id}" = "${draft_id}" ] && [ "${replay_hdr}" = "true" ] || { echo "::error::Idempotent replay failed: code=${replay_code}, id=${replay_id}, hdr=${replay_hdr}"; exit 1; }
+          [ "${issue_code}" = "200" ] && echo "${issued_number}" | grep -Eq '^FAC-[0-9]{4}-[0-9]{6}$' || { echo "::error::Issue expected 200 + FAC-YYYY-NNNNNN but got ${issue_code} / ${issued_number}"; exit 1; }
+          [ "${get_code}" = "200" ] && [ "${get_status}" = "Issued" ] || { echo "::error::GET issued invoice expected 200 + Issued but got ${get_code} / ${get_status}"; exit 1; }
+          [ "${audit_code}" = "200" ] && [ "${audit_ok}" = "1" ] || { echo "::error::GET /api/v1/audit expected DraftCreated and Issued entries (code=${audit_code}, ok=${audit_ok})"; exit 1; }
+          [ -n "${auditor_token}" ] || { echo "::error::Failed to obtain JWT access token from seeded dev auditor"; exit 1; }
+          [ "${auditor_get_code}" = "200" ] || { echo "::error::Auditor GET /api/v1/invoices expected 200 but got ${auditor_get_code}"; exit 1; }
+          [ "${auditor_post_code}" = "403" ] || { echo "::error::Auditor POST /api/v1/invoices expected 403 but got ${auditor_post_code}"; exit 1; }
+          [ "${unauth_post_code}" = "401" ] || { echo "::error::Unauthenticated POST /api/v1/invoices expected 401 but got ${unauth_post_code}"; exit 1; }

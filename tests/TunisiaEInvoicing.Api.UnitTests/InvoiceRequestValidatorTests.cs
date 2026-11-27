@@ -17,7 +17,6 @@ public sealed class InvoiceRequestValidatorTests
 {
     private static CreateDraftInvoiceHttpRequest ValidCreateRequest() => new(
         new DateOnly(2026, 5, 10),
-        "1234567/A/A/M/000",
         new InvoiceCustomerRequest("Acme SARL", "10 Avenue Habib Bourguiba, Tunis", "7654321/B/B/M/000"),
         [new InvoiceLineRequest("Consulting", 2.500m, 120.125m, 0.19m)]);
 
@@ -31,11 +30,10 @@ public sealed class InvoiceRequestValidatorTests
     [Fact]
     public void ValidateCreateDraft_MissingRequiredFields_ReturnsFieldKeyedErrors()
     {
-        var req = new CreateDraftInvoiceHttpRequest(null, " ", null, []);
+        var req = new CreateDraftInvoiceHttpRequest(null, null, []);
         var errors = InvoiceRequestValidator.ValidateCreateDraft(req);
 
         Assert.Contains("issueDate", errors.Keys);
-        Assert.Contains("supplierMatriculeFiscal", errors.Keys);
         Assert.Contains("customer", errors.Keys);
         Assert.Contains("lines", errors.Keys);
     }
@@ -79,17 +77,29 @@ public sealed class InvoiceRequestValidatorTests
     {
         var req = new ReplaceDraftInvoiceHttpRequest(
             new DateOnly(1999, 12, 31),
-            new string('A', 21),
             new InvoiceCustomerRequest(new string('N', 201), new string('D', 251), new string('M', 21)),
             [new InvoiceLineRequest(new string('L', 501), 1m, 10m, 0.19m)]);
 
         var errors = InvoiceRequestValidator.ValidateReplaceDraft(req);
         Assert.Contains("issueDate", errors.Keys);
-        Assert.Contains("supplierMatriculeFiscal", errors.Keys);
         Assert.Contains("customer.name", errors.Keys);
         Assert.Contains("customer.address", errors.Keys);
         Assert.Contains("customer.matriculeFiscal", errors.Keys);
         Assert.Contains("lines[0].description", errors.Keys);
+    }
+
+    [Fact]
+    public void ValidateUpsertTenantProfile_ValidAndInvalidInputs_AreValidated()
+    {
+        var ok = InvoiceRequestValidator.ValidateUpsertTenantProfile(
+            new UpsertTenantProfileHttpRequest("Acme Legal", "1234567/A/A/M/000", "10 Avenue Bourguiba"));
+        Assert.Empty(ok);
+
+        var bad = InvoiceRequestValidator.ValidateUpsertTenantProfile(
+            new UpsertTenantProfileHttpRequest(new string('A', 201), new string('M', 21), " "));
+        Assert.Contains("legalName", bad.Keys);
+        Assert.Contains("matriculeFiscal", bad.Keys);
+        Assert.Contains("address", bad.Keys);
     }
 
     [Fact]
@@ -177,10 +187,11 @@ public sealed class InvoiceRequestValidatorTests
     }
 
     [Theory]
-    [InlineData("{\"issueDate\":\"2026-05-10\",\"supplierMatriculeFiscal\":\"1234567/A/A/M/000\",\"tenantId\":\"11111111-1111-1111-1111-111111111111\",\"customer\":{\"name\":\"A\",\"address\":\"B\"},\"lines\":[{\"description\":\"X\",\"quantity\":1,\"unitPriceExclTax\":10,\"vatRate\":0.19}]}")]
-    [InlineData("{\"issueDate\":\"2026-05-10\",\"supplierMatriculeFiscal\":\"1234567/A/A/M/000\",\"status\":\"Issued\",\"customer\":{\"name\":\"A\",\"address\":\"B\"},\"lines\":[{\"description\":\"X\",\"quantity\":1,\"unitPriceExclTax\":10,\"vatRate\":0.19}]}")]
-    [InlineData("{\"issueDate\":\"2026-05-10\",\"supplierMatriculeFiscal\":\"1234567/A/A/M/000\",\"number\":\"FAC-2026-000001\",\"customer\":{\"name\":\"A\",\"address\":\"B\"},\"lines\":[{\"description\":\"X\",\"quantity\":1,\"unitPriceExclTax\":10,\"vatRate\":0.19}]}")]
-    [InlineData("{\"issueDate\":\"2026-05-10\",\"supplierMatriculeFiscal\":\"1234567/A/A/M/000\",\"customer\":{\"name\":\"A\",\"address\":\"B\"},\"lines\":[{\"description\":\"X\",\"quantity\":1,\"unitPriceExclTax\":10,\"vatRate\":0.19,\"vatAmount\":99}]}")]
+    [InlineData("{\"issueDate\":\"2026-05-10\",\"supplierMatriculeFiscal\":\"1234567/A/A/M/000\",\"customer\":{\"name\":\"A\",\"address\":\"B\"},\"lines\":[{\"description\":\"X\",\"quantity\":1,\"unitPriceExclTax\":10,\"vatRate\":0.19}]}")]
+    [InlineData("{\"issueDate\":\"2026-05-10\",\"tenantId\":\"11111111-1111-1111-1111-111111111111\",\"customer\":{\"name\":\"A\",\"address\":\"B\"},\"lines\":[{\"description\":\"X\",\"quantity\":1,\"unitPriceExclTax\":10,\"vatRate\":0.19}]}")]
+    [InlineData("{\"issueDate\":\"2026-05-10\",\"status\":\"Issued\",\"customer\":{\"name\":\"A\",\"address\":\"B\"},\"lines\":[{\"description\":\"X\",\"quantity\":1,\"unitPriceExclTax\":10,\"vatRate\":0.19}]}")]
+    [InlineData("{\"issueDate\":\"2026-05-10\",\"number\":\"FAC-2026-000001\",\"customer\":{\"name\":\"A\",\"address\":\"B\"},\"lines\":[{\"description\":\"X\",\"quantity\":1,\"unitPriceExclTax\":10,\"vatRate\":0.19}]}")]
+    [InlineData("{\"issueDate\":\"2026-05-10\",\"customer\":{\"name\":\"A\",\"address\":\"B\"},\"lines\":[{\"description\":\"X\",\"quantity\":1,\"unitPriceExclTax\":10,\"vatRate\":0.19,\"vatAmount\":99}]}")]
     public async Task StrictJsonBodyParser_UnknownOrForbiddenProperty_Returns400WithUnknownPropertyCode(string json)
     {
         var context = new DefaultHttpContext();
@@ -237,5 +248,66 @@ public sealed class InvoiceRequestValidatorTests
         var ctxWildcard = new DefaultHttpContext();
         ctxWildcard.Request.Headers.IfMatch = "*";
         Assert.Equal(IfMatchStatus.InvalidOrWeak, InvoiceEtag.TryParseIfMatch(ctxWildcard.Request, out _));
+    }
+
+    [Theory]
+    [InlineData(null, IdempotencyHeaderStatus.Absent)]
+    [InlineData("short-15-chars!", IdempotencyHeaderStatus.Invalid)]
+    [InlineData("invalid spaces in idempotency key", IdempotencyHeaderStatus.Invalid)]
+    [InlineData("bad$character_key_12345", IdempotencyHeaderStatus.Invalid)]
+    [InlineData("0123456789abcdef", IdempotencyHeaderStatus.Valid)]
+    [InlineData("abc_DEF-0123456789_xyz_9876543210-ABCDEFGHIJKLMNOPQRSTUVWXYZ_123", IdempotencyHeaderStatus.Valid)]
+    public void IdempotencyRequestHasher_TryParseHeader_ValidatesLengthAndCharset(
+        string? rawHeader,
+        IdempotencyHeaderStatus expectedStatus)
+    {
+        var ctx = new DefaultHttpContext();
+        if (rawHeader is not null)
+        {
+            ctx.Request.Headers[IdempotencyRequestHasher.HeaderName] = rawHeader;
+        }
+
+        var status = IdempotencyRequestHasher.TryParseHeader(ctx.Request, out var parsed);
+        Assert.Equal(expectedStatus, status);
+        if (expectedStatus == IdempotencyHeaderStatus.Valid)
+        {
+            Assert.Equal(rawHeader, parsed);
+        }
+        else
+        {
+            Assert.Null(parsed);
+        }
+    }
+
+    [Fact]
+    public void IdempotencyRequestHasher_CanonicalHash_MatchesEquivalentValuesAndDiffersOnChangeOrRoute()
+    {
+        var r1 = new CreateDraftInvoiceHttpRequest(
+            new DateOnly(2026, 5, 10),
+            new InvoiceCustomerRequest(" Acme ", " Tunis ", "7654321/b/b/m/000"),
+            [new InvoiceLineRequest(" Consulting ", 2.000m, 100.00m, 0.19m)]);
+        var r2 = new CreateDraftInvoiceHttpRequest(
+            new DateOnly(2026, 5, 10),
+            new InvoiceCustomerRequest("Acme", "Tunis", "7654321/B/B/M/000"),
+            [new InvoiceLineRequest("Consulting", 2m, 100m, 0.190m)]);
+        var r3 = new CreateDraftInvoiceHttpRequest(
+            new DateOnly(2026, 5, 10),
+            new InvoiceCustomerRequest("Acme", "Tunis", "7654321/B/B/M/000"),
+            [new InvoiceLineRequest("Consulting", 3m, 100m, 0.19m)]);
+
+        var h1 = IdempotencyRequestHasher.ComputeCreateInvoiceHash(r1);
+        var h2 = IdempotencyRequestHasher.ComputeCreateInvoiceHash(r2);
+        var h3 = IdempotencyRequestHasher.ComputeCreateInvoiceHash(r3);
+
+        Assert.Equal(64, h1.Length);
+        Assert.Equal(h1, h2);
+        Assert.NotEqual(h1, h3);
+
+        var cnReq = new CreateCreditNoteDraftHttpRequest(
+            new DateOnly(2026, 5, 10),
+            [new InvoiceLineRequest("Refund", 1m, 50m, 0.19m)]);
+        var hCn1 = IdempotencyRequestHasher.ComputeCreateCreditNoteHash(Guid.NewGuid(), cnReq);
+        var hCn2 = IdempotencyRequestHasher.ComputeCreateCreditNoteHash(Guid.NewGuid(), cnReq);
+        Assert.NotEqual(hCn1, hCn2);
     }
 }

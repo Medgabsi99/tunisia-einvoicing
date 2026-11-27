@@ -14,18 +14,27 @@ using System.Text;
 internal static class ContentHashCalculator
 {
     public const string FormatVersion = "V1";
+    public const string FormatVersionWithSupplierIdentity = "V2";
 
     public static string SerializeCanonicalString(Invoice invoice)
     {
         ArgumentNullException.ThrowIfNull(invoice);
 
+        var includeSupplierDetails = invoice.SupplierLegalName is not null || invoice.SupplierAddress is not null;
+
         var sb = new StringBuilder();
-        sb.Append(FormatVersion).Append('\n');
+        sb.Append(includeSupplierDetails ? FormatVersionWithSupplierIdentity : FormatVersion).Append('\n');
         AppendLengthPrefixed(sb, invoice.TenantId.Value.ToString("D"));
         AppendLengthPrefixed(sb, invoice.Number?.Value);
         AppendLengthPrefixed(sb, invoice.Kind.ToString());
         AppendLengthPrefixed(sb, invoice.IssueDate.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture));
         AppendLengthPrefixed(sb, invoice.SupplierMatriculeFiscal);
+        if (includeSupplierDetails)
+        {
+            AppendLengthPrefixed(sb, invoice.SupplierLegalName);
+            AppendLengthPrefixed(sb, invoice.SupplierAddress);
+        }
+
         AppendLengthPrefixed(sb, invoice.Customer?.Name);
         AppendLengthPrefixed(sb, invoice.Customer?.Address);
         AppendLengthPrefixed(sb, invoice.Customer?.MatriculeFiscal);

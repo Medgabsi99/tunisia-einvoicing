@@ -5,6 +5,13 @@ using System.Collections.Generic;
 using System.Threading;
 using System.Threading.Tasks;
 
+public sealed class IdempotencyOptions
+{
+    public const string SectionName = "Invoicing:Idempotency";
+
+    public TimeSpan LockTimeout { get; set; } = TimeSpan.FromSeconds(5);
+}
+
 public sealed record InvoiceCustomerCommand(
     string Name,
     string Address,
@@ -18,22 +25,29 @@ public sealed record InvoiceLineCommand(
 
 public sealed record CreateDraftInvoiceCommand(
     DateOnly IssueDate,
-    string SupplierMatriculeFiscal,
     InvoiceCustomerCommand Customer,
-    IReadOnlyList<InvoiceLineCommand> Lines);
+    IReadOnlyList<InvoiceLineCommand> Lines,
+    string? IdempotencyKey = null,
+    string? RequestHash = null);
 
 public sealed record ReplaceDraftInvoiceCommand(
     Guid InvoiceId,
     uint ExpectedVersion,
     DateOnly IssueDate,
-    string SupplierMatriculeFiscal,
     InvoiceCustomerCommand Customer,
     IReadOnlyList<InvoiceLineCommand> Lines);
 
 public sealed record CreateCreditNoteDraftCommand(
     Guid OriginalInvoiceId,
     DateOnly IssueDate,
-    IReadOnlyList<InvoiceLineCommand> Lines);
+    IReadOnlyList<InvoiceLineCommand> Lines,
+    string? IdempotencyKey = null,
+    string? RequestHash = null);
+
+public sealed record IdempotentCreateResult(
+    InvoiceDetailContractDto Invoice,
+    int ResponseStatus,
+    bool IsReplayed);
 
 public sealed record InvoiceListQuery(
     string? Status,
@@ -81,7 +95,9 @@ public sealed record InvoiceSummaryContractDto(
     string SupplierMatriculeFiscal,
     InvoiceCustomerContractDto Customer,
     InvoiceTotalsContractDto? Totals,
-    uint ConcurrencyToken);
+    uint ConcurrencyToken,
+    string? SupplierLegalName = null,
+    string? SupplierAddress = null);
 
 public sealed record InvoiceDetailContractDto(
     Guid Id,
@@ -96,7 +112,9 @@ public sealed record InvoiceDetailContractDto(
     IReadOnlyList<InvoiceLineContractDto> Lines,
     InvoiceTotalsContractDto? Totals,
     string? ContentHash,
-    uint ConcurrencyToken);
+    uint ConcurrencyToken,
+    string? SupplierLegalName = null,
+    string? SupplierAddress = null);
 
 public sealed record InvoicePageContractDto(
     IReadOnlyList<InvoiceSummaryContractDto> Items,
@@ -109,7 +127,7 @@ public sealed record InvoicePageContractDto(
 /// </summary>
 public interface IInvoiceApplicationService
 {
-    Task<InvoiceDetailContractDto> CreateDraftAsync(
+    Task<IdempotentCreateResult> CreateDraftAsync(
         CreateDraftInvoiceCommand command,
         CancellationToken cancellationToken = default);
 
@@ -125,7 +143,7 @@ public interface IInvoiceApplicationService
         ReplaceDraftInvoiceCommand command,
         CancellationToken cancellationToken = default);
 
-    Task<InvoiceDetailContractDto?> CreateCreditNoteDraftAsync(
+    Task<IdempotentCreateResult?> CreateCreditNoteDraftAsync(
         CreateCreditNoteDraftCommand command,
         CancellationToken cancellationToken = default);
 }

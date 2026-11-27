@@ -88,6 +88,16 @@ namespace TunisiaEInvoicing.Modules.Invoicing.Persistence.Migrations
                         .HasColumnType("timestamptz")
                         .HasColumnName("submitted_at");
 
+                    b.Property<string>("SupplierAddress")
+                        .HasMaxLength(300)
+                        .HasColumnType("character varying(300)")
+                        .HasColumnName("supplier_address");
+
+                    b.Property<string>("SupplierLegalName")
+                        .HasMaxLength(200)
+                        .HasColumnType("character varying(200)")
+                        .HasColumnName("supplier_legal_name");
+
                     b.Property<string>("SupplierMatriculeFiscal")
                         .IsRequired()
                         .HasMaxLength(20)
@@ -187,6 +197,59 @@ namespace TunisiaEInvoicing.Modules.Invoicing.Persistence.Migrations
                         });
                 });
 
+            modelBuilder.Entity("TunisiaEInvoicing.Modules.Invoicing.Persistence.IdempotencyKeyEntity", b =>
+                {
+                    b.Property<Guid>("TenantId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("tenant_id");
+
+                    b.Property<string>("Key")
+                        .HasMaxLength(64)
+                        .HasColumnType("character varying(64)")
+                        .HasColumnName("key");
+
+                    b.Property<DateTimeOffset>("CreatedAt")
+                        .HasColumnType("timestamptz")
+                        .HasColumnName("created_at");
+
+                    b.Property<DateTimeOffset>("ExpiresAt")
+                        .HasColumnType("timestamptz")
+                        .HasColumnName("expires_at");
+
+                    b.Property<string>("Method")
+                        .IsRequired()
+                        .HasMaxLength(16)
+                        .HasColumnType("character varying(16)")
+                        .HasColumnName("method");
+
+                    b.Property<string>("RequestHash")
+                        .IsRequired()
+                        .HasMaxLength(64)
+                        .HasColumnType("character(64)")
+                        .HasColumnName("request_hash");
+
+                    b.Property<Guid>("ResourceId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("resource_id");
+
+                    b.Property<int>("ResponseStatus")
+                        .HasColumnType("integer")
+                        .HasColumnName("response_status");
+
+                    b.Property<string>("RouteTemplate")
+                        .IsRequired()
+                        .HasMaxLength(200)
+                        .HasColumnType("character varying(200)")
+                        .HasColumnName("route_template");
+
+                    b.HasKey("TenantId", "Key");
+
+                    b.HasIndex("ExpiresAt")
+                        .HasDatabaseName("IX_idempotency_keys_expires_at");
+
+                    b.ToTable("idempotency_keys", "invoicing");
+                });
+
             modelBuilder.Entity("TunisiaEInvoicing.Modules.Invoicing.Persistence.NumberSequenceEntity", b =>
                 {
                     b.Property<Guid>("TenantId")
@@ -243,6 +306,53 @@ namespace TunisiaEInvoicing.Modules.Invoicing.Persistence.Migrations
                         .HasDatabaseName("IX_outbox_messages_processed_at_occurred_at");
 
                     b.ToTable("outbox_messages", "invoicing");
+                });
+
+            modelBuilder.Entity("TunisiaEInvoicing.Modules.Invoicing.Persistence.TenantProfile", b =>
+                {
+                    b.Property<Guid>("TenantId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("tenant_id");
+
+                    b.Property<string>("Address")
+                        .IsRequired()
+                        .HasMaxLength(250)
+                        .HasColumnType("character varying(250)")
+                        .HasColumnName("address");
+
+                    b.Property<DateTimeOffset>("CreatedAt")
+                        .HasColumnType("timestamptz")
+                        .HasColumnName("created_at");
+
+                    b.Property<string>("LegalName")
+                        .IsRequired()
+                        .HasMaxLength(200)
+                        .HasColumnType("character varying(200)")
+                        .HasColumnName("legal_name");
+
+                    b.Property<string>("MatriculeFiscal")
+                        .IsRequired()
+                        .HasMaxLength(20)
+                        .HasColumnType("character varying(20)")
+                        .HasColumnName("matricule_fiscal");
+
+                    b.Property<DateTimeOffset>("UpdatedAt")
+                        .HasColumnType("timestamptz")
+                        .HasColumnName("updated_at");
+
+                    b.Property<uint>("xmin")
+                        .IsConcurrencyToken()
+                        .ValueGeneratedOnAddOrUpdate()
+                        .HasColumnType("xid")
+                        .HasColumnName("xmin");
+
+                    b.HasKey("TenantId");
+
+                    b.HasIndex("TenantId")
+                        .IsUnique()
+                        .HasDatabaseName("UX_tenant_profiles_tenant_id");
+
+                    b.ToTable("tenant_profiles", "invoicing");
                 });
 
             modelBuilder.Entity("TunisiaEInvoicing.Modules.Invoicing.Invoice", b =>

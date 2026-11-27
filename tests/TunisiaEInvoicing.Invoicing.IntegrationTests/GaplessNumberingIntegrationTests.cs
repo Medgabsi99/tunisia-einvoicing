@@ -45,10 +45,11 @@ public sealed class GaplessNumberingIntegrationTests
         const int count = 50;
         var invoiceIds = new List<Guid>();
 
-        // Pre-create 50 drafts
+        // Pre-create 50 drafts + tenant supplier profile
         await using (var seedUow = new UnitOfWork(_fixture.ConnectionString))
         {
             await using var seedContext = _fixture.CreateInvoicingContext(new SimpleTenantContext(tenantId), seedUow);
+            seedContext.TenantProfiles.Add(new TenantProfile(tenantId, "50-Thread Supplier SARL", "1234567/A/A/M/000", "Tunis", DateTimeOffset.UtcNow));
             var customer = new Customer("Concurrent Test SARL", "Avenue Habib Bourguiba, Tunis", "7654321/B/B/M/000");
 
             for (var i = 0; i < count; i++)
@@ -106,6 +107,7 @@ public sealed class GaplessNumberingIntegrationTests
         await using (var seedUow = new UnitOfWork(_fixture.ConnectionString))
         {
             await using var context = _fixture.CreateInvoicingContext(new SimpleTenantContext(tenantId), seedUow);
+            context.TenantProfiles.Add(new TenantProfile(tenantId, "Reuse Supplier SARL", "1234567/A/A/M/000", "Tunis", DateTimeOffset.UtcNow));
 
             var draft1 = Invoice.CreateDraft(tenantId, new DateOnly(fiscalYear, 5, 10), "1234567/A/A/M/000", new Customer("Rollback Reuse SARL", "Tunis", "7654321/B/B/M/000"));
             draft1.AddLine(new InvoiceLine(Guid.NewGuid(), "Line 1", 1m, 100m, 0.19m));
@@ -190,6 +192,7 @@ public sealed class GaplessNumberingIntegrationTests
         await using (var seedUow = new UnitOfWork(_fixture.ConnectionString))
         {
             await using var context = _fixture.CreateInvoicingContext(new SimpleTenantContext(tenantId), seedUow);
+            context.TenantProfiles.Add(new TenantProfile(tenantId, "A09 Supplier SARL", "1234567/A/A/M/000", "Tunis", DateTimeOffset.UtcNow));
 
             var inv1 = Invoice.CreateDraft(tenantId, new DateOnly(2026, 7, 1), "1234567/A/A/M/000", new Customer("A09 Test SARL", "Tunis", "7654321/B/B/M/000"));
             inv1.AddLine(new InvoiceLine(Guid.NewGuid(), "Line 1", 1m, 100m, 0.19m));

@@ -10,6 +10,7 @@ public static class InvoicingModuleExtensions
 {
     public static IServiceCollection AddInvoicingModule(this IServiceCollection services)
     {
+        services.AddOptions<IdempotencyOptions>();
         services.AddScoped<IInvoicingModule, InvoicingModule>();
 
         services.AddDbContext<InvoicingDbContext>((sp, options) =>
@@ -22,10 +23,12 @@ public static class InvoicingModuleExtensions
         });
 
         services.AddScoped<IDbMigrationRunner, InvoicingMigrationRunner>();
+        services.AddScoped<IDevDataSeeder, InvoicingSeedService>();
         services.AddScoped<AdministrativeInvoiceQueryHandler>();
         services.AddScoped<INumberSequenceAllocator, PostgresNumberSequenceAllocator>();
         services.AddScoped<IIssueInvoiceService, IssueInvoiceService>();
         services.AddScoped<IInvoiceApplicationService, InvoiceApplicationService>();
+        services.AddScoped<ITenantProfileService, TenantProfileService>();
 
         return services;
     }

@@ -116,7 +116,7 @@ try {
         }
 
         # 2. Check migrated tables via to_regclass
-        $tableCheckSql = "SELECT to_regclass('invoicing.invoices') IS NOT NULL AND to_regclass('taxation.vat_rates') IS NOT NULL AND to_regclass('audit.audit_logs') IS NOT NULL AND to_regclass('identity.users') IS NOT NULL"
+        $tableCheckSql = "SELECT to_regclass('invoicing.invoices') IS NOT NULL AND to_regclass('invoicing.tenant_profiles') IS NOT NULL AND to_regclass('invoicing.idempotency_keys') IS NOT NULL AND to_regclass('taxation.vat_rates') IS NOT NULL AND to_regclass('audit.audit_logs') IS NOT NULL AND to_regclass('identity.users') IS NOT NULL"
         $prevEap = $ErrorActionPreference
         $ErrorActionPreference = 'Continue'
         $tablesRaw = & docker compose -f $composeFile exec -T db psql -U $postgresUser -d $postgresDb -tA -c $tableCheckSql
@@ -209,6 +209,275 @@ try {
         else {
             Write-CheckResult -Passed $false -Message 'Authenticated GET /api/v1/verification/permissions/user-manage skipped because admin login failed'
         }
+
+        # 7. Seeded admin GET /api/v1/tenant/profile returns 200
+        $profileCode = 0
+        if ($loginOk) {
+            try {
+                $req = [System.Net.Http.HttpRequestMessage]::new([System.Net.Http.HttpMethod]::Get, "$baseUrl/api/v1/tenant/profile")
+                $req.Headers.Authorization = [System.Net.Http.Headers.AuthenticationHeaderValue]::new('Bearer', $token)
+                $profResp = $httpClient.SendAsync($req).GetAwaiter().GetResult()
+                $profileCode = [int]$profResp.StatusCode
+                $profResp.Dispose()
+                $req.Dispose()
+            }
+            catch {
+                $profileCode = -1
+            }
+            Write-CheckResult -Passed ($profileCode -eq 200) -Message "Authenticated GET /api/v1/tenant/profile returned $profileCode (expected 200)"
+        }
+        else {
+            Write-CheckResult -Passed $false -Message 'Authenticated GET /api/v1/tenant/profile skipped because admin login failed'
+        }
+
+        # 8. Admin POST /api/v1/invoices with Idempotency-Key returns 201 (no supplierMatriculeFiscal)
+        $draftId = $null
+        $idempotencyKey = "smoke-test-create-$(([Guid]::NewGuid().ToString('N')).Substring(0, 16))"
+        $todayIso = [DateTime]::UtcNow.ToString('yyyy-MM-dd', [System.Globalization.CultureInfo]::InvariantCulture)
+        $invoicePayload = @{
+            issueDate = $todayIso
+            customer  = @{
+                name            = 'Smoke Test Customer SARL'
+                address         = '10 Avenue Habib Bourguiba, Tunis'
+                matriculeFiscal = '7654321/B/B/M/000'
+            }
+            lines     = @(
+                @{
+                    description      = 'Smoke Test Service'
+                    quantity         = 2.000
+                    unitPriceExclTax = 100.000
+                    vatRate          = 0.19
+                }
+            )
+        } | ConvertTo-Json -Depth 4 -Compress
+
+        $createCode = 0
+        if ($loginOk) {
+            try {
+                $req = [System.Net.Http.HttpRequestMessage]::new([System.Net.Http.HttpMethod]::Post, "$baseUrl/api/v1/invoices")
+                $req.Headers.Authorization = [System.Net.Http.Headers.AuthenticationHeaderValue]::new('Bearer', $token)
+                $req.Headers.TryAddWithoutValidation('Idempotency-Key', $idempotencyKey) | Out-Null
+                $req.Content = [System.Net.Http.StringContent]::new($invoicePayload, [System.Text.Encoding]::UTF8, 'application/json')
+                $createResp = $httpClient.SendAsync($req).GetAwaiter().GetResult()
+                $createCode = [int]$createResp.StatusCode
+                $createBody = $createResp.Content.ReadAsStringAsync().GetAwaiter().GetResult()
+                $createResp.Dispose()
+                $req.Dispose()
+
+                if ($createCode -eq 201 -and -not [string]::IsNullOrWhiteSpace($createBody)) {
+                    $parsedCreate = $createBody | ConvertFrom-Json
+                    if ($null -ne $parsedCreate.id) {
+                        $draftId = [string]$parsedCreate.id
+                    }
+                }
+            }
+            catch {
+                $createCode = -1
+            }
+            Write-CheckResult -Passed ($createCode -eq 201 -and -not [string]::IsNullOrWhiteSpace($draftId)) -Message "Admin POST /api/v1/invoices with Idempotency-Key returned HTTP $createCode (draftId='$draftId', expected 201)"
+        }
+        else {
+            Write-CheckResult -Passed $false -Message 'Admin POST /api/v1/invoices skipped because admin login failed'
+        }
+
+        # 9. Repeating POST /api/v1/invoices with same Idempotency-Key and body returns same id and Idempotent-Replayed: true
+        $replayCode = 0
+        $replayId = $null
+        $replayHeader = $null
+        if ($loginOk -and -not [string]::IsNullOrWhiteSpace($draftId)) {
+            try {
+                $req = [System.Net.Http.HttpRequestMessage]::new([System.Net.Http.HttpMethod]::Post, "$baseUrl/api/v1/invoices")
+                $req.Headers.Authorization = [System.Net.Http.Headers.AuthenticationHeaderValue]::new('Bearer', $token)
+                $req.Headers.TryAddWithoutValidation('Idempotency-Key', $idempotencyKey) | Out-Null
+                $req.Content = [System.Net.Http.StringContent]::new($invoicePayload, [System.Text.Encoding]::UTF8, 'application/json')
+                $replayResp = $httpClient.SendAsync($req).GetAwaiter().GetResult()
+                $replayCode = [int]$replayResp.StatusCode
+                $replayBody = $replayResp.Content.ReadAsStringAsync().GetAwaiter().GetResult()
+                $headerValues = $null
+                if ($replayResp.Headers.TryGetValues('Idempotent-Replayed', [ref]$headerValues)) {
+                    $replayHeader = ($headerValues | Select-Object -First 1)
+                }
+                $replayResp.Dispose()
+                $req.Dispose()
+
+                if ($replayCode -eq 201 -and -not [string]::IsNullOrWhiteSpace($replayBody)) {
+                    $parsedReplay = $replayBody | ConvertFrom-Json
+                    if ($null -ne $parsedReplay.id) {
+                        $replayId = [string]$parsedReplay.id
+                    }
+                }
+            }
+            catch {
+                $replayCode = -1
+            }
+            $replayOk = ($replayCode -eq 201 -and $replayId -eq $draftId -and $replayHeader -eq 'true')
+            Write-CheckResult -Passed $replayOk -Message "Idempotent replay POST /api/v1/invoices returned HTTP $replayCode (id match=$($replayId -eq $draftId), Idempotent-Replayed='$replayHeader')"
+        }
+        else {
+            Write-CheckResult -Passed $false -Message 'Idempotent replay check skipped because draft creation failed'
+        }
+
+        # 10. POST /api/v1/invoices/{id}/issue returns 200 with number matching ^FAC-\d{4}-\d{6}$
+        $issueCode = 0
+        $issuedNumber = $null
+        if ($loginOk -and -not [string]::IsNullOrWhiteSpace($draftId)) {
+            try {
+                $req = [System.Net.Http.HttpRequestMessage]::new([System.Net.Http.HttpMethod]::Post, "$baseUrl/api/v1/invoices/$draftId/issue")
+                $req.Headers.Authorization = [System.Net.Http.Headers.AuthenticationHeaderValue]::new('Bearer', $token)
+                $issueResp = $httpClient.SendAsync($req).GetAwaiter().GetResult()
+                $issueCode = [int]$issueResp.StatusCode
+                $issueBody = $issueResp.Content.ReadAsStringAsync().GetAwaiter().GetResult()
+                $issueResp.Dispose()
+                $req.Dispose()
+
+                if ($issueCode -eq 200 -and -not [string]::IsNullOrWhiteSpace($issueBody)) {
+                    $parsedIssue = $issueBody | ConvertFrom-Json
+                    if ($null -ne $parsedIssue.number) {
+                        $issuedNumber = [string]$parsedIssue.number
+                    }
+                }
+            }
+            catch {
+                $issueCode = -1
+            }
+            $issueOk = ($issueCode -eq 200 -and ($issuedNumber -match '^FAC-\d{4}-\d{6}$'))
+            Write-CheckResult -Passed $issueOk -Message "POST /api/v1/invoices/$draftId/issue returned HTTP $issueCode (number='$issuedNumber')"
+        }
+        else {
+            Write-CheckResult -Passed $false -Message 'POST /issue skipped because draft creation failed'
+        }
+
+        # 11. GET /api/v1/invoices/{id} returns 200 and status Issued
+        $getIssuedCode = 0
+        $getIssuedStatus = $null
+        if ($loginOk -and -not [string]::IsNullOrWhiteSpace($draftId)) {
+            try {
+                $req = [System.Net.Http.HttpRequestMessage]::new([System.Net.Http.HttpMethod]::Get, "$baseUrl/api/v1/invoices/$draftId")
+                $req.Headers.Authorization = [System.Net.Http.Headers.AuthenticationHeaderValue]::new('Bearer', $token)
+                $getResp = $httpClient.SendAsync($req).GetAwaiter().GetResult()
+                $getIssuedCode = [int]$getResp.StatusCode
+                $getBody = $getResp.Content.ReadAsStringAsync().GetAwaiter().GetResult()
+                $getResp.Dispose()
+                $req.Dispose()
+
+                if ($getIssuedCode -eq 200 -and -not [string]::IsNullOrWhiteSpace($getBody)) {
+                    $parsedGet = $getBody | ConvertFrom-Json
+                    if ($null -ne $parsedGet.status) {
+                        $getIssuedStatus = [string]$parsedGet.status
+                    }
+                }
+            }
+            catch {
+                $getIssuedCode = -1
+            }
+            Write-CheckResult -Passed ($getIssuedCode -eq 200 -and $getIssuedStatus -eq 'Issued') -Message "GET /api/v1/invoices/$draftId returned HTTP $getIssuedCode (status='$getIssuedStatus', expected 'Issued')"
+        }
+        else {
+            Write-CheckResult -Passed $false -Message 'GET issued invoice skipped because draft creation failed'
+        }
+
+        # 12. GET /api/v1/audit returns 200 and contains DraftCreated and Issued entries
+        $auditCode = 0
+        $hasDraftAudit = $false
+        $hasIssuedAudit = $false
+        if ($loginOk -and -not [string]::IsNullOrWhiteSpace($draftId)) {
+            try {
+                $req = [System.Net.Http.HttpRequestMessage]::new([System.Net.Http.HttpMethod]::Get, "$baseUrl/api/v1/audit?entityType=Invoice&entityId=$draftId")
+                $req.Headers.Authorization = [System.Net.Http.Headers.AuthenticationHeaderValue]::new('Bearer', $token)
+                $auditResp = $httpClient.SendAsync($req).GetAwaiter().GetResult()
+                $auditCode = [int]$auditResp.StatusCode
+                $auditBody = $auditResp.Content.ReadAsStringAsync().GetAwaiter().GetResult()
+                $auditResp.Dispose()
+                $req.Dispose()
+
+                if ($auditCode -eq 200 -and -not [string]::IsNullOrWhiteSpace($auditBody)) {
+                    $parsedAudit = $auditBody | ConvertFrom-Json
+                    $actions = @($parsedAudit.items | ForEach-Object { [string]$_.action })
+                    $hasDraftAudit = $actions -contains 'DraftCreated'
+                    $hasIssuedAudit = $actions -contains 'Issued'
+                }
+            }
+            catch {
+                $auditCode = -1
+            }
+            Write-CheckResult -Passed ($auditCode -eq 200 -and $hasDraftAudit -and $hasIssuedAudit) -Message "GET /api/v1/audit returned HTTP $auditCode (DraftCreated=$hasDraftAudit, Issued=$hasIssuedAudit)"
+        }
+        else {
+            Write-CheckResult -Passed $false -Message 'GET /api/v1/audit skipped because draft creation failed'
+        }
+
+        # 13. Login as seeded auditor, verify GET /api/v1/invoices => 200 and POST /api/v1/invoices => 403
+        $auditorToken = $null
+        $auditorLoginCode = 0
+        $auditorLoginPayload = @{
+            email    = 'auditor@tunisia-einvoicing.local'
+            password = $smokeSeedPassword
+        } | ConvertTo-Json -Compress
+
+        try {
+            $audContent = [System.Net.Http.StringContent]::new($auditorLoginPayload, [System.Text.Encoding]::UTF8, 'application/json')
+            $audLoginResp = $httpClient.PostAsync("$baseUrl/api/v1/auth/login", $audContent).GetAwaiter().GetResult()
+            $auditorLoginCode = [int]$audLoginResp.StatusCode
+            $audLoginBody = $audLoginResp.Content.ReadAsStringAsync().GetAwaiter().GetResult()
+            $audLoginResp.Dispose()
+            $audContent.Dispose()
+
+            if ($auditorLoginCode -eq 200 -and -not [string]::IsNullOrWhiteSpace($audLoginBody)) {
+                $parsedAud = $audLoginBody | ConvertFrom-Json
+                if ($null -ne $parsedAud.accessToken) {
+                    $auditorToken = [string]$parsedAud.accessToken
+                }
+            }
+        }
+        catch {
+            $auditorLoginCode = -1
+        }
+
+        $auditorLoginOk = ($auditorLoginCode -eq 200 -and -not [string]::IsNullOrWhiteSpace($auditorToken))
+        Write-CheckResult -Passed $auditorLoginOk -Message "Login as seeded auditor returned HTTP $auditorLoginCode (token obtained=$($null -ne $auditorToken))"
+
+        $auditorGetCode = 0
+        $auditorPostCode = 0
+        if ($auditorLoginOk) {
+            try {
+                $reqGet = [System.Net.Http.HttpRequestMessage]::new([System.Net.Http.HttpMethod]::Get, "$baseUrl/api/v1/invoices")
+                $reqGet.Headers.Authorization = [System.Net.Http.Headers.AuthenticationHeaderValue]::new('Bearer', $auditorToken)
+                $audGetResp = $httpClient.SendAsync($reqGet).GetAwaiter().GetResult()
+                $auditorGetCode = [int]$audGetResp.StatusCode
+                $audGetResp.Dispose()
+                $reqGet.Dispose()
+
+                $reqPost = [System.Net.Http.HttpRequestMessage]::new([System.Net.Http.HttpMethod]::Post, "$baseUrl/api/v1/invoices")
+                $reqPost.Headers.Authorization = [System.Net.Http.Headers.AuthenticationHeaderValue]::new('Bearer', $auditorToken)
+                $reqPost.Content = [System.Net.Http.StringContent]::new($invoicePayload, [System.Text.Encoding]::UTF8, 'application/json')
+                $audPostResp = $httpClient.SendAsync($reqPost).GetAwaiter().GetResult()
+                $auditorPostCode = [int]$audPostResp.StatusCode
+                $audPostResp.Dispose()
+                $reqPost.Dispose()
+            }
+            catch {
+                $auditorGetCode = -1
+            }
+            Write-CheckResult -Passed ($auditorGetCode -eq 200) -Message "Auditor GET /api/v1/invoices returned $auditorGetCode (expected 200)"
+            Write-CheckResult -Passed ($auditorPostCode -eq 403) -Message "Auditor POST /api/v1/invoices returned $auditorPostCode (expected 403)"
+        }
+        else {
+            Write-CheckResult -Passed $false -Message 'Auditor RBAC checks skipped because auditor login failed'
+        }
+
+        # 14. Unauthenticated POST /api/v1/invoices returns 401
+        $unauthPostCode = 0
+        try {
+            $unauthContent = [System.Net.Http.StringContent]::new($invoicePayload, [System.Text.Encoding]::UTF8, 'application/json')
+            $unauthPostResp = $httpClient.PostAsync("$baseUrl/api/v1/invoices", $unauthContent).GetAwaiter().GetResult()
+            $unauthPostCode = [int]$unauthPostResp.StatusCode
+            $unauthPostResp.Dispose()
+            $unauthContent.Dispose()
+        }
+        catch {
+            $unauthPostCode = -1
+        }
+        Write-CheckResult -Passed ($unauthPostCode -eq 401) -Message "Unauthenticated POST /api/v1/invoices returned $unauthPostCode (expected 401)"
 
         if ($script:hasFailure) {
             Write-Output '--- Recent API logs (tail 50) ---'

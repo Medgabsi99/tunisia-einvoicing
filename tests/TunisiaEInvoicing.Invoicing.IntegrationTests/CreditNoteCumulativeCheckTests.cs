@@ -52,6 +52,7 @@ public sealed class CreditNoteCumulativeCheckTests
         await using (var seedUow = new UnitOfWork(_fixture.ConnectionString))
         {
             await using var context = _fixture.CreateInvoicingContext(new SimpleTenantContext(tenantId), seedUow);
+            context.TenantProfiles.Add(new TenantProfile(tenantId, "Credit Supplier SARL", matriculeSupplier, "Tunis", DateTimeOffset.UtcNow));
 
             var orig = Invoice.CreateDraft(tenantId, new DateOnly(2026, 8, 1), matriculeSupplier, customer);
             orig.AddLine(new InvoiceLine(Guid.NewGuid(), "Original Service", 1m, 100m, 0.19m));
@@ -173,6 +174,7 @@ public sealed class CreditNoteCumulativeCheckTests
         await using (var seedUow = new UnitOfWork(_fixture.ConnectionString))
         {
             await using var context = _fixture.CreateInvoicingContext(new SimpleTenantContext(tenantId), seedUow);
+            context.TenantProfiles.Add(new TenantProfile(tenantId, "Credit Note Supplier", supplier, "Tunis", DateTimeOffset.UtcNow));
             var orig = Invoice.CreateDraft(tenantId, new DateOnly(2026, 8, 1), supplier, customer);
             orig.AddLine(new InvoiceLine(Guid.NewGuid(), "Item", 1m, 100m, 0.19m));
             context.Invoices.Add(orig);
@@ -237,6 +239,7 @@ public sealed class CreditNoteCumulativeCheckTests
         await using (var seedUow = new UnitOfWork(_fixture.ConnectionString))
         {
             await using var context = _fixture.CreateInvoicingContext(new SimpleTenantContext(tenantId), seedUow);
+            context.TenantProfiles.Add(new TenantProfile(tenantId, "Credit Note Supplier", supplier, "Tunis", DateTimeOffset.UtcNow));
             var orig = Invoice.CreateDraft(tenantId, new DateOnly(2026, 8, 1), supplier, customer);
             orig.AddLine(new InvoiceLine(Guid.NewGuid(), "Item", 1m, 100m, 0.19m));
             context.Invoices.Add(orig);
@@ -295,6 +298,7 @@ public sealed class CreditNoteCumulativeCheckTests
         await using (var seedUow = new UnitOfWork(_fixture.ConnectionString))
         {
             await using var context = _fixture.CreateInvoicingContext(new SimpleTenantContext(tenantId), seedUow);
+            context.TenantProfiles.Add(new TenantProfile(tenantId, "Credit Note Supplier", supplier, "Tunis", DateTimeOffset.UtcNow));
             var orig = Invoice.CreateDraft(tenantId, new DateOnly(2026, 8, 1), supplier, customer);
             orig.AddLine(new InvoiceLine(Guid.NewGuid(), "Item", 1m, 100m, 0.19m));
             context.Invoices.Add(orig);

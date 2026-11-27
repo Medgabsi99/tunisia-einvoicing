@@ -12,12 +12,14 @@ using Serilog;
 using Serilog.Events;
 using TunisiaEInvoicing.Api.Endpoints;
 using TunisiaEInvoicing.Api.Logging;
+using TunisiaEInvoicing.Api.OpenApi;
 using TunisiaEInvoicing.Infrastructure.Shared;
 using TunisiaEInvoicing.Modules.Audit;
 using TunisiaEInvoicing.Modules.Compliance.Teif;
 using TunisiaEInvoicing.Modules.Identity;
 using TunisiaEInvoicing.Modules.Identity.Contracts;
 using TunisiaEInvoicing.Modules.Invoicing;
+using TunisiaEInvoicing.Modules.Invoicing.Contracts;
 using TunisiaEInvoicing.Modules.Submission;
 using TunisiaEInvoicing.Modules.Taxation;
 
@@ -67,7 +69,7 @@ try
     builder.Services.TryAddSingleton<Serilog.ILogger>(sp =>
         ConfigureHostSerilog(new LoggerConfiguration(), builder.Configuration, sp).CreateLogger());
 
-    builder.Services.AddOpenApi();
+    builder.Services.AddOpenApi(ApiOpenApiConfiguration.Configure);
     builder.Services.AddProblemDetails();
 
     var connectionString = builder.Configuration.GetConnectionString("DefaultConnection");
@@ -91,6 +93,8 @@ try
 
     // Register modular monolith bounded contexts (ADR 0001)
     builder.Services.AddInvoicingModule();
+    builder.Services.Configure<IdempotencyOptions>(
+        builder.Configuration.GetSection(IdempotencyOptions.SectionName));
     builder.Services.AddTaxationModule(builder.Configuration);
     builder.Services.AddComplianceTeifModule();
     builder.Services.AddSubmissionModule();
@@ -331,9 +335,9 @@ try
     app.UseAuthentication();
     app.UseAuthorization();
 
-    if (app.Environment.IsDevelopment())
+    if (app.Environment.IsDevelopment() || app.Environment.IsEnvironment("Testing"))
     {
-        app.MapOpenApi();
+        app.MapOpenApi().AllowAnonymous();
     }
 
     // Health check endpoints: /health/live (liveness), /health/ready (readiness), /health (detailed)
@@ -350,6 +354,7 @@ try
     app.MapHealthChecks("/health").AllowAnonymous();
 
     app.MapAuthEndpoints();
+    app.MapTenantProfileEndpoints();
     app.MapInvoiceEndpoints();
     app.MapAuditEndpoints();
     if (app.Environment.IsDevelopment() || app.Environment.IsEnvironment("Testing"))
@@ -362,7 +367,10 @@ try
         Service = "TunisiaEInvoicing.Api",
         Status = "Operational",
         TimestampUtc = clock.UtcNow
-    })).AllowAnonymous();
+    }))
+    .AllowAnonymous()
+    .WithSummary("Operational service heartbeat.")
+    .WithDescription("Returns the service operational status and current UTC timestamp.");
 
     app.Run();
 }

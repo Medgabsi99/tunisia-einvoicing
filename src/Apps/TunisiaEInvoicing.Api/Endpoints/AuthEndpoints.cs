@@ -1,12 +1,14 @@
 namespace TunisiaEInvoicing.Api.Endpoints;
 
 using System;
+using System.Collections.Generic;
 using System.Security.Claims;
 using System.Threading;
 using System.Threading.Tasks;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Routing;
+using TunisiaEInvoicing.Api.OpenApi;
 using TunisiaEInvoicing.Infrastructure.Shared;
 using TunisiaEInvoicing.Modules.Identity.Contracts;
 
@@ -47,7 +49,16 @@ public static class AuthEndpoints
         .AllowAnonymous()
         .RequireRateLimiting("LoginPolicy")
         .WithName("Login")
-        .WithSummary("Authenticates a user and returns an asymmetric JWT access token.");
+        .WithSummary("Authenticates a user and returns an asymmetric JWT access token.")
+        .WithMetadata(new ApiEndpointOpenApiMetadata(
+            RequestBodyType: typeof(LoginRequest),
+            SuccessStatusCode: 200,
+            SuccessResponseType: typeof(LoginResponse),
+            ProblemResponses: new Dictionary<int, (string, string[])>
+            {
+                [401] = ("Invalid credentials or locked account.", []),
+                [429] = ("Per-IP login rate limit exceeded.", [])
+            }));
 
         group.MapGet("/me", (ClaimsPrincipal user, ITenantContext tenantContext) =>
         {
@@ -68,7 +79,13 @@ public static class AuthEndpoints
         })
         .RequireAuthorization("auth:me")
         .WithName("GetCurrentUser")
-        .WithSummary("Returns claims for the authenticated user and resolved tenant.");
+        .WithSummary("Returns claims for the authenticated user and resolved tenant.")
+        .WithMetadata(new ApiEndpointOpenApiMetadata(
+            SuccessStatusCode: 200,
+            ProblemResponses: new Dictionary<int, (string, string[])>
+            {
+                [401] = ("Missing or invalid Bearer token.", [])
+            }));
 
         return endpoints;
     }

@@ -41,6 +41,8 @@ internal sealed class Invoice
     public DateTimeOffset? RegisteredAt { get; private set; }
     public DateTimeOffset? RejectedAt { get; private set; }
     public string SupplierMatriculeFiscal { get; private set; }
+    public string? SupplierLegalName { get; private set; }
+    public string? SupplierAddress { get; private set; }
     public Customer Customer { get; private set; }
     public InvoiceNumber? OriginalInvoiceNumber { get; }
     public InvoiceTotals? Totals { get; private set; }
@@ -66,13 +68,17 @@ internal sealed class Invoice
         DateOnly issueDate,
         string supplierMatriculeFiscal,
         Customer customer,
-        InvoiceNumber? originalInvoiceNumber)
+        InvoiceNumber? originalInvoiceNumber,
+        string? supplierLegalName = null,
+        string? supplierAddress = null)
     {
         Id = id;
         TenantId = tenantId;
         Kind = kind;
         IssueDate = issueDate;
         SupplierMatriculeFiscal = supplierMatriculeFiscal ?? string.Empty;
+        SupplierLegalName = supplierLegalName;
+        SupplierAddress = supplierAddress;
         Customer = customer;
         OriginalInvoiceNumber = originalInvoiceNumber;
         Status = InvoiceStatus.Draft;
@@ -82,7 +88,9 @@ internal sealed class Invoice
         TenantId tenantId,
         DateOnly issueDate,
         string supplierMatriculeFiscal,
-        Customer customer)
+        Customer customer,
+        string? supplierLegalName = null,
+        string? supplierAddress = null)
     {
         ArgumentNullException.ThrowIfNull(customer);
 
@@ -93,7 +101,9 @@ internal sealed class Invoice
             issueDate: issueDate,
             supplierMatriculeFiscal: supplierMatriculeFiscal ?? string.Empty,
             customer: customer,
-            originalInvoiceNumber: null);
+            originalInvoiceNumber: null,
+            supplierLegalName: supplierLegalName,
+            supplierAddress: supplierAddress);
     }
 
     public static Invoice CreateCreditNote(
@@ -145,7 +155,9 @@ internal sealed class Invoice
             issueDate: issueDate,
             supplierMatriculeFiscal: supplierMatriculeFiscal,
             customer: customer,
-            originalInvoiceNumber: originalInvoice.Number);
+            originalInvoiceNumber: originalInvoice.Number,
+            supplierLegalName: originalInvoice.SupplierLegalName,
+            supplierAddress: originalInvoice.SupplierAddress);
     }
 
     /// <summary>
@@ -222,6 +234,17 @@ internal sealed class Invoice
     {
         EnsureDraftState();
         SupplierMatriculeFiscal = supplierMatriculeFiscal ?? string.Empty;
+    }
+
+    public void SetSupplierSnapshot(
+        string supplierMatriculeFiscal,
+        string? supplierLegalName = null,
+        string? supplierAddress = null)
+    {
+        EnsureDraftState();
+        SupplierMatriculeFiscal = supplierMatriculeFiscal ?? string.Empty;
+        SupplierLegalName = supplierLegalName;
+        SupplierAddress = supplierAddress;
     }
 
     // =========================================================================

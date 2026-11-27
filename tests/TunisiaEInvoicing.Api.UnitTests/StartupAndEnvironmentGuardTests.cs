@@ -10,9 +10,11 @@ using System.Net.Http.Headers;
 using System.Net.Http.Json;
 using System.Security.Cryptography;
 using System.Threading.Tasks;
+using Microsoft.AspNetCore.Authentication.JwtBearer;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Mvc.Testing;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Options;
 using Serilog.Core;
 using Serilog.Events;
 using TunisiaEInvoicing.Modules.Identity.Contracts;
@@ -164,5 +166,29 @@ public sealed class StartupAndEnvironmentGuardTests
         client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", token);
         var authResp = await client.GetAsync("/api/v1/auth/me");
         Assert.Equal(HttpStatusCode.OK, authResp.StatusCode);
+    }
+
+    [Fact]
+    public void ProductionHost_JwtBearerOptions_EnforcesLifetimeValidationWithoutOverride()
+    {
+        using var rsa = RSA.Create(2048);
+        var privateKeyPem = rsa.ExportRSAPrivateKeyPem();
+
+        using var factory = new WebApplicationFactory<Program>().WithWebHostBuilder(builder =>
+        {
+            builder.UseEnvironment("Production");
+            builder.UseSetting("ConnectionStrings:DefaultConnection", "Host=127.0.0.1;Port=54329;Database=dummy_unreachable;Username=postgres;Password=dummy;Timeout=1;Command Timeout=1;");
+            builder.UseSetting("Database:ApplyMigrationsOnStartup", "false");
+            builder.UseSetting("Identity:Jwt:PrivateKeyPem", privateKeyPem);
+        });
+
+        var options = factory.Services
+            .GetRequiredService<IOptionsMonitor<JwtBearerOptions>>()
+            .Get(JwtBearerDefaults.AuthenticationScheme);
+
+        Assert.True(options.TokenValidationParameters.ValidateLifetime);
+        Assert.True(options.TokenValidationParameters.RequireExpirationTime);
+        Assert.Null(options.TokenValidationParameters.LifetimeValidator);
+        Assert.True(options.TimeProvider is null || ReferenceEquals(options.TimeProvider, TimeProvider.System));
     }
 }

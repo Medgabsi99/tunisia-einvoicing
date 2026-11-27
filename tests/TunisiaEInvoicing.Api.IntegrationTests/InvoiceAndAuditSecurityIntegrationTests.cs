@@ -31,6 +31,7 @@ using TunisiaEInvoicing.Modules.Audit.Contracts;
 using TunisiaEInvoicing.Modules.Identity.Contracts;
 using TunisiaEInvoicing.Modules.Identity.Domain;
 using TunisiaEInvoicing.Modules.Invoicing;
+using TunisiaEInvoicing.Modules.Invoicing.Persistence;
 using Xunit;
 using Xunit.Abstractions;
 
@@ -65,7 +66,7 @@ public sealed class InvoiceAndAuditSecurityIntegrationTests
         string AdminBEmail,
         string Password);
 
-    private async Task<TwoTenantUsers> SeedUsersAsync()
+    private async Task<TwoTenantUsers> SeedUsersAsync(bool seedProfiles = true)
     {
         var tenantA = TenantId.New();
         var tenantB = TenantId.New();
@@ -85,6 +86,17 @@ public sealed class InvoiceAndAuditSecurityIntegrationTests
             new User(Guid.NewGuid(), tenantA, audA, hasher.HashPassword(null!, password), UserRole.Auditor, now, true),
             new User(Guid.NewGuid(), tenantB, adminB, hasher.HashPassword(null!, password), UserRole.Admin, now, true));
         await db.SaveChangesAsync();
+
+        if (seedProfiles)
+        {
+            await using var invDbA = _fixture.CreateInvoicingContext(new FixedTenantContext(tenantA));
+            invDbA.TenantProfiles.Add(new TenantProfile(tenantA, "Tenant A Legal SARL", "1234567/A/A/M/000", "Tunis A", now));
+            await invDbA.SaveChangesAsync();
+
+            await using var invDbB = _fixture.CreateInvoicingContext(new FixedTenantContext(tenantB));
+            invDbB.TenantProfiles.Add(new TenantProfile(tenantB, "Tenant B Legal SARL", "1234567/A/A/M/000", "Tunis B", now));
+            await invDbB.SaveChangesAsync();
+        }
 
         return new TwoTenantUsers(tenantA, tenantB, adminA, acctA, audA, adminB, password);
     }
@@ -123,7 +135,6 @@ public sealed class InvoiceAndAuditSecurityIntegrationTests
         string description = "Consulting") => new
         {
             issueDate = "2026-05-10",
-            supplierMatriculeFiscal = "1234567/A/A/M/000",
             customer = new
             {
                 name = customerName,
@@ -295,14 +306,74 @@ public sealed class InvoiceAndAuditSecurityIntegrationTests
         var bodyTenantSpoof = await clientA.PostAsync(
             "/api/v1/invoices",
             new StringContent(
-                $"{{\"issueDate\":\"2026-05-10\",\"supplierMatriculeFiscal\":\"1234567/A/A/M/000\",\"tenantId\":\"{users.TenantB.Value}\",\"customer\":{{\"name\":\"Spoof\",\"address\":\"Tunis\"}},\"lines\":[{{\"description\":\"Item\",\"quantity\":1,\"unitPriceExclTax\":10,\"vatRate\":0.19}}]}}",
+                $"{{\"issueDate\":\"2026-05-10\",\"tenantId\":\"{users.TenantB.Value}\",\"customer\":{{\"name\":\"Spoof\",\"address\":\"Tunis\"}},\"lines\":[{{\"description\":\"Item\",\"quantity\":1,\"unitPriceExclTax\":10,\"vatRate\":0.19}}]}}",
                 Encoding.UTF8,
                 "application/json"));
         Assert.Equal(HttpStatusCode.BadRequest, bodyTenantSpoof.StatusCode);
     }
 
+    [Fact]
+    public async Task CrossTenant_TenantA_CannotReadOrOverwriteTenantBProfile_AndHeaderQueryBodyIgnored()
+    {
+        var users = await SeedUsersAsync(seedProfiles: false);
+        using var factory = CreateApiFactory();
+        var clientA = factory.CreateClient();
+        var clientB = factory.CreateClient();
+
+        clientA.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", await LoginAsync(clientA, users.AdminAEmail, users.Password));
+        clientB.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", await LoginAsync(clientB, users.AdminBEmail, users.Password));
+
+        // 1. Tenant B creates its own profile
+        var bPut = await clientB.PutAsJsonAsync("/api/v1/tenant/profile", new
+        {
+            legalName = "Tenant B Secret Legal",
+            matriculeFiscal = "7654321/B/B/M/000",
+            address = "Secret B Address"
+        });
+        Assert.Equal(HttpStatusCode.Created, bPut.StatusCode);
+
+        // 2. Tenant A has no profile -> GET returns 404 (even with X-Tenant-Id header / query spoof)
+        using var spoofGetA = new HttpRequestMessage(HttpMethod.Get, $"/api/v1/tenant/profile?tenant_id={users.TenantB.Value}");
+        spoofGetA.Headers.Add("X-Tenant-Id", users.TenantB.Value.ToString());
+        var getAResp = await clientA.SendAsync(spoofGetA);
+        Assert.Equal(HttpStatusCode.NotFound, getAResp.StatusCode);
+
+        // 3. Tenant A PUT /api/v1/tenant/profile with spoof header/query writes ONLY Tenant A; B remains unchanged
+        using var spoofPutA = new HttpRequestMessage(HttpMethod.Put, $"/api/v1/tenant/profile?tenantId={users.TenantB.Value}")
+        {
+            Content = JsonContent.Create(new
+            {
+                legalName = "Tenant A Own Legal",
+                matriculeFiscal = "1234567/A/A/M/000",
+                address = "Tunis A"
+            })
+        };
+        spoofPutA.Headers.Add("X-Tenant-Id", users.TenantB.Value.ToString());
+        var putAResp = await clientA.SendAsync(spoofPutA);
+        Assert.Equal(HttpStatusCode.Created, putAResp.StatusCode);
+
+        var bGetAfter = await clientB.GetFromJsonAsync<TenantProfileResponse>("/api/v1/tenant/profile");
+        Assert.Equal("Tenant B Secret Legal", bGetAfter!.LegalName);
+        Assert.Equal("7654321/B/B/M/000", bGetAfter.MatriculeFiscal);
+
+        // 4. Mass assignment of tenantId in profile body rejected with 400
+        var massAssignProfile = await clientA.PutAsync(
+            "/api/v1/tenant/profile",
+            new StringContent(
+                $"{{\"tenantId\":\"{users.TenantB.Value}\",\"legalName\":\"Hijack\",\"matriculeFiscal\":\"1234567/A/A/M/000\",\"address\":\"X\"}}",
+                Encoding.UTF8,
+                "application/json"));
+        Assert.Equal(HttpStatusCode.BadRequest, massAssignProfile.StatusCode);
+
+        // 5. Direct InvoicingDbContext EF Core global query filter isolates TenantProfiles without explicit WHERE
+        await using var dbA = _fixture.CreateInvoicingContext(new FixedTenantContext(users.TenantA));
+        var visibleProfilesForA = await dbA.TenantProfiles.ToListAsync();
+        Assert.Single(visibleProfilesForA);
+        Assert.Equal(users.TenantA, visibleProfilesForA[0].TenantId);
+    }
+
     // =========================================================================
-    // Full Role Matrix Across All 7 Endpoints + Invalid JWT Checks
+    // Full Role Matrix Across All 9 Endpoints (Invoices, Audit, Profile) + Invalid JWT Checks
     // =========================================================================
 
     public sealed class RoleMatrixCase : IXunitSerializable
@@ -355,7 +426,9 @@ public sealed class InvoiceAndAuditSecurityIntegrationTests
             ("PUT_INVOICE", "PUT /api/v1/invoices/{id}"),
             ("ISSUE_INVOICE", "POST /api/v1/invoices/{id}/issue"),
             ("POST_CREDIT_NOTE", "POST /api/v1/invoices/{id}/credit-notes"),
-            ("GET_AUDIT", "GET /api/v1/audit")
+            ("GET_AUDIT", "GET /api/v1/audit"),
+            ("GET_PROFILE", "GET /api/v1/tenant/profile"),
+            ("PUT_PROFILE", "PUT /api/v1/tenant/profile")
         ];
 
         Dictionary<(string Role, string Operation), HttpStatusCode> matrix = new()
@@ -368,6 +441,8 @@ public sealed class InvoiceAndAuditSecurityIntegrationTests
             [("Admin", "ISSUE_INVOICE")] = HttpStatusCode.OK,
             [("Admin", "POST_CREDIT_NOTE")] = HttpStatusCode.Created,
             [("Admin", "GET_AUDIT")] = HttpStatusCode.OK,
+            [("Admin", "GET_PROFILE")] = HttpStatusCode.OK,
+            [("Admin", "PUT_PROFILE")] = HttpStatusCode.OK,
             // Accountant
             [("Accountant", "POST_INVOICE")] = HttpStatusCode.Created,
             [("Accountant", "GET_INVOICE")] = HttpStatusCode.OK,
@@ -376,6 +451,8 @@ public sealed class InvoiceAndAuditSecurityIntegrationTests
             [("Accountant", "ISSUE_INVOICE")] = HttpStatusCode.OK,
             [("Accountant", "POST_CREDIT_NOTE")] = HttpStatusCode.Created,
             [("Accountant", "GET_AUDIT")] = HttpStatusCode.Forbidden,
+            [("Accountant", "GET_PROFILE")] = HttpStatusCode.OK,
+            [("Accountant", "PUT_PROFILE")] = HttpStatusCode.Forbidden,
             // Auditor (read-only)
             [("Auditor", "POST_INVOICE")] = HttpStatusCode.Forbidden,
             [("Auditor", "GET_INVOICE")] = HttpStatusCode.OK,
@@ -384,6 +461,8 @@ public sealed class InvoiceAndAuditSecurityIntegrationTests
             [("Auditor", "ISSUE_INVOICE")] = HttpStatusCode.Forbidden,
             [("Auditor", "POST_CREDIT_NOTE")] = HttpStatusCode.Forbidden,
             [("Auditor", "GET_AUDIT")] = HttpStatusCode.OK,
+            [("Auditor", "GET_PROFILE")] = HttpStatusCode.OK,
+            [("Auditor", "PUT_PROFILE")] = HttpStatusCode.Forbidden,
             // Anonymous
             [("Anonymous", "POST_INVOICE")] = HttpStatusCode.Unauthorized,
             [("Anonymous", "GET_INVOICE")] = HttpStatusCode.Unauthorized,
@@ -391,7 +470,9 @@ public sealed class InvoiceAndAuditSecurityIntegrationTests
             [("Anonymous", "PUT_INVOICE")] = HttpStatusCode.Unauthorized,
             [("Anonymous", "ISSUE_INVOICE")] = HttpStatusCode.Unauthorized,
             [("Anonymous", "POST_CREDIT_NOTE")] = HttpStatusCode.Unauthorized,
-            [("Anonymous", "GET_AUDIT")] = HttpStatusCode.Unauthorized
+            [("Anonymous", "GET_AUDIT")] = HttpStatusCode.Unauthorized,
+            [("Anonymous", "GET_PROFILE")] = HttpStatusCode.Unauthorized,
+            [("Anonymous", "PUT_PROFILE")] = HttpStatusCode.Unauthorized
         };
 
         foreach (var role in new[] { "Admin", "Accountant", "Auditor", "Anonymous" })
@@ -413,6 +494,9 @@ public sealed class InvoiceAndAuditSecurityIntegrationTests
         // Setup seed draft and issued invoice inside Tenant A as Admin
         var setupClient = factory.CreateClient();
         setupClient.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", await LoginAsync(setupClient, users.AdminAEmail, users.Password));
+
+        var profileResp = await setupClient.GetAsync("/api/v1/tenant/profile");
+        var profileEtag = profileResp.Headers.ETag!.ToString();
 
         var draftResp = await setupClient.PostAsJsonAsync("/api/v1/invoices", SampleDraftBody());
         var draftEtag = draftResp.Headers.ETag!.ToString();
@@ -448,10 +532,27 @@ public sealed class InvoiceAndAuditSecurityIntegrationTests
                 lines = new[] { new { description = "CN line", quantity = 1m, unitPriceExclTax = 10m, vatRate = 0.19m } }
             }),
             "GET_AUDIT" => await actorClient.GetAsync("/api/v1/audit"),
+            "GET_PROFILE" => await actorClient.GetAsync("/api/v1/tenant/profile"),
+            "PUT_PROFILE" => await SendPutProfileAsync(actorClient, profileEtag),
             _ => throw new InvalidOperationException(testCase.Operation)
         };
 
         Assert.Equal(testCase.ExpectedStatus, response.StatusCode);
+    }
+
+    private static Task<HttpResponseMessage> SendPutProfileAsync(HttpClient client, string etag)
+    {
+        var req = new HttpRequestMessage(HttpMethod.Put, "/api/v1/tenant/profile")
+        {
+            Content = JsonContent.Create(new
+            {
+                legalName = "Tenant A Role Matrix Updated",
+                matriculeFiscal = "1234567/A/A/M/000",
+                address = "Tunis Role Matrix"
+            })
+        };
+        req.Headers.TryAddWithoutValidation("If-Match", etag);
+        return client.SendAsync(req);
     }
 
     private static Task<HttpResponseMessage> SendPutAsync(HttpClient client, Guid invoiceId, string etag)
@@ -548,9 +649,26 @@ public sealed class InvoiceAndAuditSecurityIntegrationTests
         const string markerTsFrom = "2026-05-13T11:22:33Z";
         const string markerTsTo = "2026-05-14T22:11:00Z";
 
-        var createResp = await client.PostAsJsonAsync("/api/v1/invoices", SampleDraftBody(markerCustomer, markerAddress, markerLine));
+        const string markerIdempotencyKey = "e2e-log-hygiene-idemp-key-01";
+        var draftBody = SampleDraftBody(markerCustomer, markerAddress, markerLine);
+
+        using var createReq = new HttpRequestMessage(HttpMethod.Post, "/api/v1/invoices")
+        {
+            Content = JsonContent.Create(draftBody)
+        };
+        createReq.Headers.TryAddWithoutValidation("Idempotency-Key", markerIdempotencyKey);
+        var createResp = await client.SendAsync(createReq);
         Assert.Equal(HttpStatusCode.Created, createResp.StatusCode);
         var created = await createResp.Content.ReadFromJsonAsync<InvoiceDetailResponse>();
+
+        using var replayReq = new HttpRequestMessage(HttpMethod.Post, "/api/v1/invoices")
+        {
+            Content = JsonContent.Create(draftBody)
+        };
+        replayReq.Headers.TryAddWithoutValidation("Idempotency-Key", markerIdempotencyKey);
+        var replayResp = await client.SendAsync(replayReq);
+        Assert.Equal(HttpStatusCode.Created, replayResp.StatusCode);
+        Assert.Equal("true", replayResp.Headers.GetValues("Idempotent-Replayed").Single());
 
         var issueResp = await client.PostAsync($"/api/v1/invoices/{created!.Id}/issue", null);
         Assert.Equal(HttpStatusCode.OK, issueResp.StatusCode);

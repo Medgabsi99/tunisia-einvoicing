@@ -11,6 +11,8 @@ internal sealed class InvoicingDbContext : DbContext
     public DbSet<InvoiceLine> InvoiceLines => Set<InvoiceLine>();
     public DbSet<NumberSequenceEntity> NumberSequences => Set<NumberSequenceEntity>();
     public DbSet<OutboxMessage> OutboxMessages => Set<OutboxMessage>();
+    public DbSet<TenantProfile> TenantProfiles => Set<TenantProfile>();
+    public DbSet<IdempotencyKeyEntity> IdempotencyKeys => Set<IdempotencyKeyEntity>();
 
     public InvoicingDbContext(
         DbContextOptions<InvoicingDbContext> options,
@@ -32,6 +34,8 @@ internal sealed class InvoicingDbContext : DbContext
         // Multi-tenancy global query filters
         modelBuilder.Entity<Invoice>().HasQueryFilter(b => b.TenantId == _tenantContext.CurrentTenantId);
         modelBuilder.Entity<InvoiceLine>().HasQueryFilter(l => EF.Property<TenantId>(l, "TenantId") == _tenantContext.CurrentTenantId);
+        modelBuilder.Entity<TenantProfile>().HasQueryFilter(p => p.TenantId == _tenantContext.CurrentTenantId);
+        modelBuilder.Entity<IdempotencyKeyEntity>().HasQueryFilter(k => k.TenantId == _tenantContext.CurrentTenantId);
     }
 
     public override Task<int> SaveChangesAsync(CancellationToken cancellationToken = default)

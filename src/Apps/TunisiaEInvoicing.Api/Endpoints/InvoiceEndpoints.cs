@@ -11,6 +11,7 @@ using Microsoft.AspNetCore.Routing;
 using Microsoft.Extensions.Logging;
 using TunisiaEInvoicing.Api.Contracts.Invoices;
 using TunisiaEInvoicing.Api.Errors;
+using TunisiaEInvoicing.Api.OpenApi;
 using TunisiaEInvoicing.Api.Security;
 using TunisiaEInvoicing.Api.Validation;
 using TunisiaEInvoicing.Infrastructure.Shared;
@@ -25,6 +26,12 @@ public static class InvoiceEndpoints
 
     private static readonly Action<ILogger, int, string, Exception?> LogCreateRejected =
         LoggerMessage.Define<int, string>(LogLevel.Warning, new EventId(302, "CreateDraftRejected"), "Rejected draft creation with status {StatusCode} code {Code}");
+
+    private static readonly Action<ILogger, string, Exception?> LogCreateIdempotencyKey =
+        LoggerMessage.Define<string>(LogLevel.Information, new EventId(310, "CreateDraftIdempotencyKey"), "Processing draft creation with IdempotencyKey {IdempotencyKey}");
+
+    private static readonly Action<ILogger, string, Exception?> LogCreditNoteIdempotencyKey =
+        LoggerMessage.Define<string>(LogLevel.Information, new EventId(311, "CreditNoteIdempotencyKey"), "Processing credit note creation with IdempotencyKey {IdempotencyKey}");
 
     private static readonly Action<ILogger, Guid, Exception?> LogUpdateUnhandled =
         LoggerMessage.Define<Guid>(LogLevel.Error, new EventId(303, "ReplaceDraftUnhandled"), "Unhandled failure during PUT /api/v1/invoices/{InvoiceId}");
@@ -58,6 +65,12 @@ public static class InvoiceEndpoints
             ILoggerFactory loggerFactory,
             CancellationToken cancellationToken) =>
         {
+            var idemStatus = IdempotencyRequestHasher.TryParseHeader(httpContext.Request, out var idempotencyKey);
+            if (idemStatus == IdempotencyHeaderStatus.Invalid)
+            {
+                return InvalidIdempotencyKeyProblem(httpContext.Request.Path);
+            }
+
             var parse = await StrictJsonBodyParser.ParseRequiredAsync<CreateDraftInvoiceHttpRequest>(
                 httpContext.Request,
                 cancellationToken);
@@ -74,9 +87,16 @@ public static class InvoiceEndpoints
                 return InvoiceProblemDetailsMapper.ValidationProblem(validationErrors, instance: httpContext.Request.Path);
             }
 
+            var logger = loggerFactory.CreateLogger(LoggerCategory);
+            string? requestHash = null;
+            if (idempotencyKey is not null)
+            {
+                LogCreateIdempotencyKey(logger, idempotencyKey, null);
+                requestHash = IdempotencyRequestHasher.ComputeCreateInvoiceHash(req);
+            }
+
             var command = new CreateDraftInvoiceCommand(
                 req.IssueDate!.Value,
-                req.SupplierMatriculeFiscal!.Trim(),
                 new InvoiceCustomerCommand(
                     req.Customer!.Name!.Trim(),
                     req.Customer.Address!.Trim(),
@@ -85,18 +105,24 @@ public static class InvoiceEndpoints
                     l.Description!.Trim(),
                     l.Quantity!.Value,
                     l.UnitPriceExclTax!.Value,
-                    l.VatRate!.Value)).ToList());
+                    l.VatRate!.Value)).ToList(),
+                idempotencyKey,
+                requestHash);
 
             try
             {
-                var created = await invoiceService.CreateDraftAsync(command, cancellationToken);
-                httpContext.Response.Headers.ETag = InvoiceEtag.Format(created.ConcurrencyToken);
-                var location = $"/api/v1/invoices/{created.Id}";
-                return Results.Created(location, MapToDetailResponse(created));
+                var result = await invoiceService.CreateDraftAsync(command, cancellationToken);
+                httpContext.Response.Headers.ETag = InvoiceEtag.Format(result.Invoice.ConcurrencyToken);
+                if (result.IsReplayed)
+                {
+                    httpContext.Response.Headers[IdempotencyRequestHasher.ReplayedHeaderName] = "true";
+                }
+
+                var location = $"/api/v1/invoices/{result.Invoice.Id}";
+                return Results.Created(location, MapToDetailResponse(result.Invoice));
             }
             catch (Exception ex) when (ex is not OperationCanceledException)
             {
-                var logger = loggerFactory.CreateLogger(LoggerCategory);
                 var mapped = InvoiceProblemDetailsMapper.FromException(ex);
                 if (mapped.StatusCode >= 500)
                 {
@@ -113,7 +139,22 @@ public static class InvoiceEndpoints
         .RequireAuthorization("invoice:create")
         .WithMetadata(new RequestSizeLimitAttribute(StrictJsonBodyParser.MaxInvoiceRequestBodyBytes))
         .WithName("CreateDraftInvoice")
-        .WithSummary("Creates a new draft invoice.");
+        .WithSummary("Creates a new draft invoice using the tenant supplier profile and optional Idempotency-Key.")
+        .WithMetadata(new ApiEndpointOpenApiMetadata(
+            RequestBodyType: typeof(CreateDraftInvoiceHttpRequest),
+            SuccessStatusCode: 201,
+            SuccessResponseType: typeof(InvoiceDetailResponse),
+            RequestHeaders: [IdempotencyRequestHasher.HeaderName],
+            ResponseHeaders: ["Location", "ETag", IdempotencyRequestHasher.ReplayedHeaderName],
+            ProblemResponses: new Dictionary<int, (string, string[])>
+            {
+                [400] = ("Invalid JSON, unknown/forbidden properties, invalid Idempotency-Key format, or validation errors.", ["request.malformed_json", "request.unknown_property", "request.invalid_idempotency_key", "request.validation_failed"]),
+                [401] = ("Missing or invalid Bearer token.", []),
+                [403] = ("Authenticated role lacks invoice:create policy.", []),
+                [409] = ("Request with identical Idempotency-Key is currently in progress (emits Retry-After: 1).", ["idempotency.in_progress"]),
+                [413] = ("Payload exceeds 64 KiB.", ["request.payload_too_large"]),
+                [422] = ("Missing tenant supplier profile, future issueDate beyond tolerance, invalid matricule fiscal, unknown VAT rate, or idempotency key mismatch.", ["tenant.supplier_profile_missing", "invoice.issue_date_in_future", "invoice.invalid_matricule_fiscal", "invoice.validation_failed", "tax.calculation_failed", "idempotency.key_reuse_mismatch"])
+            }));
 
         // 2. GET /api/v1/invoices/{id}
         group.MapGet("/{id}", async (
@@ -138,7 +179,18 @@ public static class InvoiceEndpoints
         })
         .RequireAuthorization("invoice:read")
         .WithName("GetInvoiceById")
-        .WithSummary("Retrieves a single invoice or credit note for the current tenant.");
+        .WithSummary("Retrieves a single invoice or credit note for the current tenant.")
+        .WithMetadata(new ApiEndpointOpenApiMetadata(
+            SuccessStatusCode: 200,
+            SuccessResponseType: typeof(InvoiceDetailResponse),
+            ResponseHeaders: ["ETag"],
+            ProblemResponses: new Dictionary<int, (string, string[])>
+            {
+                [400] = ("Invalid invoice identifier.", ["request.invalid_id"]),
+                [401] = ("Missing or invalid Bearer token.", []),
+                [403] = ("Authenticated role lacks invoice:read policy.", []),
+                [404] = ("Invoice missing or belongs to another tenant.", ["invoice.not_found"])
+            }));
 
         // 3. GET /api/v1/invoices
         group.MapGet("/", async (
@@ -162,7 +214,16 @@ public static class InvoiceEndpoints
         })
         .RequireAuthorization("invoice:read")
         .WithName("ListInvoices")
-        .WithSummary("Lists tenant invoices with filtering, deterministic sorting, and paging.");
+        .WithSummary("Lists tenant invoices with filtering, deterministic sorting, and paging.")
+        .WithMetadata(new ApiEndpointOpenApiMetadata(
+            SuccessStatusCode: 200,
+            SuccessResponseType: typeof(PagedResponse<InvoiceSummaryResponse>),
+            ProblemResponses: new Dictionary<int, (string, string[])>
+            {
+                [400] = ("Invalid paging or filter query parameters.", ["request.validation_failed"]),
+                [401] = ("Missing or invalid Bearer token.", []),
+                [403] = ("Authenticated role lacks invoice:read policy.", [])
+            }));
 
         // 4. PUT /api/v1/invoices/{id} (replace a Draft invoice; If-Match required)
         group.MapPut("/{id}", async (
@@ -222,7 +283,6 @@ public static class InvoiceEndpoints
                 invoiceId,
                 expectedVersion,
                 req.IssueDate!.Value,
-                req.SupplierMatriculeFiscal!.Trim(),
                 new InvoiceCustomerCommand(
                     req.Customer!.Name!.Trim(),
                     req.Customer.Address!.Trim(),
@@ -263,7 +323,26 @@ public static class InvoiceEndpoints
         .RequireAuthorization("invoice:create")
         .WithMetadata(new RequestSizeLimitAttribute(StrictJsonBodyParser.MaxInvoiceRequestBodyBytes))
         .WithName("ReplaceDraftInvoice")
-        .WithSummary("Replaces a draft invoice using optimistic concurrency (If-Match).");
+        .WithSummary("Replaces a draft invoice using optimistic concurrency (If-Match) and re-snapshots supplier identity from the tenant profile.")
+        .WithMetadata(new ApiEndpointOpenApiMetadata(
+            RequestBodyType: typeof(ReplaceDraftInvoiceHttpRequest),
+            SuccessStatusCode: 200,
+            SuccessResponseType: typeof(InvoiceDetailResponse),
+            RequestHeaders: ["If-Match"],
+            RequireIfMatch: true,
+            ResponseHeaders: ["ETag"],
+            ProblemResponses: new Dictionary<int, (string, string[])>
+            {
+                [400] = ("Invalid id, JSON, unknown properties, or validation errors.", ["request.invalid_id", "request.malformed_json", "request.unknown_property", "request.validation_failed"]),
+                [401] = ("Missing or invalid Bearer token.", []),
+                [403] = ("Authenticated role lacks invoice:create policy.", []),
+                [404] = ("Invoice missing or belongs to another tenant.", ["invoice.not_found"]),
+                [409] = ("Invoice is no longer in Draft state.", ["invoice.not_draft"]),
+                [412] = ("Weak, wildcard, malformed, or stale If-Match ETag.", ["invoice.precondition_failed"]),
+                [413] = ("Payload exceeds 64 KiB.", ["request.payload_too_large"]),
+                [422] = ("Missing tenant supplier profile, future issueDate beyond tolerance, invalid matricule fiscal, or unknown VAT rate.", ["tenant.supplier_profile_missing", "invoice.issue_date_in_future", "invoice.invalid_matricule_fiscal", "invoice.validation_failed", "tax.calculation_failed"]),
+                [428] = ("Missing If-Match header.", ["invoice.precondition_required"])
+            }));
 
         // 5. POST /api/v1/invoices/{id}/issue
         group.MapPost("/{id}/issue", async (
@@ -334,7 +413,23 @@ public static class InvoiceEndpoints
         .RequireAuthorization("invoice:issue")
         .WithMetadata(new RequestSizeLimitAttribute(StrictJsonBodyParser.MaxInvoiceRequestBodyBytes))
         .WithName("IssueInvoice")
-        .WithSummary("Atomically allocates a number, seals the business hash, and issues a draft invoice.");
+        .WithSummary("Atomically allocates a number, seals the business hash, and issues a draft invoice (protected by 409 not-draft).")
+        .WithMetadata(new ApiEndpointOpenApiMetadata(
+            RequestBodyType: typeof(EmptyIssueHttpRequest),
+            RequestBodyOptional: true,
+            SuccessStatusCode: 200,
+            SuccessResponseType: typeof(InvoiceDetailResponse),
+            ResponseHeaders: ["ETag"],
+            ProblemResponses: new Dictionary<int, (string, string[])>
+            {
+                [400] = ("Invalid id or non-empty request payload.", ["request.invalid_id", "request.unknown_property", "request.malformed_json"]),
+                [401] = ("Missing or invalid Bearer token.", []),
+                [403] = ("Authenticated role lacks invoice:issue policy.", []),
+                [404] = ("Invoice missing or belongs to another tenant.", ["invoice.not_found"]),
+                [409] = ("Invoice is already issued or concurrently modified.", ["invoice.not_draft", "invoice.concurrency_conflict"]),
+                [413] = ("Payload exceeds 64 KiB.", ["request.payload_too_large"]),
+                [422] = ("Missing tenant supplier profile, domain invariant, tax, sequence overflow (> 999,999), or credit-note balance violation.", ["tenant.supplier_profile_missing", "invoice.invalid_matricule_fiscal", "invoice.validation_failed", "invoice.number_sequence_overflow", "tax.calculation_failed", "credit_note.exceeds_balance", "credit_note.invalid_original_status", "credit_note.original_is_credit_note", "credit_note.original_not_found", "credit_note.validation_failed"])
+            }));
 
         // 6. POST /api/v1/invoices/{id}/credit-notes
         group.MapPost("/{id}/credit-notes", async (
@@ -347,6 +442,12 @@ public static class InvoiceEndpoints
             if (!Guid.TryParse(id, out var originalInvoiceId) || originalInvoiceId == Guid.Empty)
             {
                 return InvalidIdProblem(httpContext.Request.Path);
+            }
+
+            var idemStatus = IdempotencyRequestHasher.TryParseHeader(httpContext.Request, out var idempotencyKey);
+            if (idemStatus == IdempotencyHeaderStatus.Invalid)
+            {
+                return InvalidIdempotencyKeyProblem(httpContext.Request.Path);
             }
 
             var parse = await StrictJsonBodyParser.ParseRequiredAsync<CreateCreditNoteDraftHttpRequest>(
@@ -365,6 +466,14 @@ public static class InvoiceEndpoints
                 return InvoiceProblemDetailsMapper.ValidationProblem(validationErrors, instance: httpContext.Request.Path);
             }
 
+            var logger = loggerFactory.CreateLogger(LoggerCategory);
+            string? requestHash = null;
+            if (idempotencyKey is not null)
+            {
+                LogCreditNoteIdempotencyKey(logger, idempotencyKey, null);
+                requestHash = IdempotencyRequestHasher.ComputeCreateCreditNoteHash(originalInvoiceId, req);
+            }
+
             var command = new CreateCreditNoteDraftCommand(
                 originalInvoiceId,
                 req.IssueDate!.Value,
@@ -372,23 +481,29 @@ public static class InvoiceEndpoints
                     l.Description!.Trim(),
                     l.Quantity!.Value,
                     l.UnitPriceExclTax!.Value,
-                    l.VatRate!.Value)).ToList());
+                    l.VatRate!.Value)).ToList(),
+                idempotencyKey,
+                requestHash);
 
             try
             {
-                var created = await invoiceService.CreateCreditNoteDraftAsync(command, cancellationToken);
-                if (created is null)
+                var result = await invoiceService.CreateCreditNoteDraftAsync(command, cancellationToken);
+                if (result is null)
                 {
                     return NotFoundInvoice(httpContext.Request.Path);
                 }
 
-                httpContext.Response.Headers.ETag = InvoiceEtag.Format(created.ConcurrencyToken);
-                var location = $"/api/v1/invoices/{created.Id}";
-                return Results.Created(location, MapToDetailResponse(created));
+                httpContext.Response.Headers.ETag = InvoiceEtag.Format(result.Invoice.ConcurrencyToken);
+                if (result.IsReplayed)
+                {
+                    httpContext.Response.Headers[IdempotencyRequestHasher.ReplayedHeaderName] = "true";
+                }
+
+                var location = $"/api/v1/invoices/{result.Invoice.Id}";
+                return Results.Created(location, MapToDetailResponse(result.Invoice));
             }
             catch (Exception ex) when (ex is not OperationCanceledException)
             {
-                var logger = loggerFactory.CreateLogger(LoggerCategory);
                 var mapped = InvoiceProblemDetailsMapper.FromException(ex);
                 if (mapped.StatusCode >= 500)
                 {
@@ -405,9 +520,37 @@ public static class InvoiceEndpoints
         .RequireAuthorization("invoice:create")
         .WithMetadata(new RequestSizeLimitAttribute(StrictJsonBodyParser.MaxInvoiceRequestBodyBytes))
         .WithName("CreateCreditNoteDraft")
-        .WithSummary("Creates a draft credit note referencing an issued invoice.");
+        .WithSummary("Creates a draft credit note referencing an issued invoice with optional Idempotency-Key.")
+        .WithMetadata(new ApiEndpointOpenApiMetadata(
+            RequestBodyType: typeof(CreateCreditNoteDraftHttpRequest),
+            SuccessStatusCode: 201,
+            SuccessResponseType: typeof(InvoiceDetailResponse),
+            RequestHeaders: [IdempotencyRequestHasher.HeaderName],
+            ResponseHeaders: ["Location", "ETag", IdempotencyRequestHasher.ReplayedHeaderName],
+            ProblemResponses: new Dictionary<int, (string, string[])>
+            {
+                [400] = ("Invalid id, JSON, unknown properties, invalid Idempotency-Key format, or validation errors.", ["request.invalid_id", "request.malformed_json", "request.unknown_property", "request.invalid_idempotency_key", "request.validation_failed"]),
+                [401] = ("Missing or invalid Bearer token.", []),
+                [403] = ("Authenticated role lacks invoice:create policy.", []),
+                [404] = ("Original invoice missing or belongs to another tenant.", ["invoice.not_found"]),
+                [409] = ("Request with identical Idempotency-Key is currently in progress (emits Retry-After: 1).", ["idempotency.in_progress"]),
+                [413] = ("Payload exceeds 64 KiB.", ["request.payload_too_large"]),
+                [422] = ("Invalid original status/kind, future issueDate beyond tolerance, unknown VAT rate, or idempotency key mismatch.", ["credit_note.invalid_original_status", "credit_note.original_is_credit_note", "invoice.issue_date_in_future", "tax.calculation_failed", "idempotency.key_reuse_mismatch"])
+            }));
 
         return endpoints;
+    }
+
+    private static IResult InvalidIdempotencyKeyProblem(string? instance)
+    {
+        return InvoiceProblemDetailsMapper.ValidationProblem(
+            new Dictionary<string, string[]>
+            {
+                [IdempotencyRequestHasher.HeaderName] = ["Idempotency-Key must be a single header value of 16-64 characters matching [A-Za-z0-9_-]."]
+            },
+            code: "request.invalid_idempotency_key",
+            detail: "Invalid Idempotency-Key header format.",
+            instance: instance);
     }
 
     private static IResult BuildParseError<T>(StrictJsonParseResult<T> parse, string? instance)
@@ -467,7 +610,9 @@ public static class InvoiceEndpoints
                 l.NetAmount,
                 l.VatAmount)).ToList(),
             MapTotalsResponse(dto.Totals),
-            dto.ContentHash);
+            dto.ContentHash,
+            dto.SupplierLegalName,
+            dto.SupplierAddress);
     }
 
     private static InvoiceSummaryResponse MapToSummaryResponse(InvoiceSummaryContractDto dto)
@@ -482,7 +627,9 @@ public static class InvoiceEndpoints
             dto.IssuedAt,
             dto.SupplierMatriculeFiscal,
             new InvoiceCustomerResponse(dto.Customer.Name, dto.Customer.Address, dto.Customer.MatriculeFiscal),
-            MapTotalsResponse(dto.Totals));
+            MapTotalsResponse(dto.Totals),
+            dto.SupplierLegalName,
+            dto.SupplierAddress);
     }
 
     private static InvoiceTotalsResponse? MapTotalsResponse(InvoiceTotalsContractDto? totals)

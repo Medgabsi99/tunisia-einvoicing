@@ -118,7 +118,9 @@ FOR UPDATE;";
                 return new IssueInvoiceResult(false, null, $"Invoice is not in Draft state (current: {invoice.Status}).");
             }
 
-            // 2. If Credit Note, execute cumulative credit checks with row lock on original invoice
+            // 2. If Credit Note, keep original invoice's supplier and run cumulative checks with row lock on original.
+            // If regular Invoice draft, lock tenant_profiles FOR SHARE and re-snapshot current supplier identity
+            // BEFORE numbering so concurrent PUT /tenant/profile (FOR UPDATE) serializes cleanly.
             if (invoice.Kind == DocumentKind.CreditNote)
             {
                 if (invoice.OriginalInvoiceNumber is null)
@@ -127,6 +129,10 @@ FOR UPDATE;";
                 }
 
                 await ValidateCreditNoteCumulativeAmountAsync(invoice, cancellationToken);
+            }
+            else
+            {
+                await RefreshSupplierFromProfileWithShareLockAsync(invoice, conn, currentTx.GetDbTransaction(), cancellationToken);
             }
 
             // 3. Allocate gapless number under transaction lock
@@ -321,5 +327,37 @@ WHERE tenant_id = @tenantId
         {
             throw new CreditNoteValidationException(error!);
         }
+    }
+
+    private static async Task RefreshSupplierFromProfileWithShareLockAsync(
+        Invoice invoice,
+        System.Data.Common.DbConnection conn,
+        System.Data.Common.DbTransaction transaction,
+        CancellationToken cancellationToken)
+    {
+        await using var lockProfileCmd = conn.CreateCommand();
+        lockProfileCmd.Transaction = transaction;
+        lockProfileCmd.CommandText = @"
+SELECT legal_name, matricule_fiscal, address
+FROM invoicing.tenant_profiles
+WHERE tenant_id = @tenantId
+FOR SHARE;";
+
+        var pTenant = lockProfileCmd.CreateParameter();
+        pTenant.ParameterName = "@tenantId";
+        pTenant.Value = invoice.TenantId.Value;
+        lockProfileCmd.Parameters.Add(pTenant);
+
+        await using var reader = await lockProfileCmd.ExecuteReaderAsync(cancellationToken);
+        if (!await reader.ReadAsync(cancellationToken))
+        {
+            throw new TenantSupplierProfileMissingException();
+        }
+
+        var legalName = reader.GetString(reader.GetOrdinal("legal_name"));
+        var matriculeFiscal = reader.GetString(reader.GetOrdinal("matricule_fiscal"));
+        var address = reader.GetString(reader.GetOrdinal("address"));
+
+        invoice.SetSupplierSnapshot(matriculeFiscal, legalName, address);
     }
 }

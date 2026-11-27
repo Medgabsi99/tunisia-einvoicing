@@ -27,12 +27,65 @@ public static class InvoiceProblemDetailsMapper
 
         return exception switch
         {
+            TenantProfilePreconditionRequiredException preEx => new MappedProblem(
+                StatusCodes.Status428PreconditionRequired,
+                "https://tools.ietf.org/html/rfc6585#section-3",
+                "Precondition Required",
+                preEx.Message,
+                "invoice.precondition_required"),
+
             DraftConcurrencyException => new MappedProblem(
                 StatusCodes.Status412PreconditionFailed,
                 "https://tools.ietf.org/html/rfc9110#section-15.5.13",
                 "Precondition Failed",
-                "The draft invoice was modified by another request. Fetch the latest representation and retry with its ETag.",
+                "The resource was modified by another request. Fetch the latest representation and retry with its ETag.",
                 "invoice.precondition_failed"),
+
+            TenantMatriculeLockedException lockEx => new MappedProblem(
+                StatusCodes.Status409Conflict,
+                "https://tools.ietf.org/html/rfc9110#section-15.5.10",
+                "Conflict",
+                lockEx.Message,
+                "tenant.matricule_locked"),
+
+            TenantSupplierProfileMissingException profileEx => new MappedProblem(
+                StatusCodes.Status422UnprocessableEntity,
+                "https://tools.ietf.org/html/rfc4918#section-11.2",
+                "Unprocessable Entity",
+                profileEx.Message,
+                "tenant.supplier_profile_missing"),
+
+            InvoiceIssueDateInFutureException dateEx => new MappedProblem(
+                StatusCodes.Status422UnprocessableEntity,
+                "https://tools.ietf.org/html/rfc4918#section-11.2",
+                "Unprocessable Entity",
+                dateEx.Message,
+                "invoice.issue_date_in_future",
+                new Dictionary<string, string[]>(StringComparer.Ordinal)
+                {
+                    ["issueDate"] = [dateEx.Message]
+                }),
+
+            TenantProfileConflictException conflictEx => new MappedProblem(
+                StatusCodes.Status409Conflict,
+                "https://tools.ietf.org/html/rfc9110#section-15.5.10",
+                "Conflict",
+                conflictEx.Message,
+                "tenant.profile_conflict"),
+
+            IdempotencyInProgressException inProgEx => new MappedProblem(
+                StatusCodes.Status409Conflict,
+                "https://tools.ietf.org/html/rfc9110#section-15.5.10",
+                "Conflict",
+                inProgEx.Message,
+                "idempotency.in_progress"),
+
+            IdempotencyKeyMismatchException idemEx => new MappedProblem(
+                StatusCodes.Status422UnprocessableEntity,
+                "https://tools.ietf.org/html/rfc4918#section-11.2",
+                "Unprocessable Entity",
+                idemEx.Message,
+                "idempotency.key_reuse_mismatch"),
 
             InvoiceStateConflictException stateEx => new MappedProblem(
                 StatusCodes.Status409Conflict,
@@ -116,13 +169,26 @@ public static class InvoiceProblemDetailsMapper
             extensions["errors"] = problem.Errors;
         }
 
-        return Results.Problem(
+        var result = Results.Problem(
             detail: problem.Detail,
             instance: instance,
             statusCode: problem.StatusCode,
             title: problem.Title,
             type: problem.Type,
             extensions: extensions);
+
+        return string.Equals(problem.Code, "idempotency.in_progress", StringComparison.Ordinal)
+            ? new RetryAfterProblemResult(result, "1")
+            : result;
+    }
+
+    private sealed class RetryAfterProblemResult(IResult inner, string retryAfterSeconds) : IResult
+    {
+        public System.Threading.Tasks.Task ExecuteAsync(HttpContext httpContext)
+        {
+            httpContext.Response.Headers.RetryAfter = retryAfterSeconds;
+            return inner.ExecuteAsync(httpContext);
+        }
     }
 
     public static IResult ValidationProblem(
@@ -212,11 +278,13 @@ public static class InvoiceProblemDetailsMapper
         var errorDict = new Dictionary<string, string[]>(StringComparer.Ordinal);
         foreach (var err in ex.Errors)
         {
-            var key = err.Contains("Supplier Matricule Fiscal", StringComparison.OrdinalIgnoreCase)
-                ? "supplierMatriculeFiscal"
-                : err.Contains("Customer Matricule Fiscal", StringComparison.OrdinalIgnoreCase)
-                    ? "customer.matriculeFiscal"
-                    : "invoice";
+            var key = err.Contains("Tenant Matricule Fiscal", StringComparison.OrdinalIgnoreCase)
+                ? "matriculeFiscal"
+                : err.Contains("Supplier Matricule Fiscal", StringComparison.OrdinalIgnoreCase)
+                    ? "supplierMatriculeFiscal"
+                    : err.Contains("Customer Matricule Fiscal", StringComparison.OrdinalIgnoreCase)
+                        ? "customer.matriculeFiscal"
+                        : "invoice";
 
             if (errorDict.TryGetValue(key, out var existing))
             {

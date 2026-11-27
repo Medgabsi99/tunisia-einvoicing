@@ -63,6 +63,7 @@ public sealed class EndpointAuthorizationPolicyTests
                 var path = NormalizeRoute(e.RoutePattern.RawText);
                 return path.StartsWith("/api/v1/invoices", StringComparison.OrdinalIgnoreCase)
                     || path.StartsWith("/api/v1/audit", StringComparison.OrdinalIgnoreCase)
+                    || path.StartsWith("/api/v1/tenant", StringComparison.OrdinalIgnoreCase)
                     || path.Equals("/api/v1/auth/me", StringComparison.OrdinalIgnoreCase);
             })
             .ToList();

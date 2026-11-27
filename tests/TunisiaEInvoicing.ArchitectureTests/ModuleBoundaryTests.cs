@@ -87,6 +87,82 @@ public sealed class ModuleBoundaryTests
         Assert.Empty(violations);
     }
 
+    [Fact]
+    public void Rule6_ProductionSource_MustNotDisableJwtLifetimeValidationOrOverrideTimeProvider()
+    {
+        var repoRoot = LocateSolutionRoot();
+        var srcRoot = Path.Combine(repoRoot, "src");
+        Assert.True(Directory.Exists(srcRoot), $"Expected src directory at '{srcRoot}'.");
+
+        var sourceFiles = Directory.GetFiles(srcRoot, "*.cs", SearchOption.AllDirectories)
+            .Where(path => !path.Contains($"{Path.DirectorySeparatorChar}obj{Path.DirectorySeparatorChar}", StringComparison.OrdinalIgnoreCase)
+                        && !path.Contains($"{Path.DirectorySeparatorChar}bin{Path.DirectorySeparatorChar}", StringComparison.OrdinalIgnoreCase))
+            .OrderBy(p => p, StringComparer.OrdinalIgnoreCase)
+            .ToList();
+
+        Assert.NotEmpty(sourceFiles);
+
+        var violations = new List<string>();
+        foreach (var file in sourceFiles)
+        {
+            var text = File.ReadAllText(file);
+            violations.AddRange(FindJwtLifetimeRuleViolations(Path.GetRelativePath(repoRoot, file), text));
+        }
+
+        Assert.Empty(violations);
+    }
+
+    [Fact]
+    public void ProofOfRule6_DetectsLifetimeDisableAndTimeProviderOverride()
+    {
+        const string badSource = """
+            options.TokenValidationParameters.ValidateLifetime = false;
+            options.TokenValidationParameters.LifetimeValidator = (_, _, _, _) => true;
+            options.TimeProvider = new FakeTimeProvider();
+            """;
+
+        var violations = FindJwtLifetimeRuleViolations("Mock.cs", badSource);
+        Assert.Equal(3, violations.Count);
+    }
+
+    internal static List<string> FindJwtLifetimeRuleViolations(string fileLabel, string sourceText)
+    {
+        var violations = new List<string>();
+        string[] forbiddenPatterns =
+        [
+            "ValidateLifetime = false",
+            "RequireExpirationTime = false",
+            "LifetimeValidator",
+            "TimeProvider"
+        ];
+
+        foreach (var pattern in forbiddenPatterns)
+        {
+            if (sourceText.Contains(pattern, StringComparison.Ordinal))
+            {
+                violations.Add($"Forbidden JWT lifetime pattern '{pattern}' found in production file '{fileLabel}'.");
+            }
+        }
+
+        return violations;
+    }
+
+    private static string LocateSolutionRoot()
+    {
+        var dir = new DirectoryInfo(AppContext.BaseDirectory);
+        while (dir is not null)
+        {
+            if (File.Exists(Path.Combine(dir.FullName, "TunisiaEInvoicing.sln")))
+            {
+                return dir.FullName;
+            }
+
+            dir = dir.Parent;
+        }
+
+        throw new InvalidOperationException("Unable to locate TunisiaEInvoicing.sln from test base directory.");
+    }
+
     // =========================================================================
     // Rule Proof Tests (Executing Rule Helpers on Deliberately Violating Inputs)
     // =========================================================================

@@ -215,6 +215,8 @@ INSERT INTO invoicing.invoices (
     [InlineData("SET vat_summaries = '[{\"tampered\":true}]'::jsonb")]
     [InlineData("SET customer_matricule_fiscal = NULL")]
     [InlineData("SET customer_matricule_fiscal = '7654321/B/B/M/000'")]
+    [InlineData("SET supplier_legal_name = 'Tamper Legal SARL'")]
+    [InlineData("SET supplier_address = 'Tamper Address'")]
     public async Task TamperBusinessColumns_OnIssuedInvoice_ThrowsPostgresException(string setClause)
     {
         await using var conn = new NpgsqlConnection(_fixture.ConnectionString);
@@ -247,6 +249,123 @@ INSERT INTO invoicing.invoices (
 
             var ex = await Assert.ThrowsAsync<PostgresException>(() => cmd.ExecuteNonQueryAsync());
             Assert.Contains("Cannot modify sealed business columns", ex.Message);
+        }
+    }
+
+    [Fact]
+    public async Task DraftInvoice_CanUpdateSupplierLegalNameAndAddress()
+    {
+        await using var conn = new NpgsqlConnection(_fixture.ConnectionString);
+        await conn.OpenAsync();
+
+        var invoiceId = Guid.NewGuid();
+        var tenantId = Guid.NewGuid();
+
+        await using (var cmd = conn.CreateCommand())
+        {
+            cmd.CommandText = @"
+INSERT INTO invoicing.invoices (
+    id, tenant_id, kind, status, issue_date, supplier_matricule_fiscal,
+    supplier_legal_name, supplier_address,
+    customer_name, customer_address, total_excl_tax, total_vat, fiscal_stamp, total_payable,
+    line_results, vat_summaries
+) VALUES (
+    @id, @tenantId, 1, 1, '2026-09-01', '1234567/A/A/M/000',
+    'Initial Supplier SARL', 'Initial Supplier Address',
+    'Draft Client', 'Tunis', 100.000, 19.000, 1.000, 120.000,
+    '[]'::jsonb, '[]'::jsonb
+);";
+            cmd.Parameters.AddWithValue("@id", invoiceId);
+            cmd.Parameters.AddWithValue("@tenantId", tenantId);
+            await cmd.ExecuteNonQueryAsync();
+        }
+
+        await using (var cmd = conn.CreateCommand())
+        {
+            cmd.CommandText = @"
+UPDATE invoicing.invoices
+SET supplier_legal_name = 'Updated Supplier SARL',
+    supplier_address = 'Updated Supplier Address'
+WHERE id = @id;";
+            cmd.Parameters.AddWithValue("@id", invoiceId);
+            var rows = await cmd.ExecuteNonQueryAsync();
+            Assert.Equal(1, rows);
+        }
+
+        await using (var cmd = conn.CreateCommand())
+        {
+            cmd.CommandText = @"SELECT supplier_legal_name, supplier_address FROM invoicing.invoices WHERE id = @id;";
+            cmd.Parameters.AddWithValue("@id", invoiceId);
+            await using var reader = await cmd.ExecuteReaderAsync();
+            Assert.True(await reader.ReadAsync());
+            Assert.Equal("Updated Supplier SARL", reader.GetString(0));
+            Assert.Equal("Updated Supplier Address", reader.GetString(1));
+        }
+    }
+
+    [Theory]
+    [InlineData(2, "supplier_legal_name", "Tampered Legal")]
+    [InlineData(2, "supplier_address", "Tampered Address")]
+    [InlineData(3, "supplier_legal_name", "Tampered Legal")]
+    [InlineData(3, "supplier_address", "Tampered Address")]
+    [InlineData(4, "supplier_legal_name", "Tampered Legal")]
+    [InlineData(4, "supplier_address", "Tampered Address")]
+    [InlineData(5, "supplier_legal_name", "Tampered Legal")]
+    [InlineData(5, "supplier_address", "Tampered Address")]
+    [InlineData(6, "supplier_legal_name", "Tampered Legal")]
+    [InlineData(6, "supplier_address", "Tampered Address")]
+    public async Task SupplierLegalNameAndAddress_OnNonDraftInvoice_ThrowsPostgresException(
+        int status,
+        string columnName,
+        string newValue)
+    {
+        await using var conn = new NpgsqlConnection(_fixture.ConnectionString);
+        await conn.OpenAsync();
+
+        var invoiceId = Guid.NewGuid();
+        var tenantId = Guid.NewGuid();
+
+        await using (var cmd = conn.CreateCommand())
+        {
+            cmd.CommandText = @"
+INSERT INTO invoicing.invoices (
+    id, tenant_id, kind, status, number, issue_date, supplier_matricule_fiscal,
+    supplier_legal_name, supplier_address,
+    customer_name, customer_address, customer_matricule_fiscal, total_excl_tax, total_vat, fiscal_stamp, total_payable,
+    line_results, vat_summaries, content_hash, issued_at,
+    ttn_reference, ttn_countersigned_bytes, seal_payload, registered_at
+) VALUES (
+    @id, @tenantId, 1, @status, @number, '2026-09-01', '1234567/A/A/M/000',
+    'Sealed Supplier Legal', 'Sealed Supplier Address',
+    'Tamper Client', 'Tunis', '7654321/B/B/M/000', 100.000, 19.000, 1.000, 120.000,
+    '[]'::jsonb, '[]'::jsonb, '1122334455667788990011223344556677889900112233445566778899001122', NOW(),
+    'TTN-REF-SEED', '\x05060708', '\x090a0b0c', NOW()
+);";
+            cmd.Parameters.AddWithValue("@id", invoiceId);
+            cmd.Parameters.AddWithValue("@tenantId", tenantId);
+            cmd.Parameters.AddWithValue("@status", (short)status);
+            cmd.Parameters.AddWithValue("@number", $"FAC-2026-{Random.Shared.Next(100000, 999999)}");
+            await cmd.ExecuteNonQueryAsync();
+        }
+
+        await using (var cmd = conn.CreateCommand())
+        {
+            cmd.CommandText = $"UPDATE invoicing.invoices SET {columnName} = @val WHERE id = @id;";
+            cmd.Parameters.AddWithValue("@val", newValue);
+            cmd.Parameters.AddWithValue("@id", invoiceId);
+
+            var ex = await Assert.ThrowsAsync<PostgresException>(() => cmd.ExecuteNonQueryAsync());
+            Assert.Contains("Cannot modify sealed business columns", ex.Message);
+        }
+
+        await using (var cmd = conn.CreateCommand())
+        {
+            cmd.CommandText = @"SELECT supplier_legal_name, supplier_address FROM invoicing.invoices WHERE id = @id;";
+            cmd.Parameters.AddWithValue("@id", invoiceId);
+            await using var reader = await cmd.ExecuteReaderAsync();
+            Assert.True(await reader.ReadAsync());
+            Assert.Equal("Sealed Supplier Legal", reader.GetString(0));
+            Assert.Equal("Sealed Supplier Address", reader.GetString(1));
         }
     }
 

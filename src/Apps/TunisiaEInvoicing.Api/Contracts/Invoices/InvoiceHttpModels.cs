@@ -20,16 +20,28 @@ public sealed record InvoiceLineRequest(
 [JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
 public sealed record CreateDraftInvoiceHttpRequest(
     DateOnly? IssueDate,
-    string? SupplierMatriculeFiscal,
     InvoiceCustomerRequest? Customer,
     IReadOnlyList<InvoiceLineRequest>? Lines);
 
 [JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
 public sealed record ReplaceDraftInvoiceHttpRequest(
     DateOnly? IssueDate,
-    string? SupplierMatriculeFiscal,
     InvoiceCustomerRequest? Customer,
     IReadOnlyList<InvoiceLineRequest>? Lines);
+
+[JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
+public sealed record UpsertTenantProfileHttpRequest(
+    string? LegalName,
+    string? MatriculeFiscal,
+    string? Address);
+
+public sealed record TenantProfileResponse(
+    Guid TenantId,
+    string LegalName,
+    string MatriculeFiscal,
+    string Address,
+    DateTimeOffset CreatedAt,
+    DateTimeOffset UpdatedAt);
 
 [JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
 public sealed record CreateCreditNoteDraftHttpRequest(
@@ -75,7 +87,9 @@ public sealed record InvoiceSummaryResponse(
     DateTimeOffset? IssuedAt,
     string SupplierMatriculeFiscal,
     InvoiceCustomerResponse Customer,
-    InvoiceTotalsResponse? Totals);
+    InvoiceTotalsResponse? Totals,
+    string? SupplierLegalName = null,
+    string? SupplierAddress = null);
 
 public sealed record InvoiceDetailResponse(
     Guid Id,
@@ -89,7 +103,9 @@ public sealed record InvoiceDetailResponse(
     InvoiceCustomerResponse Customer,
     IReadOnlyList<InvoiceLineResponse> Lines,
     InvoiceTotalsResponse? Totals,
-    string? ContentHash);
+    string? ContentHash,
+    string? SupplierLegalName = null,
+    string? SupplierAddress = null);
 
 public sealed record PagedResponse<T>(
     IReadOnlyList<T> Items,

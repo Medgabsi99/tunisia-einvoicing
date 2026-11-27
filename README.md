@@ -108,16 +108,18 @@ Invoke-RestMethod -Method Get -Uri "http://localhost:8080/api/v1/auth/me" -Heade
 
 ## Invoice API
 
-Phase 5 Part A exposes tenant-scoped draft creation/replacement, atomic issuance (`FAC-{YYYY}-{NNNNNN}` / `AV-{YYYY}-{NNNNNN}`), linked credit notes, invoice querying/paging (`pageSize <= 100`), and audit log querying under `/api/v1/invoices` and `/api/v1/audit` per [ADR 0006](docs/adr/0006-invoice-api-design.md). **No TEIF XML generation, electronic signature, or TTN submission exists yet** (planned for Phases 6–7).
+Phase 5 (Parts A + B) exposes tenant supplier profile management (`GET`/`PUT /api/v1/tenant/profile`), idempotent draft creation (`Idempotency-Key`), future-date validation (`+1 day` UTC tolerance), atomic issuance (`FAC-{YYYY}-{NNNNNN}` / `AV-{YYYY}-{NNNNNN}`), linked credit notes, invoice querying/paging (`pageSize <= 100`), audit log querying, and non-production OpenAPI (`/openapi/v1.json`) per [ADR 0006](docs/adr/0006-invoice-api-design.md). **No TEIF XML generation, electronic signature, or TTN submission exists yet** (planned for Phases 6–7).
 
-- **Known limitation (`A35` vs `A08`)**: Because no tenant supplier profile entity exists yet, draft creation and replacement currently accept a client-supplied `supplierMatriculeFiscal`. This **contradicts assumption `A08`** (`one tenant = one legal entity = one matricule fiscal`) and is documented as a temporary limitation (open question 14) until a tenant supplier profile stores the issuer's matricule fiscal server-side.
+- **Tenant Supplier Profile (`A08` / `A42` / `A46`)**: Draft creation and replacement **no longer accept `supplierMatriculeFiscal`** from the client (sending it fails with `400 request.unknown_property`). Supplier details (`matriculeFiscal`, `legalName`, `address`) are snapshotted from the tenant's server-side profile (`invoicing.tenant_profiles`, pre-seeded for `DevTenantContext.DefaultTenantId` in `Development` when `SEED_DEV_USERS=true`, or managed via `PUT /api/v1/tenant/profile` with the `Admin` role) and **re-snapshotted inside the issue transaction** for non-credit-note drafts (`422 tenant.supplier_profile_missing` if absent). Once the tenant has issued at least one invoice/credit note, `matriculeFiscal` is locked (`409 tenant.matricule_locked`).
+- **Idempotent Creation (`A44` / `A47`)**: `POST /api/v1/invoices` and `POST /api/v1/invoices/{id}/credit-notes` accept an optional `Idempotency-Key` header (`16–64` `[A-Za-z0-9_-]` characters). Replaying the same key + payload/route within 24 hours returns the stored `201 Created`, `Location`, current resource JSON + `ETag`, and `Idempotent-Replayed: true`. Reusing a key with a different payload/route returns `422 idempotency.key_reuse_mismatch`; concurrent lock contention exceeding `Invoicing:Idempotency:LockTimeout` (default `5s`) returns `409 idempotency.in_progress` with `Retry-After: 1`. Failed/unauthorized requests leave no stored keys.
+- **OpenAPI Specification (`A45`)**: In `Development` and `Testing` only, `/openapi/v1.json` serves the built-in .NET 10 OpenAPI document with the `Bearer` JWT scheme, `ETag`/`If-Match`/`Idempotency-Key` headers, and RFC 9110 `ProblemDetails` contracts (`404` in `Production`; no Swagger UI is hosted due to `Content-Security-Policy: default-src 'none'`).
 
 ### PowerShell Example Against Docker Compose (`Development`)
 
 Assuming the Compose stack is running with `APPLY_MIGRATIONS=true` and `SEED_DEV_USERS=true`:
 
 ```powershell
-# 1. Authenticate as the seeded Development admin (or accountant)
+# 1. Authenticate as the seeded Development admin (or accountant for invoice calls)
 $loginBody = @{
     email    = "admin@tunisia-einvoicing.local"
     password = "YourStrongDevPassword#2026!"
@@ -130,16 +132,32 @@ $token = (Invoke-RestMethod -Method Post `
 
 $headers = @{ Authorization = "Bearer $token" }
 
-# 2. Create a draft invoice (server computes VAT & totals)
+# 2. Verify (or configure) the tenant's supplier profile before creating drafts
+# (Pre-seeded in Development; Admin role + If-Match required to update if already present)
+$profileResp = Invoke-WebRequest -Method Get `
+    -Uri "http://localhost:8080/api/v1/tenant/profile" `
+    -Headers $headers
+
+# Example profile update using the returned ETag header:
+# $putHeaders = @{ Authorization = "Bearer $token"; "If-Match" = ($profileResp.Headers["ETag"] | Select-Object -First 1) }
+# $profileBody = @{ legalName = "My Company SARL"; matriculeFiscal = "1234567/A/A/M/000"; address = "Tunis, Tunisia" } | ConvertTo-Json
+# Invoke-RestMethod -Method Put -Uri "http://localhost:8080/api/v1/tenant/profile" -Headers $putHeaders -ContentType "application/json" -Body $profileBody
+
+# 3. Create a draft invoice with Idempotency-Key (supplier comes from tenant profile; server computes VAT & totals)
+$idempotencyKey = "demo-create-key-0001"
+$createHeaders = @{
+    Authorization     = "Bearer $token"
+    "Idempotency-Key" = $idempotencyKey
+}
+
 $draftBody = @{
-    issueDate               = "2026-05-15"
-    supplierMatriculeFiscal = "1234567/A/A/M/000"
-    customer                = @{
+    issueDate = (Get-Date).ToString("yyyy-MM-dd")
+    customer  = @{
         name            = "Acme Tunisia SARL"
         address         = "10 Avenue Habib Bourguiba, Tunis"
         matriculeFiscal = "7654321/B/B/M/000"
     }
-    lines                   = @(
+    lines     = @(
         @{
             description      = "Engineering Advisory"
             quantity         = 2.000
@@ -151,17 +169,28 @@ $draftBody = @{
 
 $draft = Invoke-RestMethod -Method Post `
     -Uri "http://localhost:8080/api/v1/invoices" `
-    -Headers $headers `
+    -Headers $createHeaders `
     -ContentType "application/json" `
     -Body $draftBody
 
-# 3. Atomically issue the draft (allocates uninterrupted number and seals contentHash)
+# Repeating with the same Idempotency-Key and body replays the same draft with Idempotent-Replayed: true
+$replay = Invoke-WebRequest -Method Post `
+    -Uri "http://localhost:8080/api/v1/invoices" `
+    -Headers $createHeaders `
+    -ContentType "application/json" `
+    -Body $draftBody
+$replay.Headers["Idempotent-Replayed"]
+
+# 4. Atomically issue the draft (allocates uninterrupted number and seals contentHash)
 $issued = Invoke-RestMethod -Method Post `
     -Uri "http://localhost:8080/api/v1/invoices/$($draft.id)/issue" `
     -Headers $headers
 
-# 4. Fetch the issued invoice (response also includes ETag header for concurrency tracking)
+# 5. Fetch the issued invoice and (optionally in Development) inspect OpenAPI JSON
 Invoke-RestMethod -Method Get `
     -Uri "http://localhost:8080/api/v1/invoices/$($issued.id)" `
     -Headers $headers
+
+# OpenAPI schema (Development / Testing only; 404 in Production):
+Invoke-RestMethod -Method Get -Uri "http://localhost:8080/openapi/v1.json" | Out-Null
 ```

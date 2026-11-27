@@ -29,13 +29,49 @@ public static class InvoiceRequestValidator
     public static Dictionary<string, string[]> ValidateCreateDraft(CreateDraftInvoiceHttpRequest request)
     {
         ArgumentNullException.ThrowIfNull(request);
-        return ValidateDraftCore(request.IssueDate, request.SupplierMatriculeFiscal, request.Customer, request.Lines);
+        return ValidateDraftCore(request.IssueDate, request.Customer, request.Lines);
     }
 
     public static Dictionary<string, string[]> ValidateReplaceDraft(ReplaceDraftInvoiceHttpRequest request)
     {
         ArgumentNullException.ThrowIfNull(request);
-        return ValidateDraftCore(request.IssueDate, request.SupplierMatriculeFiscal, request.Customer, request.Lines);
+        return ValidateDraftCore(request.IssueDate, request.Customer, request.Lines);
+    }
+
+    public static Dictionary<string, string[]> ValidateUpsertTenantProfile(UpsertTenantProfileHttpRequest request)
+    {
+        ArgumentNullException.ThrowIfNull(request);
+
+        var errors = new Dictionary<string, string[]>(StringComparer.Ordinal);
+
+        if (string.IsNullOrWhiteSpace(request.LegalName))
+        {
+            AddError(errors, "legalName", "Legal name is required.");
+        }
+        else if (request.LegalName.Trim().Length > 200)
+        {
+            AddError(errors, "legalName", "Legal name must not exceed 200 characters.");
+        }
+
+        if (string.IsNullOrWhiteSpace(request.MatriculeFiscal))
+        {
+            AddError(errors, "matriculeFiscal", "Matricule Fiscal is required.");
+        }
+        else if (request.MatriculeFiscal.Trim().Length > 20)
+        {
+            AddError(errors, "matriculeFiscal", "Matricule Fiscal must not exceed 20 characters.");
+        }
+
+        if (string.IsNullOrWhiteSpace(request.Address))
+        {
+            AddError(errors, "address", "Address is required.");
+        }
+        else if (request.Address.Trim().Length > 250)
+        {
+            AddError(errors, "address", "Address must not exceed 250 characters.");
+        }
+
+        return errors;
     }
 
     public static Dictionary<string, string[]> ValidateCreateCreditNote(CreateCreditNoteDraftHttpRequest request)
@@ -241,22 +277,12 @@ public static class InvoiceRequestValidator
 
     private static Dictionary<string, string[]> ValidateDraftCore(
         DateOnly? issueDate,
-        string? supplierMatriculeFiscal,
         InvoiceCustomerRequest? customer,
         IReadOnlyList<InvoiceLineRequest>? lines)
     {
         var errors = new Dictionary<string, string[]>(StringComparer.Ordinal);
 
         ValidateIssueDate(issueDate, errors);
-
-        if (string.IsNullOrWhiteSpace(supplierMatriculeFiscal))
-        {
-            AddError(errors, "supplierMatriculeFiscal", "Supplier Matricule Fiscal is required.");
-        }
-        else if (supplierMatriculeFiscal.Trim().Length > 20)
-        {
-            AddError(errors, "supplierMatriculeFiscal", "Supplier Matricule Fiscal must not exceed 20 characters.");
-        }
 
         if (customer is null)
         {

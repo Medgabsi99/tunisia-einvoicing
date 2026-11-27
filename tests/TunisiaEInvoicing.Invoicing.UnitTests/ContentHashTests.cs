@@ -174,4 +174,31 @@ public sealed class ContentHashTests
         Assert.Equal(originalHash, invoice.ContentHash);
         Assert.True(invoice.VerifyContentHash());
     }
+
+    [Fact]
+    public void ContentHash_SupplierLegalNameAndAddress_WhenPresent_AreBoundIntoHash()
+    {
+        var tenantId = TenantId.New();
+        var number = new InvoiceNumber("FAC", 2026, 7);
+        var date = new DateOnly(2026, 5, 10);
+        var customer = new Customer("Client SARL", "Tunis", "7654321/B/B/M/000");
+
+        string Compute(string mf, string legalName, string address)
+        {
+            var inv = Invoice.CreateDraft(tenantId, date, mf, customer, legalName, address);
+            inv.AddLine(new InvoiceLine(Guid.NewGuid(), "Service", 1m, 100.000m, 0.19m));
+            inv.Issue(number, DateTimeOffset.UtcNow, _taxCalculator, _matriculeValidator);
+            Assert.True(inv.VerifyContentHash());
+            return inv.ContentHash!;
+        }
+
+        var h1 = Compute("1234567/A/A/M/000", "Supplier One SARL", "1 Rue Alpha");
+        var h2 = Compute("1234567/A/A/M/000", "Supplier Two SARL", "1 Rue Alpha");
+        var h3 = Compute("1234567/A/A/M/000", "Supplier One SARL", "2 Rue Beta");
+        var h4 = Compute("9876543/B/B/M/000", "Supplier One SARL", "1 Rue Alpha");
+
+        Assert.NotEqual(h1, h2);
+        Assert.NotEqual(h1, h3);
+        Assert.NotEqual(h1, h4);
+    }
 }

@@ -89,9 +89,9 @@ public sealed class LogHygieneTests
         var sink = new InMemoryLogSink();
         const string markerCustomer = "MARKER-CUSTOMER-NAME-9988";
         const string markerAddress = "MARKER-STREET-ADDRESS-7766";
-        const string markerSupplierMf = "1234567/A/A/M/000";
         const string markerCustomerMf = "7654321/B/B/M/000";
         const string markerLineDesc = "MARKER-COMMERCIAL-LINE-5544";
+        const string idempotencyKey = "log-hygiene-idempotency-key-01";
 
         using var factory = new WebApplicationFactory<Program>().WithWebHostBuilder(builder =>
         {
@@ -119,7 +119,6 @@ public sealed class LogHygieneTests
         var draftBody = new
         {
             issueDate = "2026-05-15",
-            supplierMatriculeFiscal = markerSupplierMf,
             customer = new
             {
                 name = markerCustomer,
@@ -138,7 +137,12 @@ public sealed class LogHygieneTests
             }
         };
 
-        var createResp = await client.PostAsJsonAsync("/api/v1/invoices", draftBody);
+        using var createReq = new HttpRequestMessage(HttpMethod.Post, "/api/v1/invoices")
+        {
+            Content = JsonContent.Create(draftBody)
+        };
+        createReq.Headers.TryAddWithoutValidation("Idempotency-Key", idempotencyKey);
+        var createResp = await client.SendAsync(createReq);
         Assert.Equal(System.Net.HttpStatusCode.Created, createResp.StatusCode);
 
         var createdEtag = createResp.Headers.ETag!.ToString();
@@ -166,12 +170,13 @@ public sealed class LogHygieneTests
         Assert.Equal(System.Net.HttpStatusCode.Created, cnResp.StatusCode);
 
         Assert.Contains(sink.Events, e => e.RenderMessage(CultureInfo.InvariantCulture).Contains("/api/v1/invoices", StringComparison.Ordinal));
+        // Idempotency key may be logged cleanly without leaking any request body data
+        Assert.Contains(sink.Events, e => e.RenderMessage(CultureInfo.InvariantCulture).Contains(idempotencyKey, StringComparison.Ordinal));
 
         string[] forbiddenMarkers =
         [
             markerCustomer,
             markerAddress,
-            markerSupplierMf,
             markerCustomerMf,
             markerLineDesc,
             adminToken
@@ -289,8 +294,8 @@ public sealed class LogHygieneTests
             null,
             1u);
 
-        public Task<InvoiceDetailContractDto> CreateDraftAsync(CreateDraftInvoiceCommand command, CancellationToken cancellationToken = default)
-            => Task.FromResult(MakeDto(Guid.NewGuid()));
+        public Task<IdempotentCreateResult> CreateDraftAsync(CreateDraftInvoiceCommand command, CancellationToken cancellationToken = default)
+            => Task.FromResult(new IdempotentCreateResult(MakeDto(Guid.NewGuid()), 201, false));
 
         public Task<InvoiceDetailContractDto?> GetByIdAsync(Guid invoiceId, CancellationToken cancellationToken = default)
             => Task.FromResult<InvoiceDetailContractDto?>(MakeDto(invoiceId, status: "Issued"));
@@ -301,8 +306,8 @@ public sealed class LogHygieneTests
         public Task<InvoiceDetailContractDto?> ReplaceDraftAsync(ReplaceDraftInvoiceCommand command, CancellationToken cancellationToken = default)
             => Task.FromResult<InvoiceDetailContractDto?>(MakeDto(command.InvoiceId));
 
-        public Task<InvoiceDetailContractDto?> CreateCreditNoteDraftAsync(CreateCreditNoteDraftCommand command, CancellationToken cancellationToken = default)
-            => Task.FromResult<InvoiceDetailContractDto?>(MakeDto(Guid.NewGuid(), kind: "CreditNote"));
+        public Task<IdempotentCreateResult?> CreateCreditNoteDraftAsync(CreateCreditNoteDraftCommand command, CancellationToken cancellationToken = default)
+            => Task.FromResult<IdempotentCreateResult?>(new IdempotentCreateResult(MakeDto(Guid.NewGuid(), kind: "CreditNote"), 201, false));
     }
 
     private sealed class StubIssueServiceForLogTest : IIssueInvoiceService
