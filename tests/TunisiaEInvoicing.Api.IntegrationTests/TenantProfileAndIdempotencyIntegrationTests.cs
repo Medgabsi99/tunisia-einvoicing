@@ -117,11 +117,8 @@ public sealed class TenantProfileAndIdempotencyIntegrationTests
         ISystemClock? customClock = null,
         Action<IServiceCollection>? configureServices = null)
     {
-        return new WebApplicationFactory<Program>().WithWebHostBuilder(builder =>
+        return _fixture.CreateApiFactory(builder =>
         {
-            builder.UseSetting("ConnectionStrings:DefaultConnection", _fixture.ConnectionString);
-            builder.UseSetting("APPLY_MIGRATIONS", "false");
-            builder.UseSetting("SEED_DEV_USERS", "false");
             if (customClock is not null || configureServices is not null)
             {
                 builder.ConfigureServices(services =>
@@ -448,10 +445,9 @@ public sealed class TenantProfileAndIdempotencyIntegrationTests
             await cleanInvDb.SaveChangesAsync();
         }
 
-        using var factory1 = new WebApplicationFactory<Program>().WithWebHostBuilder(builder =>
+        using var factory1 = _fixture.CreateApiFactory(builder =>
         {
             builder.UseEnvironment("Development");
-            builder.UseSetting("ConnectionStrings:DefaultConnection", _fixture.ConnectionString);
             builder.UseSetting("APPLY_MIGRATIONS", "true");
             builder.UseSetting("SEED_DEV_USERS", "true");
             builder.UseSetting("DEV_SEED_PASSWORD", devSeedPassword);
@@ -467,10 +463,9 @@ public sealed class TenantProfileAndIdempotencyIntegrationTests
         Assert.Equal(DevTenantContext.DefaultTenantId.Value, profile!.TenantId);
 
         // Second startup with SEED_DEV_USERS=true stays idempotent (still 1 row)
-        using var factory2 = new WebApplicationFactory<Program>().WithWebHostBuilder(builder =>
+        using var factory2 = _fixture.CreateApiFactory(builder =>
         {
             builder.UseEnvironment("Development");
-            builder.UseSetting("ConnectionStrings:DefaultConnection", _fixture.ConnectionString);
             builder.UseSetting("APPLY_MIGRATIONS", "true");
             builder.UseSetting("SEED_DEV_USERS", "true");
             builder.UseSetting("DEV_SEED_PASSWORD", devSeedPassword);
@@ -485,11 +480,9 @@ public sealed class TenantProfileAndIdempotencyIntegrationTests
         using var rsa = RSA.Create(2048);
         var pem = rsa.ExportRSAPrivateKeyPem();
         var cleanTenant = TenantId.New();
-        using var prodFactory = new WebApplicationFactory<Program>().WithWebHostBuilder(builder =>
+        using var prodFactory = _fixture.CreateApiFactory(builder =>
         {
             builder.UseEnvironment("Production");
-            builder.UseSetting("ConnectionStrings:DefaultConnection", _fixture.ConnectionString);
-            builder.UseSetting("APPLY_MIGRATIONS", "false");
             builder.UseSetting("SEED_DEV_USERS", "true");
             builder.UseSetting("Identity:Jwt:PrivateKeyPem", pem);
         });

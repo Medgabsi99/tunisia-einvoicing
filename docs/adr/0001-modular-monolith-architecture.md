@@ -7,8 +7,8 @@ Accepted (revised 2026-11-23: legal citations corrected, numbering rationale sou
 Legal constraints that shape the architecture (see `docs/specifications/regulatory-baseline-and-assumptions.md`):
 
 1. **Uninterrupted numbering.** Invoices must be numbered in an uninterrupted series (Code TVA art. 18 § III.1) **[SOURCED]**. Per-tenant, per-year scope is our assumption (A03).
-2. **Two signatures and a TTN reference.** An electronic invoice carries the issuer's signature, TTN's signature and a unique TTN reference (decree 2016-1066, art. 3) **[SOURCED]**.
-3. **TTN is the registrar and archive** (art. 2, 6) and defines the message format (art. 5) **[SOURCED]**.
+2. **Electronic signatures and registration reference.** Under **Code TVA art. 18 § II ter [SOURCED]**, an electronic invoice must carry the issuer's electronic signature(s), be registered with the authorised body, and carry a unique reference issued by the authorised body; dual-signature flow and TTN onboarding data (`OPEN question 14`) are based on procedural/secondary sources **[REPORTED / OPEN]** while the article-level text of Décret n° 2016-1066 remains unverified.
+3. **Registrar / message format / archiving.** Registration with the authorised body is statutory (**Code TVA art. 18 § II ter [SOURCED]**); TTN ("El Fatoora") message format ownership and issuer-side archiving obligations remain unverified against the unread article-level text of Décret n° 2016-1066 (**[REPORTED / OPEN]**, `OPEN questions 1, 18`).
 4. **Multi-tenant.** Several legal entities, each with its own matricule fiscal, certificate and counters (A08).
 5. **Unreliable external gateway.** Submission needs retries, idempotency and dead-lettering.
 

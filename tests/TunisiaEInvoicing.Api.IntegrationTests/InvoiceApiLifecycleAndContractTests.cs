@@ -38,12 +38,7 @@ public sealed class InvoiceApiLifecycleAndContractTests
 
     private WebApplicationFactory<Program> CreateApiFactory()
     {
-        return new WebApplicationFactory<Program>().WithWebHostBuilder(builder =>
-        {
-            builder.UseSetting("ConnectionStrings:DefaultConnection", _fixture.ConnectionString);
-            builder.UseSetting("APPLY_MIGRATIONS", "false");
-            builder.UseSetting("SEED_DEV_USERS", "false");
-        });
+        return _fixture.CreateApiFactory();
     }
 
     private async Task<(TenantId TenantId, string AdminEmail, string Password)> SeedAdminAsync(

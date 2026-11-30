@@ -103,11 +103,8 @@ public sealed class InvoiceAndAuditSecurityIntegrationTests
 
     private WebApplicationFactory<Program> CreateApiFactory(string? privateKeyPem = null, ILogEventSink? sink = null)
     {
-        return new WebApplicationFactory<Program>().WithWebHostBuilder(builder =>
+        return _fixture.CreateApiFactory(builder =>
         {
-            builder.UseSetting("ConnectionStrings:DefaultConnection", _fixture.ConnectionString);
-            builder.UseSetting("APPLY_MIGRATIONS", "false");
-            builder.UseSetting("SEED_DEV_USERS", "false");
             if (privateKeyPem is not null)
             {
                 builder.UseSetting("Identity:Jwt:PrivateKeyPem", privateKeyPem);

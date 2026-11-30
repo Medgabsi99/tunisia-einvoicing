@@ -1,6 +1,9 @@
 namespace TunisiaEInvoicing.Api.IntegrationTests;
 
+using System;
 using System.Threading.Tasks;
+using Microsoft.AspNetCore.Hosting;
+using Microsoft.AspNetCore.Mvc.Testing;
 using Microsoft.EntityFrameworkCore;
 using Testcontainers.PostgreSql;
 using TunisiaEInvoicing.Infrastructure.Shared;
@@ -89,6 +92,18 @@ public sealed class ApiPostgresFixture : IAsyncLifetime
             .UseNpgsql(ConnectionString, n => n.MigrationsHistoryTable("__EFMigrationsHistory", "audit"))
             .Options;
         return new AuditDbContext(options);
+    }
+
+    internal WebApplicationFactory<Program> CreateApiFactory(Action<IWebHostBuilder>? configureBuilder = null)
+    {
+        return new WebApplicationFactory<Program>().WithWebHostBuilder(builder =>
+        {
+            builder.UseSetting("ConnectionStrings:DefaultConnection", ConnectionString);
+            builder.UseSetting("APPLY_MIGRATIONS", "false");
+            builder.UseSetting("SEED_DEV_USERS", "false");
+            builder.UseSetting("Invoicing:Idempotency:Cleanup:Enabled", "false");
+            configureBuilder?.Invoke(builder);
+        });
     }
 }
 

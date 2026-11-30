@@ -4,17 +4,13 @@ using System.Net;
 using Microsoft.AspNetCore.Mvc.Testing;
 using Xunit;
 
-public sealed class HealthCheckTests : IClassFixture<WebApplicationFactory<Program>>
+public sealed class HealthCheckTests : IClassFixture<ApiUnitTestWebApplicationFactory>
 {
     private readonly WebApplicationFactory<Program> _factory;
 
-    public HealthCheckTests(WebApplicationFactory<Program> factory)
+    public HealthCheckTests(ApiUnitTestWebApplicationFactory factory)
     {
-        _factory = factory.WithWebHostBuilder(builder =>
-        {
-            builder.UseSetting("ConnectionStrings:DefaultConnection", "Host=127.0.0.1;Port=54329;Database=dummy_unreachable;Username=postgres;Password=dummy;Timeout=1;Command Timeout=1;");
-            builder.UseSetting("Database:ApplyMigrationsOnStartup", "false");
-        });
+        _factory = factory;
     }
 
     [Fact]

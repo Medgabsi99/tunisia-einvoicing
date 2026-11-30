@@ -92,7 +92,7 @@ try
     }
 
     // Register modular monolith bounded contexts (ADR 0001)
-    builder.Services.AddInvoicingModule();
+    builder.Services.AddInvoicingModule(builder.Configuration);
     builder.Services.Configure<IdempotencyOptions>(
         builder.Configuration.GetSection(IdempotencyOptions.SectionName));
     builder.Services.AddTaxationModule(builder.Configuration);

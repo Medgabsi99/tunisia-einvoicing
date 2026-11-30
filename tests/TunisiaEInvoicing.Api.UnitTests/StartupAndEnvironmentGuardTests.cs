@@ -34,11 +34,9 @@ public sealed class StartupAndEnvironmentGuardTests
     [InlineData("Staging")]
     public void HostStartup_ProductionOrStagingWithoutSigningKey_FailsAtStartupBeforeServingRequests(string envName)
     {
-        using var factory = new WebApplicationFactory<Program>().WithWebHostBuilder(builder =>
+        using var factory = ApiUnitTestFactory.Create(builder =>
         {
             builder.UseEnvironment(envName);
-            builder.UseSetting("ConnectionStrings:DefaultConnection", "Host=127.0.0.1;Port=54329;Database=dummy_unreachable;Username=postgres;Password=dummy;Timeout=1;Command Timeout=1;");
-            builder.UseSetting("Database:ApplyMigrationsOnStartup", "false");
             builder.UseSetting("Identity:Jwt:PrivateKeyPem", string.Empty);
         });
 
@@ -53,11 +51,9 @@ public sealed class StartupAndEnvironmentGuardTests
     public async Task HostStartup_DevelopmentOrTestingWithoutSigningKey_StartsWithEphemeralKeyAndLogsWarning(string envName)
     {
         var sink = new CapturingLogSink();
-        using var factory = new WebApplicationFactory<Program>().WithWebHostBuilder(builder =>
+        using var factory = ApiUnitTestFactory.Create(builder =>
         {
             builder.UseEnvironment(envName);
-            builder.UseSetting("ConnectionStrings:DefaultConnection", "Host=127.0.0.1;Port=54329;Database=dummy_unreachable;Username=postgres;Password=dummy;Timeout=1;Command Timeout=1;");
-            builder.UseSetting("Database:ApplyMigrationsOnStartup", "false");
             builder.UseSetting("Identity:Jwt:PrivateKeyPem", string.Empty);
             builder.ConfigureServices(services =>
             {
@@ -97,11 +93,9 @@ public sealed class StartupAndEnvironmentGuardTests
         using var rsa = RSA.Create(2048);
         var privateKeyPem = rsa.ExportRSAPrivateKeyPem();
 
-        using var factory = new WebApplicationFactory<Program>().WithWebHostBuilder(builder =>
+        using var factory = ApiUnitTestFactory.Create(builder =>
         {
             builder.UseEnvironment("Production");
-            builder.UseSetting("ConnectionStrings:DefaultConnection", "Host=127.0.0.1;Port=54329;Database=dummy_unreachable;Username=postgres;Password=dummy;Timeout=1;Command Timeout=1;");
-            builder.UseSetting("Database:ApplyMigrationsOnStartup", "false");
             builder.UseSetting("Identity:Jwt:PrivateKeyPem", privateKeyPem);
         });
 
@@ -141,11 +135,9 @@ public sealed class StartupAndEnvironmentGuardTests
         using var rsa = RSA.Create(2048);
         var privateKeyPem = rsa.ExportRSAPrivateKeyPem();
 
-        using var factory = new WebApplicationFactory<Program>().WithWebHostBuilder(builder =>
+        using var factory = ApiUnitTestFactory.Create(builder =>
         {
             builder.UseEnvironment("Production");
-            builder.UseSetting("ConnectionStrings:DefaultConnection", "Host=127.0.0.1;Port=54329;Database=dummy_unreachable;Username=postgres;Password=dummy;Timeout=1;Command Timeout=1;");
-            builder.UseSetting("Database:ApplyMigrationsOnStartup", "false");
             builder.UseSetting("Identity:Jwt:PrivateKeyPem", privateKeyPem);
         });
 
@@ -174,11 +166,9 @@ public sealed class StartupAndEnvironmentGuardTests
         using var rsa = RSA.Create(2048);
         var privateKeyPem = rsa.ExportRSAPrivateKeyPem();
 
-        using var factory = new WebApplicationFactory<Program>().WithWebHostBuilder(builder =>
+        using var factory = ApiUnitTestFactory.Create(builder =>
         {
             builder.UseEnvironment("Production");
-            builder.UseSetting("ConnectionStrings:DefaultConnection", "Host=127.0.0.1;Port=54329;Database=dummy_unreachable;Username=postgres;Password=dummy;Timeout=1;Command Timeout=1;");
-            builder.UseSetting("Database:ApplyMigrationsOnStartup", "false");
             builder.UseSetting("Identity:Jwt:PrivateKeyPem", privateKeyPem);
         });
 

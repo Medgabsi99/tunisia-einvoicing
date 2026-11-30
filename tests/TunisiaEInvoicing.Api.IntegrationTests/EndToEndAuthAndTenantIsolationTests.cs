@@ -93,12 +93,7 @@ public sealed class EndToEndAuthAndTenantIsolationTests
 
     private WebApplicationFactory<Program> CreateApiFactory()
     {
-        return new WebApplicationFactory<Program>().WithWebHostBuilder(builder =>
-        {
-            builder.UseSetting("ConnectionStrings:DefaultConnection", _fixture.ConnectionString);
-            builder.UseSetting("APPLY_MIGRATIONS", "false");
-            builder.UseSetting("SEED_DEV_USERS", "false");
-        });
+        return _fixture.CreateApiFactory();
     }
 
     private static async Task<string> LoginAsync(HttpClient client, string email, string password)
@@ -347,11 +342,8 @@ public sealed class EndToEndAuthAndTenantIsolationTests
 
         var sink = new InMemoryLogSink();
 
-        using var factory = new WebApplicationFactory<Program>().WithWebHostBuilder(builder =>
+        using var factory = _fixture.CreateApiFactory(builder =>
         {
-            builder.UseSetting("ConnectionStrings:DefaultConnection", _fixture.ConnectionString);
-            builder.UseSetting("APPLY_MIGRATIONS", "false");
-            builder.UseSetting("SEED_DEV_USERS", "false");
             builder.ConfigureServices(services =>
             {
                 services.AddSingleton<ILogEventSink>(sink);
@@ -407,10 +399,9 @@ public sealed class EndToEndAuthAndTenantIsolationTests
             await cleanDb.SaveChangesAsync();
         }
 
-        using var factory = new WebApplicationFactory<Program>().WithWebHostBuilder(builder =>
+        using var factory = _fixture.CreateApiFactory(builder =>
         {
             builder.UseEnvironment("Development");
-            builder.UseSetting("ConnectionStrings:DefaultConnection", _fixture.ConnectionString);
             builder.UseSetting("APPLY_MIGRATIONS", "true");
             builder.UseSetting("SEED_DEV_USERS", "true");
             builder.UseSetting("DEV_SEED_PASSWORD", devSeedPassword);

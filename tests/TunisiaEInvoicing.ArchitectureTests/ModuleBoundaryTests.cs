@@ -1,6 +1,7 @@
 namespace TunisiaEInvoicing.ArchitectureTests;
 
 using System.Reflection;
+using System.Text.RegularExpressions;
 using Xunit;
 
 public sealed class ModuleBoundaryTests
@@ -260,6 +261,127 @@ public sealed class ModuleBoundaryTests
 
         var il = moveNextMethod.GetMethodBody()!.GetILAsByteArray()!;
         Assert.True(CallsMethodNamed(il, moveNextMethod.Module, "IgnoreQueryFilters"));
+    }
+
+    [Fact]
+    public void Rule4_And_Rule5_IdempotencyCleanupWorker_IsInternalAndDoesNotBypassQueryFilters()
+    {
+        var workerType = InvoicingAssembly.GetType(
+            "TunisiaEInvoicing.Modules.Invoicing.Persistence.IdempotencyKeyCleanupWorker",
+            throwOnError: true)!;
+
+        Assert.True(workerType.IsNotPublic, "IdempotencyKeyCleanupWorker must remain internal (Rule 4).");
+
+        var typesToInspect = new List<Type> { workerType };
+        typesToInspect.AddRange(workerType.GetNestedTypes(BindingFlags.Public | BindingFlags.NonPublic));
+
+        foreach (var type in typesToInspect)
+        {
+            foreach (var method in type.GetMethods(BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance | BindingFlags.Static | BindingFlags.DeclaredOnly))
+            {
+                var il = method.GetMethodBody()?.GetILAsByteArray();
+                if (il is null)
+                {
+                    continue;
+                }
+
+                Assert.False(
+                    CallsMethodNamed(il, method.Module, "IgnoreQueryFilters"),
+                    $"IdempotencyKeyCleanupWorker.{method.Name} must not call IgnoreQueryFilters (Rule 5).");
+            }
+        }
+    }
+
+    [Fact]
+    public void Rule7_TestHostFactories_MustDisableCleanupWorkerThroughSharedFactories()
+    {
+        var repoRoot = LocateSolutionRoot();
+        var testsRoot = Path.Combine(repoRoot, "tests");
+        Assert.True(Directory.Exists(testsRoot), $"Expected tests directory at '{testsRoot}'.");
+
+        var testFiles = Directory.GetFiles(testsRoot, "*.cs", SearchOption.AllDirectories)
+            .Where(path => !path.Contains($"{Path.DirectorySeparatorChar}obj{Path.DirectorySeparatorChar}", StringComparison.OrdinalIgnoreCase)
+                        && !path.Contains($"{Path.DirectorySeparatorChar}bin{Path.DirectorySeparatorChar}", StringComparison.OrdinalIgnoreCase))
+            .OrderBy(p => p, StringComparer.OrdinalIgnoreCase)
+            .ToList();
+
+        Assert.NotEmpty(testFiles);
+
+        var allowedSharedFactories = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
+        {
+            Path.Combine("tests", "TunisiaEInvoicing.Api.UnitTests", "ApiUnitTestFactory.cs"),
+            Path.Combine("tests", "TunisiaEInvoicing.Api.IntegrationTests", "ApiPostgresFixture.cs")
+        };
+
+        var violations = new List<string>();
+        foreach (var file in testFiles)
+        {
+            var relPath = Path.GetRelativePath(repoRoot, file);
+            var text = File.ReadAllText(file);
+            violations.AddRange(FindTestHostFactoryViolations(relPath, text, allowedSharedFactories));
+        }
+
+        Assert.Empty(violations);
+
+        foreach (var sharedRelPath in allowedSharedFactories)
+        {
+            var fullPath = Path.Combine(repoRoot, sharedRelPath);
+            Assert.True(File.Exists(fullPath), $"Expected shared factory '{sharedRelPath}' to exist.");
+            var text = File.ReadAllText(fullPath);
+            Assert.Contains("\"Invoicing:Idempotency:Cleanup:Enabled\"", text, StringComparison.Ordinal);
+            Assert.Contains("\"false\"", text, StringComparison.Ordinal);
+        }
+    }
+
+    [Fact]
+    public void ProofOfRule7_DetectsUnwrappedWebApplicationFactoryUsage()
+    {
+        var allowedSharedFactories = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
+        {
+            Path.Combine("tests", "TunisiaEInvoicing.Api.UnitTests", "ApiUnitTestFactory.cs"),
+            Path.Combine("tests", "TunisiaEInvoicing.Api.IntegrationTests", "ApiPostgresFixture.cs")
+        };
+
+        var badSource =
+            "public sealed class BypassTests : IClassFixture<" + "WebApplicationFactory<Program>> { " +
+            "var f = new " + "WebApplicationFactory<Program>(); }";
+
+        var violations = FindTestHostFactoryViolations(
+            Path.Combine("tests", "TunisiaEInvoicing.Api.UnitTests", "BypassTests.cs"),
+            badSource,
+            allowedSharedFactories);
+
+        Assert.Equal(2, violations.Count);
+    }
+
+    internal static List<string> FindTestHostFactoryViolations(
+        string fileLabel,
+        string sourceText,
+        ISet<string> allowedSharedFactories)
+    {
+        var violations = new List<string>();
+        if (allowedSharedFactories.Contains(fileLabel))
+        {
+            return violations;
+        }
+
+        var patterns = new (string Description, Regex Regex)[]
+        {
+            ("direct instantiation 'new WebApplicationFactory'", new Regex(@"\bnew\s+WebApplicationFactory<", RegexOptions.CultureInvariant)),
+            ("unwrapped class fixture 'IClassFixture<WebApplicationFactory>'", new Regex(@"IClassFixture\s*<\s*WebApplicationFactory<", RegexOptions.CultureInvariant)),
+            ("direct subclass of WebApplicationFactory", new Regex(@":\s*WebApplicationFactory<", RegexOptions.CultureInvariant))
+        };
+
+        foreach (var (description, regex) in patterns)
+        {
+            if (regex.IsMatch(sourceText))
+            {
+                violations.Add(
+                    $"Test file '{fileLabel}' uses {description} instead of the shared factory disabling 'Invoicing:Idempotency:Cleanup:Enabled'.");
+            }
+        }
+
+        return violations;
     }
 
     // =========================================================================

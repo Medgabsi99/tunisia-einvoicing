@@ -32,11 +32,9 @@ public sealed class OpenApiDocumentTests
     [Fact]
     public async Task DevelopmentHost_OpenApiDocument_IncludesBearerSchemeAllProtectedRoutesHeadersProblemDetailsAndNoSecrets()
     {
-        using var factory = new WebApplicationFactory<Program>().WithWebHostBuilder(builder =>
+        using var factory = ApiUnitTestFactory.Create(builder =>
         {
             builder.UseEnvironment("Development");
-            builder.UseSetting("ConnectionStrings:DefaultConnection", "Host=127.0.0.1;Port=54329;Database=dummy_unreachable;Username=postgres;Password=dummy;Timeout=1;Command Timeout=1;");
-            builder.UseSetting("Database:ApplyMigrationsOnStartup", "false");
         });
 
         var client = factory.CreateClient();
@@ -161,11 +159,9 @@ public sealed class OpenApiDocumentTests
         using var rsa = RSA.Create(2048);
         var privateKeyPem = rsa.ExportRSAPrivateKeyPem();
 
-        using var factory = new WebApplicationFactory<Program>().WithWebHostBuilder(builder =>
+        using var factory = ApiUnitTestFactory.Create(builder =>
         {
             builder.UseEnvironment("Production");
-            builder.UseSetting("ConnectionStrings:DefaultConnection", "Host=127.0.0.1;Port=54329;Database=dummy_unreachable;Username=postgres;Password=dummy;Timeout=1;Command Timeout=1;");
-            builder.UseSetting("Database:ApplyMigrationsOnStartup", "false");
             builder.UseSetting("Identity:Jwt:PrivateKeyPem", privateKeyPem);
         });
 
@@ -191,10 +187,9 @@ public sealed class OpenApiDocumentTests
     [Fact]
     public async Task TestingHost_OpenApiRouteRemainsAvailable()
     {
-        using var factory = new WebApplicationFactory<Program>().WithWebHostBuilder(builder =>
+        using var factory = ApiUnitTestFactory.Create(builder =>
         {
             builder.UseEnvironment("Testing");
-            builder.UseSetting("Database:ApplyMigrationsOnStartup", "false");
         });
 
         var client = factory.CreateClient();

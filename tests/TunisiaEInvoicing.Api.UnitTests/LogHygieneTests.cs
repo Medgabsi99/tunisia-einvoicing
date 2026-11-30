@@ -37,10 +37,8 @@ public sealed class LogHygieneTests
         var sink = new InMemoryLogSink();
         const string secretPassword = "SuperSecretPassword#2026!";
 
-        using var factory = new WebApplicationFactory<Program>().WithWebHostBuilder(builder =>
+        using var factory = ApiUnitTestFactory.Create(builder =>
         {
-            builder.UseSetting("ConnectionStrings:DefaultConnection", "Host=127.0.0.1;Port=54329;Database=dummy_unreachable;Username=postgres;Password=dummy;Timeout=1;Command Timeout=1;");
-            builder.UseSetting("Database:ApplyMigrationsOnStartup", "false");
             builder.ConfigureServices(services =>
             {
                 services.AddSingleton<ILogEventSink>(sink);
@@ -93,10 +91,8 @@ public sealed class LogHygieneTests
         const string markerLineDesc = "MARKER-COMMERCIAL-LINE-5544";
         const string idempotencyKey = "log-hygiene-idempotency-key-01";
 
-        using var factory = new WebApplicationFactory<Program>().WithWebHostBuilder(builder =>
+        using var factory = ApiUnitTestFactory.Create(builder =>
         {
-            builder.UseSetting("ConnectionStrings:DefaultConnection", "Host=127.0.0.1;Port=54329;Database=dummy_unreachable;Username=postgres;Password=dummy;Timeout=1;Command Timeout=1;");
-            builder.UseSetting("Database:ApplyMigrationsOnStartup", "false");
             builder.ConfigureServices(services =>
             {
                 services.AddSingleton<ILogEventSink>(sink);
@@ -207,10 +203,8 @@ public sealed class LogHygieneTests
         const string markerTsFrom = "2026-05-13T11:22:33Z";
         const string markerTsTo = "2026-05-14T22:11:00Z";
 
-        using var factory = new WebApplicationFactory<Program>().WithWebHostBuilder(builder =>
+        using var factory = ApiUnitTestFactory.Create(builder =>
         {
-            builder.UseSetting("ConnectionStrings:DefaultConnection", "Host=127.0.0.1;Port=54329;Database=dummy_unreachable;Username=postgres;Password=dummy;Timeout=1;Command Timeout=1;");
-            builder.UseSetting("Database:ApplyMigrationsOnStartup", "false");
             builder.ConfigureServices(services =>
             {
                 services.AddSingleton<ILogEventSink>(sink);

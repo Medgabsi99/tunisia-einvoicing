@@ -17,17 +17,13 @@ using Serilog.Core;
 using Serilog.Events;
 using Xunit;
 
-public sealed class SecurityHeadersTests : IClassFixture<WebApplicationFactory<Program>>
+public sealed class SecurityHeadersTests : IClassFixture<ApiUnitTestWebApplicationFactory>
 {
     private readonly WebApplicationFactory<Program> _factory;
 
-    public SecurityHeadersTests(WebApplicationFactory<Program> factory)
+    public SecurityHeadersTests(ApiUnitTestWebApplicationFactory factory)
     {
-        _factory = factory.WithWebHostBuilder(builder =>
-        {
-            builder.UseSetting("ConnectionStrings:DefaultConnection", "Host=127.0.0.1;Port=54329;Database=dummy_unreachable;Username=postgres;Password=dummy;Timeout=1;Command Timeout=1;");
-            builder.UseSetting("Database:ApplyMigrationsOnStartup", "false");
-        });
+        _factory = factory;
     }
 
     [Fact]

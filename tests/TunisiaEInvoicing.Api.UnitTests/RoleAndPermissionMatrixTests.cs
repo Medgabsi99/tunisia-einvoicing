@@ -28,10 +28,8 @@ public sealed class RoleAndPermissionMatrixTests : IDisposable
         _testRsa = RSA.Create(2048);
         _privateKeyPem = _testRsa.ExportRSAPrivateKeyPem();
 
-        _factory = new WebApplicationFactory<Program>().WithWebHostBuilder(builder =>
+        _factory = ApiUnitTestFactory.Create(builder =>
         {
-            builder.UseSetting("ConnectionStrings:DefaultConnection", "Host=127.0.0.1;Port=54329;Database=dummy_unreachable;Username=postgres;Password=dummy;Timeout=1;Command Timeout=1;");
-            builder.UseSetting("Database:ApplyMigrationsOnStartup", "false");
             builder.UseSetting("Identity:Jwt:PrivateKeyPem", _privateKeyPem);
         });
     }

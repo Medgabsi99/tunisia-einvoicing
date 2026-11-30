@@ -16,16 +16,14 @@ using TunisiaEInvoicing.Api.Endpoints;
 using TunisiaEInvoicing.Modules.Identity.Contracts;
 using Xunit;
 
-public sealed class RateLimitingAndHealthCheckTests : IClassFixture<WebApplicationFactory<Program>>
+public sealed class RateLimitingAndHealthCheckTests : IClassFixture<ApiUnitTestWebApplicationFactory>
 {
     private readonly WebApplicationFactory<Program> _factory;
 
-    public RateLimitingAndHealthCheckTests(WebApplicationFactory<Program> factory)
+    public RateLimitingAndHealthCheckTests(ApiUnitTestWebApplicationFactory factory)
     {
         _factory = factory.WithWebHostBuilder(builder =>
         {
-            builder.UseSetting("ConnectionStrings:DefaultConnection", "Host=127.0.0.1;Port=54329;Database=dummy_unreachable;Username=postgres;Password=dummy;Timeout=1;Command Timeout=1;");
-            builder.UseSetting("Database:ApplyMigrationsOnStartup", "false");
             builder.ConfigureServices(services =>
             {
                 services.AddScoped<IAuthenticationService, StubAuthenticationService>();

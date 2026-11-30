@@ -17,7 +17,7 @@ To transition from a development prototype to an authenticatable system, we must
 5. Strict adherence to ADR 0001 modular monolith boundaries (no leakage of ASP.NET Core or EF Core into contracts, encapsulated internal module implementations, and controlled query filter bypass).
 
 **Legal & Regulatory Note**:
-Tunisian legislation (Code TVA art. 18 § II ter; decree 2016-1066) defines requirements for invoice content, electronic signatures, and TTN registration **[SOURCED]**. It does **not** prescribe application-level user authentication or RBAC standards for internal ERP/invoicing software **[ASSUMPTION]**. Authentication and authorization design choices herein are architectural assumptions **[ASSUMPTION]** and do not claim to represent specific DGI or TTN regulatory mandates. TTN transmission credentials, mTLS, and qualified signing certificates are governed by Phases 6-7 and remain **[OPEN]**.
+Tunisian legislation (**Code TVA art. 18 § II ter [SOURCED]**; implementing provisions of Décret gouvernemental n° 2016-1066 remain unread at article level **[OPEN]**) defines requirements for invoice content, electronic signatures, and registration with the authorised body. It does **not** prescribe application-level user authentication or RBAC standards for internal ERP/invoicing software **[ASSUMPTION]**. Authentication and authorization design choices herein are architectural assumptions **[ASSUMPTION]** and do not claim to represent specific DGI or TTN regulatory mandates. TTN transmission credentials, mTLS, and qualified signing certificates (`OPEN question 14`) are governed by Phases 6-7 and remain **[OPEN]**.
 
 ---
 

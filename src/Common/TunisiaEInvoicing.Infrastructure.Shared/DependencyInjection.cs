@@ -1,6 +1,8 @@
 namespace TunisiaEInvoicing.Infrastructure.Shared;
 
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.DependencyInjection.Extensions;
+using Npgsql;
 
 public static class DependencyInjection
 {
@@ -12,6 +14,7 @@ public static class DependencyInjection
 
         if (!string.IsNullOrWhiteSpace(connectionString))
         {
+            services.TryAddSingleton(_ => NpgsqlDataSource.Create(connectionString));
             services.AddScoped<IUnitOfWork>(_ => new UnitOfWork(connectionString));
         }
 
