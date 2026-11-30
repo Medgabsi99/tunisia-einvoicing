@@ -1,6 +1,6 @@
 # Tunisia E-Invoicing (El Fatoora / TTN)
 
-ASP.NET Core (.NET 10) Modular Monolith prototype targeting Tunisian e-invoicing compliance (grounded in Code de la TVA art. 18 § II, § II ter, and § III.1 as added by Law 2015-53 art. 22; article-level text of Décret gouvernemental n° 2016-1066 remains unverified — see [Regulatory Baseline](docs/specifications/regulatory-baseline-and-assumptions.md)).
+ASP.NET Core (.NET 10) Modular Monolith prototype targeting Tunisian e-invoicing compliance under Code de la TVA art. 18 (§ II, § II ter, § III.1; Law 2015-53 art. 22) and Décret gouvernemental n° 2016-1066 du 15 août 2016 (JORT n° 69, pp. 2653–2655, arts. 1–14; see [Regulatory Baseline](docs/specifications/regulatory-baseline-and-assumptions.md)).
 
 ## Getting Started
 

@@ -9,7 +9,7 @@ Phases 1–4 implemented the `Invoicing`, `Taxation`, `Audit`, and `Identity` bo
 Phase 5 Part A exposes the `Invoicing` domain, `IIssueInvoiceService`, and tenant-scoped `audit.audit_logs` over HTTP under `/api/v1` while preserving every ADR 0001 modular boundary and Phase 4 security guarantee.
 
 **Legal & Regulatory Note**:
-Tunisian legislation (**Code TVA art. 18 § II, § II ter, and § III.1 [SOURCED]**; implementing provisions of Décret gouvernemental n° 2016-1066 remain unread at article level **[OPEN]**) mandates required invoice mentions, uninterrupted numbering, electronic signatures, and registration with the authorised body. It does **not** specify REST/HTTP resource shapes, ProblemDetails error extensions, ETag concurrency headers, or paging parameters **[ASSUMPTION]**. Nothing in this ADR claims to be a Tunisian statutory or DGI/TTN requirement unless explicitly tagged **[SOURCED]**. TEIF XML serialization, cryptographic signing, and TTN gateway submission belong to Phases 6–7 and remain **[OPEN]**.
+Tunisian legislation (**Code TVA art. 18 § II, § II ter, and § III.1; Décret gouvernemental n° 2016-1066 du 15 août 2016, JORT n° 69, pp. 2653–2655 [SOURCED]**) mandates required invoice mentions, uninterrupted numbering, electronic signatures, TTN registration/archiving, and external tax-office adhesion filing (art. 4). It does **not** specify REST/HTTP resource shapes, ProblemDetails error extensions, ETag concurrency headers, or paging parameters **[ASSUMPTION]**. Nothing in this ADR claims to be a Tunisian statutory or DGI/TTN requirement unless explicitly tagged **[SOURCED]**. TEIF XML serialization, cryptographic signing, and TTN gateway submission belong to Phases 6–7 and remain **[OPEN]**.
 
 ---
 
