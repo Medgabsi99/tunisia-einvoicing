@@ -6,6 +6,7 @@ using System.Collections.Generic;
 using System.Globalization;
 using System.Net.Http.Headers;
 using System.Net.Http.Json;
+using System.Text;
 using System.Threading;
 using System.Threading.Tasks;
 using Microsoft.AspNetCore.Hosting;
@@ -15,6 +16,7 @@ using Serilog.Core;
 using Serilog.Events;
 using TunisiaEInvoicing.Api.Endpoints;
 using TunisiaEInvoicing.Modules.Audit.Contracts;
+using TunisiaEInvoicing.Modules.Compliance.Teif.Contracts;
 using TunisiaEInvoicing.Modules.Identity.Contracts;
 using TunisiaEInvoicing.Modules.Invoicing.Contracts;
 using Xunit;
@@ -410,6 +412,133 @@ public sealed class LogHygieneTests
         }
     }
 
+    [Fact]
+    public async Task SignAndDownloadEndpoints_DoNotLogXmlBody_CustomerPii_PfxPath_Password_PemMarkers_OrJwtToken()
+    {
+        var sink = new InMemoryLogSink();
+        const string markerCustomer = "MARKER-HTTP-SIGN-CUST-4411";
+        const string markerCustomerMf = "7654321/B/B/M/000";
+        const string markerPfxPath = @"C:\secrets\marker-http-sign-9922.pfx";
+        const string markerPassword = "SecretHttpSignPassword!#2026";
+        var xmlBody = $"<?xml version=\"1.0\" encoding=\"utf-8\"?><PlaceholderTeifInvoice xmlns=\"urn:example:einvoicing:placeholder:v0\"><customer><name>{markerCustomer}</name><matriculeFiscal>{markerCustomerMf}</matriculeFiscal></customer><Signature xmlns=\"http://www.w3.org/2000/09/xmldsig#\" /></PlaceholderTeifInvoice>";
+        var signedBytes = Encoding.UTF8.GetBytes(xmlBody);
+        var invoiceId = Guid.NewGuid();
+        var shouldThrowKeyUnavailable = false;
+
+        using var factory = ApiUnitTestFactory.Create(builder =>
+        {
+            builder.ConfigureServices(services =>
+            {
+                services.AddSingleton<ILogEventSink>(sink);
+                services.AddScoped<IInvoiceApplicationService>(_ => new StubInvoiceServiceForSignLogTest(signedBytes));
+                services.AddScoped<ISignInvoiceService>(_ => new StubSignServiceForLogTest(
+                    () =>
+                    {
+                        if (shouldThrowKeyUnavailable)
+                        {
+                            throw new SigningKeyUnavailableException(
+                                $"Missing PFX at '{markerPfxPath}' password '{markerPassword}' -----BEGIN PRIVATE KEY-----");
+                        }
+
+                        return new SignInvoiceResult(
+                            invoiceId,
+                            DateTimeOffset.UtcNow,
+                            "0123456789ABCDEF0123456789ABCDEF0123456789ABCDEF0123456789ABCDEF",
+                            "Issuer");
+                    }));
+            });
+        });
+
+        string adminToken;
+        using (var scope = factory.Services.CreateScope())
+        {
+            var tokenService = scope.ServiceProvider.GetRequiredService<ITokenService>();
+            var admin = new UserDto(Guid.NewGuid(), Guid.NewGuid(), "sign-log-hygiene@tenant.tn", UserRole.Admin, true, DateTimeOffset.UtcNow);
+            adminToken = tokenService.GenerateAccessToken(admin, Guid.NewGuid(), DateTimeOffset.UtcNow);
+        }
+
+        var client = factory.CreateClient();
+        client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", adminToken);
+
+        var signResp = await client.PostAsync($"/api/v1/invoices/{invoiceId}/sign", null);
+        Assert.Equal(System.Net.HttpStatusCode.OK, signResp.StatusCode);
+
+        var downloadResp = await client.GetAsync($"/api/v1/invoices/{invoiceId}/signed-document");
+        Assert.Equal(System.Net.HttpStatusCode.OK, downloadResp.StatusCode);
+
+        shouldThrowKeyUnavailable = true;
+        var unavailableResp = await client.PostAsync($"/api/v1/invoices/{invoiceId}/sign", null);
+        Assert.Equal(System.Net.HttpStatusCode.ServiceUnavailable, unavailableResp.StatusCode);
+
+        string[] forbiddenMarkers =
+        [
+            "<PlaceholderTeifInvoice",
+            markerCustomer,
+            markerCustomerMf,
+            markerPfxPath,
+            markerPassword,
+            "-----BEGIN",
+            adminToken
+        ];
+
+        Assert.NotEmpty(sink.Events);
+        foreach (var logEvent in sink.Events)
+        {
+            var message = logEvent.RenderMessage(CultureInfo.InvariantCulture);
+            foreach (var marker in forbiddenMarkers)
+            {
+                Assert.DoesNotContain(marker, message, StringComparison.OrdinalIgnoreCase);
+                foreach (var prop in logEvent.Properties.Values)
+                {
+                    Assert.DoesNotContain(marker, prop.ToString(), StringComparison.OrdinalIgnoreCase);
+                }
+            }
+        }
+    }
+
+    private sealed class StubSignServiceForLogTest(Func<SignInvoiceResult> handler) : ISignInvoiceService
+    {
+        public Task<SignInvoiceResult> SignAsync(Guid invoiceId, CancellationToken cancellationToken = default)
+            => Task.FromResult(handler());
+    }
+
+    private sealed class StubInvoiceServiceForSignLogTest(byte[] signedBytes) : IInvoiceApplicationService
+    {
+        private static InvoiceDetailContractDto MakeSignedDto(Guid id) => new(
+            id,
+            "Invoice",
+            "Signed",
+            "FAC-2026-000001",
+            null,
+            new DateOnly(2026, 5, 15),
+            DateTimeOffset.UtcNow,
+            "1234567/A/A/M/000",
+            new InvoiceCustomerContractDto("C", "A", null),
+            [new InvoiceLineContractDto(Guid.NewGuid(), "D", 1m, 100m, 0.19m, 100m, 19m)],
+            new InvoiceTotalsContractDto([new InvoiceVatSummaryContractDto(0.19m, 100m, 19m)], 100m, 19m, 1m, 120m),
+            "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
+            2u,
+            SignedAt: DateTimeOffset.UtcNow);
+
+        public Task<IdempotentCreateResult> CreateDraftAsync(CreateDraftInvoiceCommand command, CancellationToken cancellationToken = default)
+            => throw new NotImplementedException();
+
+        public Task<InvoiceDetailContractDto?> GetByIdAsync(Guid invoiceId, CancellationToken cancellationToken = default)
+            => Task.FromResult<InvoiceDetailContractDto?>(MakeSignedDto(invoiceId));
+
+        public Task<SignedDocumentDownloadContractDto?> GetSignedDocumentAsync(Guid invoiceId, CancellationToken cancellationToken = default)
+            => Task.FromResult<SignedDocumentDownloadContractDto?>(new SignedDocumentDownloadContractDto("FAC-2026-000001", signedBytes));
+
+        public Task<InvoicePageContractDto> ListAsync(InvoiceListQuery query, CancellationToken cancellationToken = default)
+            => Task.FromResult(new InvoicePageContractDto([], 1, 20, 0));
+
+        public Task<InvoiceDetailContractDto?> ReplaceDraftAsync(ReplaceDraftInvoiceCommand command, CancellationToken cancellationToken = default)
+            => throw new NotImplementedException();
+
+        public Task<IdempotentCreateResult?> CreateCreditNoteDraftAsync(CreateCreditNoteDraftCommand command, CancellationToken cancellationToken = default)
+            => throw new NotImplementedException();
+    }
+
     private sealed class StubInvoiceServiceForLogTest : IInvoiceApplicationService
     {
         private static InvoiceDetailContractDto MakeDto(Guid id, string kind = "Invoice", string status = "Draft") => new(
@@ -432,6 +561,9 @@ public sealed class LogHygieneTests
 
         public Task<InvoiceDetailContractDto?> GetByIdAsync(Guid invoiceId, CancellationToken cancellationToken = default)
             => Task.FromResult<InvoiceDetailContractDto?>(MakeDto(invoiceId, status: "Issued"));
+
+        public Task<SignedDocumentDownloadContractDto?> GetSignedDocumentAsync(Guid invoiceId, CancellationToken cancellationToken = default)
+            => Task.FromResult<SignedDocumentDownloadContractDto?>(null);
 
         public Task<InvoicePageContractDto> ListAsync(InvoiceListQuery query, CancellationToken cancellationToken = default)
             => Task.FromResult(new InvoicePageContractDto([], 1, 20, 0));

@@ -108,7 +108,7 @@ Invoke-RestMethod -Method Get -Uri "http://localhost:8080/api/v1/auth/me" -Heade
 
 ## Invoice API
 
-Phase 5 (Parts A + B) exposes tenant supplier profile management (`GET`/`PUT /api/v1/tenant/profile`), idempotent draft creation (`Idempotency-Key`), future-date validation (`+1 day` UTC tolerance), atomic issuance (`FAC-{YYYY}-{NNNNNN}` / `AV-{YYYY}-{NNNNNN}`), linked credit notes, invoice querying/paging (`pageSize <= 100`), audit log querying, and non-production OpenAPI (`/openapi/v1.json`) per [ADR 0006](docs/adr/0006-invoice-api-design.md). Phase 6 Part A adds service-layer placeholder XML serialization, interim XMLDSig signing, and signing-key custody (`ISignInvoiceService`); the HTTP sign endpoint (Part B) and TTN submission/countersignature (Phase 7) are not exposed yet.
+Phase 5 (Parts A + B) exposes tenant supplier profile management (`GET`/`PUT /api/v1/tenant/profile`), idempotent draft creation (`Idempotency-Key`), future-date validation (`+1 day` UTC tolerance), atomic issuance (`FAC-{YYYY}-{NNNNNN}` / `AV-{YYYY}-{NNNNNN}`), linked credit notes, invoice querying/paging (`pageSize <= 100`), audit log querying, and non-production OpenAPI (`/openapi/v1.json`) per [ADR 0006](docs/adr/0006-invoice-api-design.md). Phase 6 (Parts A + B) adds placeholder XML serialization, interim XMLDSig signing, signing-key custody (`ISignInvoiceService`), and the HTTP signing and signed-document download endpoints (`POST /api/v1/invoices/{id}/sign`, `GET /api/v1/invoices/{id}/signed-document`); TTN submission/countersignature (Phase 7) is not exposed yet.
 
 - **Tenant Supplier Profile (`A08` / `A42` / `A46`)**: Draft creation and replacement **no longer accept `supplierMatriculeFiscal`** from the client (sending it fails with `400 request.unknown_property`). Supplier details (`matriculeFiscal`, `legalName`, `address`) are snapshotted from the tenant's server-side profile (`invoicing.tenant_profiles`, pre-seeded for `DevTenantContext.DefaultTenantId` in `Development` when `SEED_DEV_USERS=true`, or managed via `PUT /api/v1/tenant/profile` with the `Admin` role) and **re-snapshotted inside the issue transaction** for non-credit-note drafts (`422 tenant.supplier_profile_missing` if absent). Once the tenant has issued at least one invoice/credit note, `matriculeFiscal` is locked (`409 tenant.matricule_locked`).
 - **Idempotent Creation (`A44` / `A47` / `A48`)**: `POST /api/v1/invoices` and `POST /api/v1/invoices/{id}/credit-notes` accept an optional `Idempotency-Key` header (`16–64` `[A-Za-z0-9_-]` characters). Replaying the same key + payload/route within 24 hours returns the stored `201 Created`, `Location`, current resource JSON + `ETag`, and `Idempotent-Replayed: true`. Reusing a key with a different payload/route returns `422 idempotency.key_reuse_mismatch`; concurrent lock contention exceeding `Invoicing:Idempotency:LockTimeout` (default `5s`) returns `409 idempotency.in_progress` with `Retry-After: 1`. Failed/unauthorized requests leave no stored keys.
@@ -198,13 +198,92 @@ Invoke-RestMethod -Method Get -Uri "http://localhost:8080/openapi/v1.json" | Out
 
 ## Signing (interim)
 
-> **Important honesty notice:** The XML format (`urn:example:einvoicing:placeholder:v0`, `Placeholder*` types) and signature implemented in Phase 6 Part A are **NOT TEIF-compliant**, **NOT XAdES**, and **NOT accepted by Tunisie Tradenet (TTN)**. Official TTN XSD schemas, gateway specs, and the XAdES/ANCE signing profile remain pending (`OPEN questions 1–3, 21`; see [ADR 0007](docs/adr/0007-teif-placeholder-signing-and-key-custody.md)).
+> **Important honesty notice:** The XML format (`urn:example:einvoicing:placeholder:v0`, `Placeholder*` types) and signature implemented in Phase 6 (Parts A + B) are **NOT TEIF-compliant**, **NOT XAdES**, **NOT qualified**, and **NOT accepted by Tunisie Tradenet (TTN)**. Official TTN XSD schemas, gateway specs, and the XAdES/ANCE signing profile remain pending (`OPEN questions 1–3, 21`; see [ADR 0007](docs/adr/0007-teif-placeholder-signing-and-key-custody.md)).
 
-- **What is signed:** After an invoice reaches `Issued`, `ISignInvoiceService` verifies its canonical `ContentHash` (`V1`/`V2`), deterministically serializes `TeifInvoiceModel` to UTF-8 (no BOM, invariant culture, 3 decimals, `yyyy-MM-dd`) into `urn:example:einvoicing:placeholder:v0`, and validates it against an embedded placeholder XSD before signing (`Issued -> Signed`, write-once `signed_document_bytes` and `signed_at`).
+- **What is signed:** After an invoice reaches `Issued`, `POST /api/v1/invoices/{id}/sign` (via `ISignInvoiceService`) verifies its canonical `ContentHash` (`V1`/`V2`), deterministically serializes `TeifInvoiceModel` to UTF-8 (no BOM, invariant culture, 3 decimals, `yyyy-MM-dd`) into `urn:example:einvoicing:placeholder:v0`, and validates it against an embedded placeholder XSD before signing (`Issued -> Signed`, write-once `signed_document_bytes` and `signed_at`). Signing is one-shot (no `Idempotency-Key` support; repeating `/sign` returns `409 invoice.not_issued`).
+- **Downloading signed XML:** `GET /api/v1/invoices/{id}/signed-document` (`Admin`, `Accountant`, `Auditor`) streams the stored `signed_document_bytes` verbatim (zero re-serialization; no verify-on-read) for `Signed`, `Submitted`, `Registered`, and `Rejected` invoices with `Content-Type: application/xml; charset=utf-8`, `Content-Disposition: attachment; filename="<invoiceNumber>.xml"`, `Cache-Control: no-store`, `X-Content-Type-Options: nosniff`, and honest header `X-Document-Profile: placeholder-v0; interim-xmldsig`. `Draft` and `Issued` return `409 invoice.not_signed`.
 - **Interim XMLDSig profile:** Enveloped `SignedXml` `<ds:Signature>` with `RSA-SHA256` (`>= 2048`-bit RSA), `SHA-256` digest, explicit `Reference URI=""`, strictly `[XmlDsigEnvelopedSignatureTransform, XmlDsigExcC14NTransform]`, public X.509 certificate only in `KeyInfoX509Data`, mandatory immediate verifier self-check, DTD/XXE prohibition, anti-wrapping trailing direct-child enforcement, fixed-time SHA-256 thumbprint verification, `ISystemClock` certificate validity check, and zero online OCSP/CRL/AIA lookups.
 - **Development/Testing key provider:** In `Development` and `Testing` only, `DevelopmentSelfSignedKeyProvider` generates a self-signed RSA 3072 certificate per tenant in memory (`CN=DEV ONLY - not for production - <tenant id>`), cached per process without writing to disk. Do **not** run `Testing` in production; `Testing` is not a security boundary.
 - **Production PFX configuration (fail-closed):** Outside `Development`/`Testing`, only `ConfiguredPfxKeyProvider` is registered. Configure per-tenant PFX certificates via path and password **environment variable name** (never put password literals in `appsettings*.json` or cache decrypted passwords):
   - `Signing:Keys:<tenantId>:PfxPath`
   - `Signing:Keys:<tenantId>:PfxPasswordEnvironmentVariable`
   - `Signing:Keys:<tenantId>:SignerKind` (`Issuer` | `AuthorisedPerson`)
-  The host starts normally when no keys are configured, and signing fails closed with `signing.key_unavailable` when a tenant lacks a valid certificate.
+  The host starts normally when no keys are configured, and signing fails closed with HTTP `503` (`signing.key_unavailable`) when a tenant lacks a valid certificate.
+
+### HTTP Signing & Download Errors
+
+| Endpoint | HTTP Status | `ProblemDetails.code` | Cause |
+|---|---|---|---|
+| `/sign`, `/signed-document` | `400` | `request.invalid_id` | Route `{id}` is not a valid non-empty GUID |
+| `/sign` | `400` | `request.unknown_property` / `request.malformed_json` | Non-empty body other than `{}` or malformed JSON |
+| `/sign`, `/signed-document` | `401` | — | Missing or invalid JWT Bearer token |
+| `/sign`, `/signed-document` | `403` | — | Role denied (`Auditor` cannot call `/sign`) |
+| `/sign`, `/signed-document` | `404` | `invoice.not_found` | Invoice missing or owned by another tenant |
+| `/sign` | `409` | `invoice.not_issued` | Invoice is in `Draft` or already `Signed`+ (including re-sign attempts) |
+| `/signed-document` | `409` | `invoice.not_signed` | Invoice is in `Draft` or `Issued` and has no signed bytes |
+| `/sign` | `413` | `request.payload_too_large` | Body exceeds `64 KiB` |
+| `/sign` | `500` | `signing.failed` / `invoice.integrity_check_failed` | Signing error or content-hash mismatch (generic detail; no internals exposed) |
+| `/sign` | `503` | `signing.key_unavailable` | Tenant signing certificate missing/unusable outside `Development`/`Testing` |
+
+### PowerShell Sign & Download Example (Docker Compose `Development`)
+
+Assuming the Compose stack is running with `APPLY_MIGRATIONS=true`, `SEED_DEV_USERS=true`, and `DEV_SEED_PASSWORD=YourStrongDevPassword#2026!` in `docker/.env` (matching [Authentication](#seeded-development-accounts-development-only) above):
+
+```powershell
+# 1. Authenticate using the seeded Development admin account
+$loginBody = @{
+    email    = "admin@tunisia-einvoicing.local"
+    password = "YourStrongDevPassword#2026!"
+} | ConvertTo-Json
+
+$token = (Invoke-RestMethod -Method Post `
+    -Uri "http://localhost:8080/api/v1/auth/login" `
+    -ContentType "application/json" `
+    -Body $loginBody).accessToken
+
+$headers = @{ Authorization = "Bearer $token" }
+
+# 2. Create a draft invoice (supplier details come from the tenant's server-side profile)
+$draftBody = @{
+    issueDate = [DateTime]::UtcNow.ToString("yyyy-MM-dd", [System.Globalization.CultureInfo]::InvariantCulture)
+    customer  = @{
+        name            = "Acme Tunisia SARL"
+        address         = "10 Avenue Habib Bourguiba, Tunis"
+        matriculeFiscal = "7654321/B/B/M/000"
+    }
+    lines     = @(
+        @{
+            description      = "Engineering Advisory"
+            quantity         = 2.000
+            unitPriceExclTax = 250.000
+            vatRate          = 0.19
+        }
+    )
+} | ConvertTo-Json -Depth 4
+
+$draft = Invoke-RestMethod -Method Post `
+    -Uri "http://localhost:8080/api/v1/invoices" `
+    -Headers $headers `
+    -ContentType "application/json" `
+    -Body $draftBody
+
+# 3. Issue the draft (allocates invoice number and seals contentHash)
+$issued = Invoke-RestMethod -Method Post `
+    -Uri "http://localhost:8080/api/v1/invoices/$($draft.id)/issue" `
+    -Headers $headers
+
+# 4. One-shot sign the issued invoice (placeholder XML + interim XMLDSig)
+$signResult = Invoke-RestMethod -Method Post `
+    -Uri "http://localhost:8080/api/v1/invoices/$($issued.id)/sign" `
+    -Headers $headers
+
+# 5. Download the stored placeholder XML bytes verbatim and inspect response headers
+$download = Invoke-WebRequest -Method Get `
+    -Uri "http://localhost:8080/api/v1/invoices/$($issued.id)/signed-document" `
+    -Headers $headers `
+    -UseBasicParsing `
+    -OutFile "$($issued.number).xml" `
+    -PassThru
+
+$download | Select-Object -ExpandProperty Headers
+```

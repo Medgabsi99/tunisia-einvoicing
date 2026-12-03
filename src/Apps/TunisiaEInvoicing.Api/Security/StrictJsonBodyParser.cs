@@ -125,7 +125,7 @@ public static partial class StrictJsonBodyParser
                     null,
                     StatusCodes.Status400BadRequest,
                     "request.malformed_json",
-                    "Issue endpoint accepts either an empty body or '{}'.",
+                    "Endpoint accepts either an empty body or '{}'.",
                     new Dictionary<string, string[]> { ["$"] = ["Request body must not be null."] });
             }
 

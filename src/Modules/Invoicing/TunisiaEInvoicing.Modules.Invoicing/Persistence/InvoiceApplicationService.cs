@@ -234,6 +234,7 @@ internal sealed class InvoiceApplicationService : IInvoiceApplicationService
                 i.OriginalInvoiceNumber != null ? i.OriginalInvoiceNumber.Value : null,
                 i.IssueDate,
                 i.IssuedAt,
+                i.SignedAt,
                 i.SupplierMatriculeFiscal,
                 i.SupplierLegalName,
                 i.SupplierAddress,
@@ -259,6 +260,39 @@ internal sealed class InvoiceApplicationService : IInvoiceApplicationService
 
         var taxResult = row.Totals is null ? TryCalculatePreviewTotals(row.Lines, row.IssueDate) : null;
         return MapProjectedDetail(row, taxResult);
+    }
+
+    public async Task<SignedDocumentDownloadContractDto?> GetSignedDocumentAsync(
+        Guid invoiceId,
+        CancellationToken cancellationToken = default)
+    {
+        _ = _tenantContext.CurrentTenantId;
+
+        var row = await _dbContext.Invoices
+            .AsNoTracking()
+            .Where(i => i.Id == new InvoiceId(invoiceId))
+            .Select(i => new
+            {
+                i.Status,
+                Number = i.Number != null ? i.Number.Value : null,
+                i.SignedDocumentBytes
+            })
+            .FirstOrDefaultAsync(cancellationToken);
+
+        if (row is null)
+        {
+            return null;
+        }
+
+        if (row.Status is InvoiceStatus.Draft or InvoiceStatus.Issued ||
+            row.SignedDocumentBytes is null ||
+            row.SignedDocumentBytes.Length == 0 ||
+            string.IsNullOrWhiteSpace(row.Number))
+        {
+            throw new InvoiceNotSignedException(row.Status.ToString());
+        }
+
+        return new SignedDocumentDownloadContractDto(row.Number, row.SignedDocumentBytes);
     }
 
     public async Task<InvoicePageContractDto> ListAsync(
@@ -314,6 +348,7 @@ internal sealed class InvoiceApplicationService : IInvoiceApplicationService
                 i.OriginalInvoiceNumber != null ? i.OriginalInvoiceNumber.Value : null,
                 i.IssueDate,
                 i.IssuedAt,
+                i.SignedAt,
                 i.SupplierMatriculeFiscal,
                 i.SupplierLegalName,
                 i.SupplierAddress,
@@ -357,7 +392,8 @@ internal sealed class InvoiceApplicationService : IInvoiceApplicationService
                 totalsDto,
                 r.ConcurrencyToken,
                 r.SupplierLegalName,
-                r.SupplierAddress);
+                r.SupplierAddress,
+                r.SignedAt);
         }).ToList();
 
         return new InvoicePageContractDto(items, query.Page, query.PageSize, total);
@@ -802,7 +838,8 @@ internal sealed class InvoiceApplicationService : IInvoiceApplicationService
             invoice.ContentHash,
             concurrencyToken,
             invoice.SupplierLegalName,
-            invoice.SupplierAddress);
+            invoice.SupplierAddress,
+            invoice.SignedAt);
     }
 
     private static InvoiceDetailContractDto MapProjectedDetail(
@@ -852,7 +889,8 @@ internal sealed class InvoiceApplicationService : IInvoiceApplicationService
             row.ContentHash,
             row.ConcurrencyToken,
             row.SupplierLegalName,
-            row.SupplierAddress);
+            row.SupplierAddress,
+            row.SignedAt);
     }
 
     private static InvoiceTotalsContractDto MapSealedTotals(InvoiceTotals totals)
@@ -894,6 +932,7 @@ internal sealed class InvoiceApplicationService : IInvoiceApplicationService
         string? OriginalInvoiceNumber,
         DateOnly IssueDate,
         DateTimeOffset? IssuedAt,
+        DateTimeOffset? SignedAt,
         string SupplierMatriculeFiscal,
         string? SupplierLegalName,
         string? SupplierAddress,
@@ -910,6 +949,7 @@ internal sealed class InvoiceApplicationService : IInvoiceApplicationService
         string? OriginalInvoiceNumber,
         DateOnly IssueDate,
         DateTimeOffset? IssuedAt,
+        DateTimeOffset? SignedAt,
         string SupplierMatriculeFiscal,
         string? SupplierLegalName,
         string? SupplierAddress,

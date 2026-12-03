@@ -97,7 +97,8 @@ public sealed record InvoiceSummaryContractDto(
     InvoiceTotalsContractDto? Totals,
     uint ConcurrencyToken,
     string? SupplierLegalName = null,
-    string? SupplierAddress = null);
+    string? SupplierAddress = null,
+    DateTimeOffset? SignedAt = null);
 
 public sealed record InvoiceDetailContractDto(
     Guid Id,
@@ -114,13 +115,18 @@ public sealed record InvoiceDetailContractDto(
     string? ContentHash,
     uint ConcurrencyToken,
     string? SupplierLegalName = null,
-    string? SupplierAddress = null);
+    string? SupplierAddress = null,
+    DateTimeOffset? SignedAt = null);
 
 public sealed record InvoicePageContractDto(
     IReadOnlyList<InvoiceSummaryContractDto> Items,
     int Page,
     int PageSize,
     int Total);
+
+public sealed record SignedDocumentDownloadContractDto(
+    string InvoiceNumber,
+    byte[] SignedDocumentBytes);
 
 /// <summary>
 /// Application service contract for tenant-scoped draft invoice and credit-note operations and queries (ADR 0006).
@@ -132,6 +138,10 @@ public interface IInvoiceApplicationService
         CancellationToken cancellationToken = default);
 
     Task<InvoiceDetailContractDto?> GetByIdAsync(
+        Guid invoiceId,
+        CancellationToken cancellationToken = default);
+
+    Task<SignedDocumentDownloadContractDto?> GetSignedDocumentAsync(
         Guid invoiceId,
         CancellationToken cancellationToken = default);
 

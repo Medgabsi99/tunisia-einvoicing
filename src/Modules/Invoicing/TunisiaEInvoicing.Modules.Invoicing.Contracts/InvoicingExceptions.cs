@@ -149,6 +149,20 @@ public sealed class InvoiceNotIssuedException : Exception
     }
 }
 
+public sealed class InvoiceNotSignedException : Exception
+{
+    public const string ErrorCode = "invoice.not_signed";
+
+    public string CurrentStatus { get; }
+    public string Code { get; } = ErrorCode;
+
+    public InvoiceNotSignedException(string currentStatus)
+        : base($"Signed document is not available because the invoice is in '{currentStatus}' state and has not been signed.")
+    {
+        CurrentStatus = currentStatus;
+    }
+}
+
 /// <summary>
 /// Generic signing failure without internal XML, path, or key details (stable code: signing.failed).
 /// Note: <c>SigningKeyUnavailableException</c> (code <c>signing.key_unavailable</c>) is defined in

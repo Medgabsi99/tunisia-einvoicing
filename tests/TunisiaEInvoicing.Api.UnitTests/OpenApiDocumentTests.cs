@@ -7,6 +7,7 @@ using System.Net;
 using System.Net.Http.Headers;
 using System.Security.Cryptography;
 using System.Text.Json;
+using System.Text.RegularExpressions;
 using System.Threading.Tasks;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Hosting;
@@ -68,6 +69,7 @@ public sealed class OpenApiDocumentTests
             "CreateCreditNoteDraftHttpRequest",
             "UpsertTenantProfileHttpRequest",
             "InvoiceDetailResponse",
+            "SignInvoiceResponse",
             "TenantProfileResponse",
             "LoginRequest",
             "LoginResponse"
@@ -148,6 +150,49 @@ public sealed class OpenApiDocumentTests
         Assert.Contains("tenant.matricule_locked", profile409.GetProperty("description").GetString()!, StringComparison.Ordinal);
         Assert.Contains("tenant.profile_conflict", profile409.GetProperty("description").GetString()!, StringComparison.Ordinal);
 
+        // 5. Phase 6 Part B: POST /api/v1/invoices/{id}/sign and GET /api/v1/invoices/{id}/signed-document
+        Assert.True(schemas.GetProperty("InvoiceDetailResponse").GetProperty("properties").TryGetProperty("signedAt", out _));
+        Assert.True(schemas.GetProperty("InvoiceSummaryResponse").GetProperty("properties").TryGetProperty("signedAt", out _));
+        Assert.True(schemas.GetProperty("SignInvoiceResponse").GetProperty("properties").TryGetProperty("signerCertificateThumbprint", out _));
+
+        var postSignOp = pathsElement.GetProperty("/api/v1/invoices/{id}/sign").GetProperty("post");
+        Assert.False(string.IsNullOrWhiteSpace(postSignOp.GetProperty("summary").GetString()));
+        var signResponses = postSignOp.GetProperty("responses");
+        Assert.True(signResponses.GetProperty("200").GetProperty("content").TryGetProperty("application/json", out _));
+        Assert.True(signResponses.GetProperty("200").GetProperty("headers").TryGetProperty("ETag", out _));
+        foreach (var status in new[] { "400", "401", "403", "404", "409", "413", "500", "503" })
+        {
+            Assert.True(signResponses.TryGetProperty(status, out var respObj), $"Expected status '{status}' on POST /api/v1/invoices/{{id}}/sign.");
+            Assert.True(respObj.GetProperty("content").TryGetProperty("application/problem+json", out _));
+        }
+
+        Assert.Contains("invoice.not_issued", signResponses.GetProperty("409").GetProperty("description").GetString()!, StringComparison.Ordinal);
+        Assert.Contains("signing.key_unavailable", signResponses.GetProperty("503").GetProperty("description").GetString()!, StringComparison.Ordinal);
+        Assert.Contains("signing.failed", signResponses.GetProperty("500").GetProperty("description").GetString()!, StringComparison.Ordinal);
+        Assert.Contains("invoice.integrity_check_failed", signResponses.GetProperty("500").GetProperty("description").GetString()!, StringComparison.Ordinal);
+
+        var getDocOp = pathsElement.GetProperty("/api/v1/invoices/{id}/signed-document").GetProperty("get");
+        Assert.False(string.IsNullOrWhiteSpace(getDocOp.GetProperty("summary").GetString()));
+        var docResponses = getDocOp.GetProperty("responses");
+        var doc200 = docResponses.GetProperty("200");
+        Assert.True(doc200.GetProperty("content").TryGetProperty("application/xml", out _));
+        foreach (var expectedHeader in new[] { "Content-Disposition", "Cache-Control", "X-Content-Type-Options", "X-Document-Profile" })
+        {
+            Assert.True(doc200.GetProperty("headers").TryGetProperty(expectedHeader, out _), $"Expected header '{expectedHeader}' in 200 response of /signed-document.");
+        }
+
+        foreach (var status in new[] { "400", "401", "403", "404", "409", "500" })
+        {
+            Assert.True(docResponses.TryGetProperty(status, out var respObj), $"Expected status '{status}' on GET /api/v1/invoices/{{id}}/signed-document.");
+            Assert.True(respObj.GetProperty("content").TryGetProperty("application/problem+json", out _));
+        }
+
+        Assert.Contains("invoice.not_signed", docResponses.GetProperty("409").GetProperty("description").GetString()!, StringComparison.Ordinal);
+
+        // 6. Honesty assertion across all OpenAPI string fields: banned compliance terms may appear ONLY when explicitly negated
+        var unnegatedViolations = FindUnnegatedComplianceClaimsInOpenApiJson(root);
+        Assert.Empty(unnegatedViolations);
+
         // No Swagger UI assemblies loaded
         var loadedAssemblies = AppDomain.CurrentDomain.GetAssemblies().Select(a => a.GetName().Name ?? string.Empty);
         Assert.DoesNotContain(loadedAssemblies, name => name.Contains("Swashbuckle", StringComparison.OrdinalIgnoreCase) || name.Contains("SwaggerUI", StringComparison.OrdinalIgnoreCase));
@@ -206,5 +251,71 @@ public sealed class OpenApiDocumentTests
 
         var normalized = "/" + raw.Trim('/');
         return normalized.TrimEnd('/');
+    }
+
+    [Fact]
+    public void OpenApiHonestyCheck_DetectsPositiveComplianceClaim_AndAllowsNegatedNotice()
+    {
+        using var positiveDoc = JsonDocument.Parse("""
+        {
+          "summary": "Generates a TEIF-compliant document.",
+          "description": "Signed with qualified XAdES signature."
+        }
+        """);
+        var violations = FindUnnegatedComplianceClaimsInOpenApiJson(positiveDoc.RootElement);
+        Assert.Equal(3, violations.Count);
+
+        using var negatedDoc = JsonDocument.Parse("""
+        {
+          "summary": "Generates placeholder XML (NOT TEIF-compliant, NOT XAdES, NOT qualified, NOT TTN-accepted)."
+        }
+        """);
+        Assert.Empty(FindUnnegatedComplianceClaimsInOpenApiJson(negatedDoc.RootElement));
+    }
+
+    private static List<string> FindUnnegatedComplianceClaimsInOpenApiJson(JsonElement element)
+    {
+        var violations = new List<string>();
+        CollectViolationsRecursive(element, violations);
+        return violations;
+    }
+
+    private static void CollectViolationsRecursive(JsonElement element, List<string> violations)
+    {
+        switch (element.ValueKind)
+        {
+            case JsonValueKind.String:
+                var text = element.GetString() ?? string.Empty;
+                foreach (var term in new[] { "TEIF-compliant", "XAdES", "qualified" })
+                {
+                    foreach (Match match in Regex.Matches(text, Regex.Escape(term), RegexOptions.IgnoreCase | RegexOptions.CultureInvariant))
+                    {
+                        var prefixStart = Math.Max(0, match.Index - 20);
+                        var prefix = text[prefixStart..match.Index];
+                        if (!Regex.IsMatch(prefix, @"\bnot(?:\s+a|\s+yet)?\s*$", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant))
+                        {
+                            violations.Add($"Unnegated term '{match.Value}' in: {text}");
+                        }
+                    }
+                }
+
+                break;
+
+            case JsonValueKind.Object:
+                foreach (var prop in element.EnumerateObject())
+                {
+                    CollectViolationsRecursive(prop.Value, violations);
+                }
+
+                break;
+
+            case JsonValueKind.Array:
+                foreach (var item in element.EnumerateArray())
+                {
+                    CollectViolationsRecursive(item, violations);
+                }
+
+                break;
+        }
     }
 }

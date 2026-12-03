@@ -4,6 +4,7 @@ using System;
 using System.Collections.Generic;
 using System.Linq;
 using Microsoft.AspNetCore.Http;
+using TunisiaEInvoicing.Modules.Compliance.Teif.Contracts;
 using TunisiaEInvoicing.Modules.Invoicing.Contracts;
 using TunisiaEInvoicing.Modules.Taxation.Contracts;
 
@@ -93,6 +94,48 @@ public static class InvoiceProblemDetailsMapper
                 "Conflict",
                 $"Operation cannot be performed because the invoice is in '{stateEx.CurrentStatus}' state.",
                 "invoice.not_draft"),
+
+            InvoiceNotFoundException => new MappedProblem(
+                StatusCodes.Status404NotFound,
+                "https://tools.ietf.org/html/rfc9110#section-15.5.5",
+                "Not Found",
+                "Invoice was not found.",
+                InvoiceNotFoundException.ErrorCode),
+
+            InvoiceNotIssuedException => new MappedProblem(
+                StatusCodes.Status409Conflict,
+                "https://tools.ietf.org/html/rfc9110#section-15.5.10",
+                "Conflict",
+                "Invoice cannot be signed because it is not in Issued state.",
+                InvoiceNotIssuedException.ErrorCode),
+
+            InvoiceNotSignedException => new MappedProblem(
+                StatusCodes.Status409Conflict,
+                "https://tools.ietf.org/html/rfc9110#section-15.5.10",
+                "Conflict",
+                "Signed document is not available because the invoice has not been signed yet.",
+                InvoiceNotSignedException.ErrorCode),
+
+            SigningKeyUnavailableException => new MappedProblem(
+                StatusCodes.Status503ServiceUnavailable,
+                "https://tools.ietf.org/html/rfc9110#section-15.6.4",
+                "Service Unavailable",
+                "Signing key is currently unavailable for the tenant.",
+                SigningKeyUnavailableException.ErrorCode),
+
+            SigningFailedException => new MappedProblem(
+                StatusCodes.Status500InternalServerError,
+                "https://tools.ietf.org/html/rfc9110#section-15.6.1",
+                "Internal Server Error",
+                "Invoice signing failed.",
+                SigningFailedException.ErrorCode),
+
+            InvoiceIntegrityException => new MappedProblem(
+                StatusCodes.Status500InternalServerError,
+                "https://tools.ietf.org/html/rfc9110#section-15.6.1",
+                "Internal Server Error",
+                "Invoice business content integrity check failed.",
+                InvoiceIntegrityException.ErrorCode),
 
             NumberSequenceOverflowException overflowEx => new MappedProblem(
                 StatusCodes.Status422UnprocessableEntity,

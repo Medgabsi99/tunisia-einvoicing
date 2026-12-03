@@ -116,10 +116,39 @@ Because `TunisiaEInvoicing.Modules.Invoicing` keeps domain types internal per AD
 - **Failure Handling, Cancellation & Log Hygiene**: Transient exceptions during a cycle roll back the active batch transaction while keeping the dedicated lock connection intact for explicit unlock in `finally`, are caught and logged once at `Error` level recording only exception type and message (never idempotency keys, tenant IDs, SQL text, or parameter values), and leave the loop running after `Interval`. Successful cycles log one `Information` line containing only the total deleted row count, and host shutdown (`stoppingToken`) exits cleanly without error logs.
 - **Test Determinism**: Both the integration test host factory (`ApiPostgresFixture.CreateApiFactory`) and every unit-test host factory (`ApiUnitTestWebApplicationFactory` / `ApiUnitTestFactory`) disable the worker (`Invoicing:Idempotency:Cleanup:Enabled=false`), enforced across all `tests/**/*.cs` files by `ModuleBoundaryTests.Rule7_TestHostFactories_MustDisableCleanupWorkerThroughSharedFactories`; only dedicated worker tests explicitly enable it.
 
-### 9. Deliberately Not Exposed in Phase 5
+### 9. Amendment — Phase 6 Part B: Signing & Signed-Document Endpoints (`ASSUMPTIONS A60–A62`)
+
+> **Honesty notice:** Both endpoints handle the Phase 6 placeholder XML (`urn:example:einvoicing:placeholder:v0`) with an interim enveloped XMLDSig signature. The downloaded document is **NOT TEIF-compliant**, **NOT XAdES**, **NOT qualified**, and **NOT accepted by TTN** (`OPEN questions 1–3, 21`).
+
+- **`POST /api/v1/invoices/{id}/sign` (explicit one-shot signing)**:
+  - **Conventions mirrored from `POST /issue`**: Uses the exact same authorization policy (`invoice:issue`: `Admin` and `Accountant` allowed, `Auditor` returns `403`, unauthenticated returns `401`, tenant resolved exclusively from `tenant_id` JWT claim); applies identical GUID route-id validation (`400 request.invalid_id`), identical `StrictJsonBodyParser.ParseOptionalEmptyObjectAsync` handling with the 64 KiB `RequestSizeLimitAttribute` (empty body or `{}` allowed; unexpected properties -> `400 request.unknown_property`; invalid JSON / `null` -> `400 request.malformed_json`; `> 64 KiB` -> `413 request.payload_too_large`), identical absence of `If-Match` precondition checking, and sets the updated `ETag` (`xmin`) response header on `200 OK`. ETag is best-effort; omitted if the post-sign read fails (`GetByIdAsync` after `SignAsync` is wrapped in `try/catch` that rethrows only caller-triggered `OperationCanceledException`, logs a `Warning` with only `InvoiceId`, `TenantId`, and exception type on failure or null without exception message, omits `ETag`, and still returns `200 OK` with `SignInvoiceResponse` so a committed sign is never masked as `404`/`500`; verified by `PostSign_WhenPostSignEtagReadThrowsOrReturnsNull_StillReturns200WithoutEtagAndCommitsSignedState`).
+  - **No `Idempotency-Key` support**: Unlike draft and credit-note creation (`Section 7`), `POST /sign` does **not** honor `Idempotency-Key`; signing is strictly one-shot under `ISignInvoiceService.SignAsync` (`SELECT ... FOR UPDATE` + `Issued -> Signed`), and any second or concurrent call returns `409 invoice.not_issued` (verified by `ConcurrentPostSign_EightParallelCallsOnSameIssuedInvoice_ExactlyOneSucceedsAndSevenReturn409`).
+  - **No automatic signing on `Issue` (`A62`)**: `POST /issue` leaves invoices in `Issued`; background automatic signing workers are deferred.
+  - **Delegation & strict DTO**: Calls `ISignInvoiceService.SignAsync` exclusively (zero signing logic in the endpoint) and returns `200 OK` with `SignInvoiceResponse` `{ invoiceId, status ("Signed"), signedAt (UTC), signerKind, signerCertificateThumbprint }` (never leaking private keys, raw certificate bytes, XML payloads, or PII).
+- **`GET /api/v1/invoices/{id}/signed-document` (verbatim placeholder XML retrieval)**:
+  - **Authorization & tenant isolation**: Uses the `invoice:read` policy (`Admin`, `Accountant`, `Auditor` allowed; unauthenticated -> `401`). Queries `invoicing.invoices` via `IInvoiceApplicationService.GetSignedDocumentAsync` using `AsNoTracking()` and the EF Core tenant global query filter — **never** `IgnoreQueryFilters()` (ADR 0001 Rule R5 allow-list remains strictly two classes) — projecting only `Status`, `Number`, and `SignedDocumentBytes`. Missing or cross-tenant IDs return `404 invoice.not_found`.
+  - **Eligible states**: `Signed`, `Submitted`, `Registered`, and `Rejected` return their own stored `signed_document_bytes` verbatim (verified by `DownloadSignedDocument_ForSignedSubmittedRegisteredAndRejected_ReturnsOwnStoredBytes`; a future TTN-countersigned download will use a separate endpoint). `Draft` and `Issued` throw `InvoiceNotSignedException` (`409 invoice.not_signed`).
+  - **Verbatim output, honest labelling, & security headers**: Writes stored UTF-8 bytes directly without re-serialization, sets `Content-Type: application/xml; charset=utf-8`, `Content-Disposition: attachment; filename="<invoiceNumber>.xml"` (validated strictly against `^[A-Z0-9-]+$`), `Cache-Control: no-store`, `X-Content-Type-Options: nosniff`, and `X-Document-Profile: placeholder-v0; interim-xmldsig`, and omits `ETag`.
+  - **Why no verify-on-read**: Every signed payload is cryptographically self-verified before commit inside `SignAsync` (`A56`, `A58`) and protected by write-once database triggers (`signed_document_bytes`, `signed_at`). Re-verifying on every `GET` download waits until persisted per-document signer identity/certificate metadata exists (**OPEN question 14**); offline/archival verification must supply the persisted `signed_at` timestamp (`A56`).
+- **Response DTO Extension**: `InvoiceSummaryResponse` and `InvoiceDetailResponse` now expose nullable `signedAt` (`null` for `Draft`/`Issued`, UTC timestamp once signed).
+
+| Endpoint | Exception / Failure | HTTP | `ProblemDetails.code` | Side effects |
+|---|---|---|---|---|
+| `/sign`, `/signed-document` | Invalid route `{id}` | `400` | `request.invalid_id` | None |
+| `/sign` | Unknown JSON property / malformed body | `400` | `request.unknown_property` / `request.malformed_json` | None |
+| `/sign`, `/signed-document` | Missing/invalid Bearer token | `401` | — (framework challenge) | None |
+| `/sign`, `/signed-document` | Role denied (`Auditor` on `/sign`) | `403` | — (framework forbid) | None |
+| `/sign`, `/signed-document` | `InvoiceNotFoundException` or missing cross-tenant ID | `404` | `invoice.not_found` | None |
+| `/sign` | `InvoiceNotIssuedException` (`Draft` or already `Signed`+) | `409` | `invoice.not_issued` | Rolled back; unchanged |
+| `/signed-document` | `InvoiceNotSignedException` (`Draft` or `Issued`) | `409` | `invoice.not_signed` | None |
+| `/sign` | Request body `> 64 KiB` | `413` | `request.payload_too_large` | None |
+| `/sign` | `SigningFailedException` / `InvoiceIntegrityException` | `500` | `signing.failed` / `invoice.integrity_check_failed` | Rolled back + `InvoiceSigningFailed` audit; generic detail |
+| `/sign` | `SigningKeyUnavailableException` | `503` | `signing.key_unavailable` | Rolled back + `InvoiceSigningFailed` audit; generic detail (no paths/env/keys) |
+
+### 10. Deliberately Deferred (Phase 7+)
 - **No `DELETE` endpoint** and **no endpoint editing an `Issued`+ invoice** (immutability per ADR 0003 / A04).
 - **Remaining Deferred Work**:
-  - **Phases 6–7**: TEIF XML generation, electronic signing, and TTN submission.
+  - **Phase 7**: TTN gateway submission (`Submitted -> Registered | Rejected`), TTN unique reference and countersigned document storage/download endpoint, and official TTN TEIF XSD + XAdES profile once available (`OPEN questions 1–3, 21`).
 
 ---
 

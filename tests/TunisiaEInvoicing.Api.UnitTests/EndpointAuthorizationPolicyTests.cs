@@ -67,6 +67,18 @@ public sealed class EndpointAuthorizationPolicyTests
         Assert.NotEmpty(protectedAppEndpoints);
         var violations = FindEndpointsMissingExplicitPolicy(protectedAppEndpoints, ProductionAnonymousAllowList);
         Assert.Empty(violations);
+
+        var signEndpoint = Assert.Single(
+            protectedAppEndpoints,
+            e => NormalizeRoute(e.RoutePattern.RawText).Equals("/api/v1/invoices/{id}/sign", StringComparison.OrdinalIgnoreCase)
+                 && (e.Metadata.GetMetadata<HttpMethodMetadata>()?.HttpMethods.Contains("POST", StringComparer.OrdinalIgnoreCase) ?? false));
+        Assert.Contains(signEndpoint.Metadata.GetOrderedMetadata<IAuthorizeData>(), a => a.Policy == "invoice:issue");
+
+        var downloadEndpoint = Assert.Single(
+            protectedAppEndpoints,
+            e => NormalizeRoute(e.RoutePattern.RawText).Equals("/api/v1/invoices/{id}/signed-document", StringComparison.OrdinalIgnoreCase)
+                 && (e.Metadata.GetMetadata<HttpMethodMetadata>()?.HttpMethods.Contains("GET", StringComparer.OrdinalIgnoreCase) ?? false));
+        Assert.Contains(downloadEndpoint.Metadata.GetOrderedMetadata<IAuthorizeData>(), a => a.Policy == "invoice:read");
     }
 
     [Fact]

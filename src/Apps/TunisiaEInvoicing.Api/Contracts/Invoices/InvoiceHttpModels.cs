@@ -89,7 +89,8 @@ public sealed record InvoiceSummaryResponse(
     InvoiceCustomerResponse Customer,
     InvoiceTotalsResponse? Totals,
     string? SupplierLegalName = null,
-    string? SupplierAddress = null);
+    string? SupplierAddress = null,
+    DateTimeOffset? SignedAt = null);
 
 public sealed record InvoiceDetailResponse(
     Guid Id,
@@ -105,7 +106,15 @@ public sealed record InvoiceDetailResponse(
     InvoiceTotalsResponse? Totals,
     string? ContentHash,
     string? SupplierLegalName = null,
-    string? SupplierAddress = null);
+    string? SupplierAddress = null,
+    DateTimeOffset? SignedAt = null);
+
+public sealed record SignInvoiceResponse(
+    Guid InvoiceId,
+    string Status,
+    DateTimeOffset SignedAt,
+    string SignerKind,
+    string SignerCertificateThumbprint);
 
 public sealed record PagedResponse<T>(
     IReadOnlyList<T> Items,

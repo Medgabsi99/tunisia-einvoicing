@@ -3,7 +3,9 @@ namespace TunisiaEInvoicing.Api.Endpoints;
 using System;
 using System.Collections.Generic;
 using System.Linq;
+using System.Text.RegularExpressions;
 using System.Threading;
+using System.Threading.Tasks;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Mvc;
@@ -17,9 +19,12 @@ using TunisiaEInvoicing.Api.Validation;
 using TunisiaEInvoicing.Infrastructure.Shared;
 using TunisiaEInvoicing.Modules.Invoicing.Contracts;
 
-public static class InvoiceEndpoints
+public static partial class InvoiceEndpoints
 {
     private const string LoggerCategory = "TunisiaEInvoicing.Api.Endpoints.InvoiceEndpoints";
+
+    [GeneratedRegex("^[A-Z0-9-]+$", RegexOptions.CultureInvariant)]
+    private static partial Regex SafeInvoiceNumberRegex();
 
     private static readonly Action<ILogger, Exception?> LogCreateUnhandled =
         LoggerMessage.Define(LogLevel.Error, new EventId(301, "CreateDraftUnhandled"), "Unhandled failure during POST /api/v1/invoices");
@@ -53,6 +58,27 @@ public static class InvoiceEndpoints
 
     private static readonly Action<ILogger, Guid, int, string, Exception?> LogCreditNoteRejected =
         LoggerMessage.Define<Guid, int, string>(LogLevel.Warning, new EventId(309, "CreditNoteRejected"), "Rejected credit note draft creation for original {OriginalInvoiceId} with status {StatusCode} code {Code}");
+
+    private static readonly Action<ILogger, Guid, Guid, int, string, Exception?> LogSignRejected =
+        LoggerMessage.Define<Guid, Guid, int, string>(LogLevel.Warning, new EventId(312, "SignRejected"), "Signing rejected for invoice {InvoiceId} tenant {TenantId} with status {StatusCode} code {Code}");
+
+    private static readonly Action<ILogger, Guid, Guid, int, string, Exception?> LogSignFailed =
+        LoggerMessage.Define<Guid, Guid, int, string>(LogLevel.Error, new EventId(313, "SignFailed"), "Signing failed for invoice {InvoiceId} tenant {TenantId} with status {StatusCode} code {Code}");
+
+    private static readonly Action<ILogger, Guid, Guid, string, Exception?> LogSignSucceeded =
+        LoggerMessage.Define<Guid, Guid, string>(LogLevel.Information, new EventId(314, "SignSucceeded"), "Signed invoice {InvoiceId} for tenant {TenantId} with signer kind {SignerKind}");
+
+    private static readonly Action<ILogger, Guid, Guid, int, string, Exception?> LogSignedDocumentDownloadRejected =
+        LoggerMessage.Define<Guid, Guid, int, string>(LogLevel.Warning, new EventId(315, "SignedDocumentDownloadRejected"), "Signed document download rejected for invoice {InvoiceId} tenant {TenantId} with status {StatusCode} code {Code}");
+
+    private static readonly Action<ILogger, Guid, Guid, int, string, Exception?> LogSignedDocumentDownloadFailed =
+        LoggerMessage.Define<Guid, Guid, int, string>(LogLevel.Error, new EventId(316, "SignedDocumentDownloadFailed"), "Signed document download failed for invoice {InvoiceId} tenant {TenantId} with status {StatusCode} code {Code}");
+
+    private static readonly Action<ILogger, Guid, Guid, string, Exception?> LogSignEtagReadFailed =
+        LoggerMessage.Define<Guid, Guid, string>(LogLevel.Warning, new EventId(317, "SignEtagReadFailed"), "Post-sign ETag lookup failed for invoice {InvoiceId} tenant {TenantId} with {ExceptionType}; omitting ETag header");
+
+    private static readonly Action<ILogger, Guid, Guid, Exception?> LogSignEtagReadNull =
+        LoggerMessage.Define<Guid, Guid>(LogLevel.Warning, new EventId(318, "SignEtagReadNull"), "Post-sign ETag lookup returned null for invoice {InvoiceId} tenant {TenantId}; omitting ETag header");
 
     public static IEndpointRouteBuilder MapInvoiceEndpoints(this IEndpointRouteBuilder endpoints)
     {
@@ -538,6 +564,186 @@ public static class InvoiceEndpoints
                 [422] = ("Invalid original status/kind, future issueDate beyond tolerance, unknown VAT rate, or idempotency key mismatch.", ["credit_note.invalid_original_status", "credit_note.original_is_credit_note", "invoice.issue_date_in_future", "tax.calculation_failed", "idempotency.key_reuse_mismatch"])
             }));
 
+        // 7. POST /api/v1/invoices/{id}/sign
+        group.MapPost("/{id}/sign", async (
+            string id,
+            HttpContext httpContext,
+            ITenantContext tenantContext,
+            ISignInvoiceService signInvoiceService,
+            IInvoiceApplicationService invoiceService,
+            ILoggerFactory loggerFactory,
+            CancellationToken cancellationToken) =>
+        {
+            if (!Guid.TryParse(id, out var invoiceId) || invoiceId == Guid.Empty)
+            {
+                return InvalidIdProblem(httpContext.Request.Path);
+            }
+
+            var bodyCheck = await StrictJsonBodyParser.ParseOptionalEmptyObjectAsync(
+                httpContext.Request,
+                cancellationToken);
+
+            if (!bodyCheck.IsSuccess)
+            {
+                return BuildParseError(bodyCheck, httpContext.Request.Path);
+            }
+
+            var tenantId = tenantContext.CurrentTenantId.Value;
+            var logger = loggerFactory.CreateLogger(LoggerCategory);
+
+            SignInvoiceResult signResult;
+            try
+            {
+                signResult = await signInvoiceService.SignAsync(invoiceId, cancellationToken);
+            }
+            catch (Exception ex) when (ex is not OperationCanceledException)
+            {
+                var mapped = InvoiceProblemDetailsMapper.FromException(ex);
+                if (mapped.StatusCode >= StatusCodes.Status500InternalServerError)
+                {
+                    LogSignFailed(logger, invoiceId, tenantId, mapped.StatusCode, mapped.Code, null);
+                }
+                else
+                {
+                    LogSignRejected(logger, invoiceId, tenantId, mapped.StatusCode, mapped.Code, null);
+                }
+
+                return InvoiceProblemDetailsMapper.ToHttpResult(mapped, httpContext.Request.Path);
+            }
+
+            LogSignSucceeded(logger, signResult.InvoiceId, tenantId, signResult.SignerKind, null);
+
+            // ETag is best-effort after SignAsync has committed: never turn a signed invoice into 404/500 on ETag read failure.
+            try
+            {
+                var signedInvoice = await invoiceService.GetByIdAsync(invoiceId, cancellationToken);
+                if (signedInvoice is not null)
+                {
+                    httpContext.Response.Headers.ETag = InvoiceEtag.Format(signedInvoice.ConcurrencyToken);
+                }
+                else
+                {
+                    LogSignEtagReadNull(logger, signResult.InvoiceId, tenantId, null);
+                }
+            }
+            catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+            {
+                throw;
+            }
+            catch (Exception ex)
+            {
+                LogSignEtagReadFailed(logger, signResult.InvoiceId, tenantId, ex.GetType().FullName ?? ex.GetType().Name, null);
+            }
+
+            return Results.Ok(new SignInvoiceResponse(
+                signResult.InvoiceId,
+                "Signed",
+                signResult.SignedAt.ToUniversalTime(),
+                signResult.SignerKind,
+                signResult.SignerCertificateThumbprint));
+        })
+        .RequireAuthorization("invoice:issue")
+        .WithMetadata(new RequestSizeLimitAttribute(StrictJsonBodyParser.MaxInvoiceRequestBodyBytes))
+        .WithName("SignInvoice")
+        .WithSummary("One-shot signs an Issued invoice into placeholder XML with an interim XMLDSig signature (NOT TEIF-compliant, NOT XAdES, NOT qualified, NOT TTN-accepted; no Idempotency-Key replay).")
+        .WithMetadata(new ApiEndpointOpenApiMetadata(
+            RequestBodyType: typeof(EmptyIssueHttpRequest),
+            RequestBodyOptional: true,
+            SuccessStatusCode: 200,
+            SuccessResponseType: typeof(SignInvoiceResponse),
+            ResponseHeaders: ["ETag"],
+            ProblemResponses: new Dictionary<int, (string, string[])>
+            {
+                [400] = ("Invalid id or non-empty request payload.", ["request.invalid_id", "request.unknown_property", "request.malformed_json"]),
+                [401] = ("Missing or invalid Bearer token.", []),
+                [403] = ("Authenticated role lacks invoice:issue policy.", []),
+                [404] = ("Invoice missing or belongs to another tenant.", ["invoice.not_found"]),
+                [409] = ("Invoice is not in Issued state (including already-signed invoices; no Idempotency-Key replay).", ["invoice.not_issued"]),
+                [413] = ("Payload exceeds 64 KiB.", ["request.payload_too_large"]),
+                [500] = ("Signing execution or sealed business content integrity check failed.", ["signing.failed", "invoice.integrity_check_failed"]),
+                [503] = ("Signing key is unavailable for the authenticated tenant.", ["signing.key_unavailable"])
+            }));
+
+        // 8. GET /api/v1/invoices/{id}/signed-document
+        group.MapGet("/{id}/signed-document", async (
+            string id,
+            HttpContext httpContext,
+            ITenantContext tenantContext,
+            IInvoiceApplicationService invoiceService,
+            ILoggerFactory loggerFactory,
+            CancellationToken cancellationToken) =>
+        {
+            if (!Guid.TryParse(id, out var invoiceId) || invoiceId == Guid.Empty)
+            {
+                return InvalidIdProblem(httpContext.Request.Path);
+            }
+
+            var tenantId = tenantContext.CurrentTenantId.Value;
+            var logger = loggerFactory.CreateLogger(LoggerCategory);
+
+            try
+            {
+                var document = await invoiceService.GetSignedDocumentAsync(invoiceId, cancellationToken);
+                if (document is null)
+                {
+                    return NotFoundInvoice(httpContext.Request.Path);
+                }
+
+                if (!SafeInvoiceNumberRegex().IsMatch(document.InvoiceNumber))
+                {
+                    LogSignedDocumentDownloadFailed(
+                        logger,
+                        invoiceId,
+                        tenantId,
+                        StatusCodes.Status500InternalServerError,
+                        "server.internal_error",
+                        null);
+
+                    return InvoiceProblemDetailsMapper.ToHttpResult(
+                        new MappedProblem(
+                            StatusCodes.Status500InternalServerError,
+                            "https://tools.ietf.org/html/rfc9110#section-15.6.1",
+                            "Internal Server Error",
+                            "Invoice number format is invalid for attachment filename.",
+                            "server.internal_error"),
+                        httpContext.Request.Path);
+                }
+
+                return new SignedXmlDocumentResult(document.InvoiceNumber, document.SignedDocumentBytes);
+            }
+            catch (Exception ex) when (ex is not OperationCanceledException)
+            {
+                var mapped = InvoiceProblemDetailsMapper.FromException(ex);
+                if (mapped.StatusCode >= StatusCodes.Status500InternalServerError)
+                {
+                    LogSignedDocumentDownloadFailed(logger, invoiceId, tenantId, mapped.StatusCode, mapped.Code, null);
+                }
+                else
+                {
+                    LogSignedDocumentDownloadRejected(logger, invoiceId, tenantId, mapped.StatusCode, mapped.Code, null);
+                }
+
+                return InvoiceProblemDetailsMapper.ToHttpResult(mapped, httpContext.Request.Path);
+            }
+        })
+        .RequireAuthorization("invoice:read")
+        .WithName("GetSignedInvoiceDocument")
+        .WithSummary("Downloads stored placeholder XML bytes verbatim with an interim XMLDSig signature (NOT TEIF-compliant, NOT XAdES, NOT qualified, NOT TTN-accepted; no verification on read).")
+        .WithMetadata(new ApiEndpointOpenApiMetadata(
+            SuccessStatusCode: 200,
+            SuccessContentType: "application/xml",
+            SuccessIsBinaryOrTextPayload: true,
+            ResponseHeaders: ["Content-Disposition", "Cache-Control", "X-Content-Type-Options", "X-Document-Profile"],
+            ProblemResponses: new Dictionary<int, (string, string[])>
+            {
+                [400] = ("Invalid invoice identifier format.", ["request.invalid_id"]),
+                [401] = ("Missing or invalid Bearer token.", []),
+                [403] = ("Authenticated role lacks invoice:read policy.", []),
+                [404] = ("Invoice missing or belongs to another tenant.", ["invoice.not_found"]),
+                [409] = ("Invoice has not been signed yet (Draft or Issued).", ["invoice.not_signed"]),
+                [500] = ("Unexpected failure while retrieving the signed document.", ["server.internal_error"])
+            }));
+
         return endpoints;
     }
 
@@ -612,7 +818,8 @@ public static class InvoiceEndpoints
             MapTotalsResponse(dto.Totals),
             dto.ContentHash,
             dto.SupplierLegalName,
-            dto.SupplierAddress);
+            dto.SupplierAddress,
+            dto.SignedAt);
     }
 
     private static InvoiceSummaryResponse MapToSummaryResponse(InvoiceSummaryContractDto dto)
@@ -629,7 +836,24 @@ public static class InvoiceEndpoints
             new InvoiceCustomerResponse(dto.Customer.Name, dto.Customer.Address, dto.Customer.MatriculeFiscal),
             MapTotalsResponse(dto.Totals),
             dto.SupplierLegalName,
-            dto.SupplierAddress);
+            dto.SupplierAddress,
+            dto.SignedAt);
+    }
+
+    private sealed class SignedXmlDocumentResult(string invoiceNumber, byte[] signedXmlBytes) : IResult
+    {
+        public async Task ExecuteAsync(HttpContext httpContext)
+        {
+            httpContext.Response.StatusCode = StatusCodes.Status200OK;
+            httpContext.Response.ContentType = "application/xml; charset=utf-8";
+            httpContext.Response.Headers.ContentDisposition = $"attachment; filename=\"{invoiceNumber}.xml\"";
+            httpContext.Response.Headers.CacheControl = "no-store";
+            httpContext.Response.Headers.XContentTypeOptions = "nosniff";
+            httpContext.Response.Headers["X-Document-Profile"] = "placeholder-v0; interim-xmldsig";
+            httpContext.Response.ContentLength = signedXmlBytes.Length;
+
+            await httpContext.Response.Body.WriteAsync(signedXmlBytes, httpContext.RequestAborted);
+        }
     }
 
     private static InvoiceTotalsResponse? MapTotalsResponse(InvoiceTotalsContractDto? totals)

@@ -1,9 +1,17 @@
 namespace TunisiaEInvoicing.Api.UnitTests;
 
 using System;
+using System.Net;
+using System.Net.Http;
+using System.Net.Http.Headers;
+using System.Text.Json;
+using System.Threading;
+using System.Threading.Tasks;
 using Microsoft.AspNetCore.Http;
 using Microsoft.Extensions.DependencyInjection;
 using TunisiaEInvoicing.Api.Errors;
+using TunisiaEInvoicing.Modules.Compliance.Teif.Contracts;
+using TunisiaEInvoicing.Modules.Identity.Contracts;
 using TunisiaEInvoicing.Modules.Invoicing.Contracts;
 using TunisiaEInvoicing.Modules.Taxation.Contracts;
 using Xunit;
@@ -160,5 +168,87 @@ public sealed class InvoiceProblemDetailsMapperTests
 
         Assert.Equal(StatusCodes.Status409Conflict, ctx.Response.StatusCode);
         Assert.Equal("1", ctx.Response.Headers.RetryAfter.ToString());
+    }
+
+    [Fact]
+    public void FromException_SigningAndDownloadExceptions_MapToExpectedStatusAndGenericDetail()
+    {
+        var notFound = InvoiceProblemDetailsMapper.FromException(new InvoiceNotFoundException());
+        Assert.Equal(StatusCodes.Status404NotFound, notFound.StatusCode);
+        Assert.Equal("invoice.not_found", notFound.Code);
+
+        var notIssued = InvoiceProblemDetailsMapper.FromException(new InvoiceNotIssuedException("Draft"));
+        Assert.Equal(StatusCodes.Status409Conflict, notIssued.StatusCode);
+        Assert.Equal("invoice.not_issued", notIssued.Code);
+        Assert.DoesNotContain("Draft", notIssued.Detail, StringComparison.Ordinal);
+
+        var notSigned = InvoiceProblemDetailsMapper.FromException(new InvoiceNotSignedException("Issued"));
+        Assert.Equal(StatusCodes.Status409Conflict, notSigned.StatusCode);
+        Assert.Equal("invoice.not_signed", notSigned.Code);
+        Assert.DoesNotContain("Issued", notSigned.Detail, StringComparison.Ordinal);
+
+        var keyUnavailable = InvoiceProblemDetailsMapper.FromException(
+            new SigningKeyUnavailableException("Sensitive PFX path C:\\secrets\\tenant.pfx env SECRET_ENV thumbprint DEADBEEF"));
+        Assert.Equal(StatusCodes.Status503ServiceUnavailable, keyUnavailable.StatusCode);
+        Assert.Equal("signing.key_unavailable", keyUnavailable.Code);
+        Assert.DoesNotContain("secrets", keyUnavailable.Detail, StringComparison.OrdinalIgnoreCase);
+        Assert.DoesNotContain(".pfx", keyUnavailable.Detail, StringComparison.OrdinalIgnoreCase);
+        Assert.DoesNotContain("SECRET_ENV", keyUnavailable.Detail, StringComparison.Ordinal);
+        Assert.DoesNotContain("DEADBEEF", keyUnavailable.Detail, StringComparison.Ordinal);
+
+        var signFailed = InvoiceProblemDetailsMapper.FromException(new SigningFailedException());
+        Assert.Equal(StatusCodes.Status500InternalServerError, signFailed.StatusCode);
+        Assert.Equal("signing.failed", signFailed.Code);
+
+        var integrityFailed = InvoiceProblemDetailsMapper.FromException(new InvoiceIntegrityException());
+        Assert.Equal(StatusCodes.Status500InternalServerError, integrityFailed.StatusCode);
+        Assert.Equal("invoice.integrity_check_failed", integrityFailed.Code);
+    }
+
+    [Theory]
+    [InlineData(typeof(SigningFailedException), "signing.failed")]
+    [InlineData(typeof(InvoiceIntegrityException), "invoice.integrity_check_failed")]
+    public async Task PostSign_InternalFailures_ReturnHttp500ProblemDetailsWithExactCodeAndGenericDetail(
+        Type exceptionType,
+        string expectedCode)
+    {
+        using var factory = ApiUnitTestFactory.Create(builder =>
+        {
+            builder.ConfigureServices(services =>
+            {
+                services.AddScoped<ISignInvoiceService>(_ => new ThrowingSignService(exceptionType));
+            });
+        });
+
+        string adminToken;
+        using (var scope = factory.Services.CreateScope())
+        {
+            var tokenService = scope.ServiceProvider.GetRequiredService<ITokenService>();
+            var admin = new UserDto(Guid.NewGuid(), Guid.NewGuid(), "err@tenant.tn", UserRole.Admin, true, DateTimeOffset.UtcNow);
+            adminToken = tokenService.GenerateAccessToken(admin, Guid.NewGuid(), DateTimeOffset.UtcNow);
+        }
+
+        var client = factory.CreateClient();
+        client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", adminToken);
+
+        var response = await client.PostAsync($"/api/v1/invoices/{Guid.NewGuid()}/sign", null);
+        Assert.Equal(HttpStatusCode.InternalServerError, response.StatusCode);
+        Assert.Equal("application/problem+json", response.Content.Headers.ContentType?.MediaType);
+
+        var body = await response.Content.ReadAsStringAsync();
+        using var doc = JsonDocument.Parse(body);
+        var root = doc.RootElement;
+        Assert.Equal(500, root.GetProperty("status").GetInt32());
+        Assert.Equal(expectedCode, root.GetProperty("code").GetString());
+        Assert.DoesNotContain("Exception", body, StringComparison.OrdinalIgnoreCase);
+        Assert.DoesNotContain("System.", body, StringComparison.Ordinal);
+    }
+
+    private sealed class ThrowingSignService(Type exceptionType) : ISignInvoiceService
+    {
+        public Task<SignInvoiceResult> SignAsync(Guid invoiceId, CancellationToken cancellationToken = default)
+        {
+            throw (Exception)Activator.CreateInstance(exceptionType)!;
+        }
     }
 }

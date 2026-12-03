@@ -164,11 +164,33 @@ jobs:
           rm -f "${get_body}"
           echo "Admin GET /api/v1/invoices/{id} HTTP status: ${get_code} (status=${get_status})"
 
+          sign_body=$(mktemp)
+          sign_code=$(curl -s -o "${sign_body}" -w "%{http_code}" \
+            -X POST "http://localhost:8080/api/v1/invoices/${draft_id}/sign" \
+            -H "Authorization: Bearer ${token}")
+          sign_status=$(python3 -c "import sys, json; print(json.load(open(sys.argv[1])).get('status',''))" "${sign_body}") || sign_status=""
+          rm -f "${sign_body}"
+          echo "Admin POST /api/v1/invoices/{id}/sign HTTP status: ${sign_code} (status=${sign_status})"
+
+          doc_headers=$(mktemp)
+          doc_body=$(mktemp)
+          doc_code=$(curl -s -D "${doc_headers}" -o "${doc_body}" -w "%{http_code}" \
+            -H "Authorization: Bearer ${token}" \
+            "http://localhost:8080/api/v1/invoices/${draft_id}/signed-document")
+          doc_ok=$(python3 -c "import sys; lines=[l.lower() for l in open(sys.argv[1],'r',errors='replace').read().splitlines()]; ct=any(l.startswith('content-type:') and 'application/xml' in l for l in lines); prof=any(l.startswith('x-document-profile:') and len(l.split(':',1)[1].strip())>0 for l in lines); b=open(sys.argv[2],'r',errors='replace').read(); print('1' if (ct and prof and b.startswith('<?xml') and 'PlaceholderTeifInvoice' in b and 'Signature' in b) else '0')" "${doc_headers}" "${doc_body}") || doc_ok="0"
+          rm -f "${doc_headers}" "${doc_body}"
+          echo "Admin GET /api/v1/invoices/{id}/signed-document HTTP status: ${doc_code} (doc_ok=${doc_ok})"
+
+          resign_code=$(curl -s -o /dev/null -w "%{http_code}" \
+            -X POST "http://localhost:8080/api/v1/invoices/${draft_id}/sign" \
+            -H "Authorization: Bearer ${token}")
+          echo "Admin second POST /api/v1/invoices/{id}/sign HTTP status: ${resign_code}"
+
           audit_body=$(mktemp)
           audit_code=$(curl -s -o "${audit_body}" -w "%{http_code}" \
             -H "Authorization: Bearer ${token}" \
             "http://localhost:8080/api/v1/audit?entityType=Invoice&entityId=${draft_id}")
-          audit_ok=$(python3 -c "import sys, json; d=json.load(open(sys.argv[1])); a={i.get('action') for i in d.get('items',[])}; print('1' if 'DraftCreated' in a and 'Issued' in a else '0')" "${audit_body}") || audit_ok="0"
+          audit_ok=$(python3 -c "import sys, json; d=json.load(open(sys.argv[1])); a={i.get('action') for i in d.get('items',[])}; print('1' if 'DraftCreated' in a and 'Issued' in a and 'InvoiceSigned' in a else '0')" "${audit_body}") || audit_ok="0"
           rm -f "${audit_body}"
           echo "Admin GET /api/v1/audit HTTP status: ${audit_code} (audit_ok=${audit_ok})"
 
@@ -180,16 +202,24 @@ jobs:
           auditor_get_code=$(curl -s -o /dev/null -w "%{http_code}" \
             -H "Authorization: Bearer ${auditor_token}" \
             http://localhost:8080/api/v1/invoices)
+          auditor_doc_code=$(curl -s -o /dev/null -w "%{http_code}" \
+            -H "Authorization: Bearer ${auditor_token}" \
+            "http://localhost:8080/api/v1/invoices/${draft_id}/signed-document")
           auditor_post_code=$(curl -s -o /dev/null -w "%{http_code}" \
             -X POST http://localhost:8080/api/v1/invoices \
             -H "Authorization: Bearer ${auditor_token}" \
             -H "Content-Type: application/json" \
             -d "${draft_payload}")
+          auditor_sign_code=$(curl -s -o /dev/null -w "%{http_code}" \
+            -X POST "http://localhost:8080/api/v1/invoices/${draft_id}/sign" \
+            -H "Authorization: Bearer ${auditor_token}")
           unauth_post_code=$(curl -s -o /dev/null -w "%{http_code}" \
             -X POST http://localhost:8080/api/v1/invoices \
             -H "Content-Type: application/json" \
             -d "${draft_payload}")
-          echo "Auditor GET=${auditor_get_code} POST=${auditor_post_code}; Unauth POST=${unauth_post_code}"
+          unauth_doc_code=$(curl -s -o /dev/null -w "%{http_code}" \
+            "http://localhost:8080/api/v1/invoices/${draft_id}/signed-document")
+          echo "Auditor GET=${auditor_get_code} DOC=${auditor_doc_code} POST=${auditor_post_code} SIGN=${auditor_sign_code}; Unauth POST=${unauth_post_code} DOC=${unauth_doc_code}"
 
           docker compose -f docker/docker-compose.yml logs api | tail -50
           docker compose -f docker/docker-compose.yml down -v
@@ -205,8 +235,14 @@ jobs:
           [ "${replay_code}" = "201" ] && [ "${replay_id}" = "${draft_id}" ] && [ "${replay_hdr}" = "true" ] || { echo "::error::Idempotent replay failed: code=${replay_code}, id=${replay_id}, hdr=${replay_hdr}"; exit 1; }
           [ "${issue_code}" = "200" ] && echo "${issued_number}" | grep -Eq '^FAC-[0-9]{4}-[0-9]{6}$' || { echo "::error::Issue expected 200 + FAC-YYYY-NNNNNN but got ${issue_code} / ${issued_number}"; exit 1; }
           [ "${get_code}" = "200" ] && [ "${get_status}" = "Issued" ] || { echo "::error::GET issued invoice expected 200 + Issued but got ${get_code} / ${get_status}"; exit 1; }
-          [ "${audit_code}" = "200" ] && [ "${audit_ok}" = "1" ] || { echo "::error::GET /api/v1/audit expected DraftCreated and Issued entries (code=${audit_code}, ok=${audit_ok})"; exit 1; }
+          [ "${sign_code}" = "200" ] && [ "${sign_status}" = "Signed" ] || { echo "::error::Sign expected 200 + Signed but got ${sign_code} / ${sign_status}"; exit 1; }
+          [ "${doc_code}" = "200" ] && [ "${doc_ok}" = "1" ] || { echo "::error::GET signed-document expected 200 + valid XML headers/body but got ${doc_code} / ok=${doc_ok}"; exit 1; }
+          [ "${resign_code}" = "409" ] || { echo "::error::Second POST /sign expected 409 but got ${resign_code}"; exit 1; }
+          [ "${audit_code}" = "200" ] && [ "${audit_ok}" = "1" ] || { echo "::error::GET /api/v1/audit expected DraftCreated, Issued, and InvoiceSigned entries (code=${audit_code}, ok=${audit_ok})"; exit 1; }
           [ -n "${auditor_token}" ] || { echo "::error::Failed to obtain JWT access token from seeded dev auditor"; exit 1; }
           [ "${auditor_get_code}" = "200" ] || { echo "::error::Auditor GET /api/v1/invoices expected 200 but got ${auditor_get_code}"; exit 1; }
+          [ "${auditor_doc_code}" = "200" ] || { echo "::error::Auditor GET /api/v1/invoices/{id}/signed-document expected 200 but got ${auditor_doc_code}"; exit 1; }
           [ "${auditor_post_code}" = "403" ] || { echo "::error::Auditor POST /api/v1/invoices expected 403 but got ${auditor_post_code}"; exit 1; }
+          [ "${auditor_sign_code}" = "403" ] || { echo "::error::Auditor POST /api/v1/invoices/{id}/sign expected 403 but got ${auditor_sign_code}"; exit 1; }
           [ "${unauth_post_code}" = "401" ] || { echo "::error::Unauthenticated POST /api/v1/invoices expected 401 but got ${unauth_post_code}"; exit 1; }
+          [ "${unauth_doc_code}" = "401" ] || { echo "::error::Unauthenticated GET /api/v1/invoices/{id}/signed-document expected 401 but got ${unauth_doc_code}"; exit 1; }

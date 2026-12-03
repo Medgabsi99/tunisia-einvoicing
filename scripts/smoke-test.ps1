@@ -376,10 +376,95 @@ try {
             Write-CheckResult -Passed $false -Message 'GET issued invoice skipped because draft creation failed'
         }
 
-        # 12. GET /api/v1/audit returns 200 and contains DraftCreated and Issued entries
+        # 12. POST /api/v1/invoices/{id}/sign returns 200 and status Signed
+        $signCode = 0
+        $signStatus = $null
+        if ($loginOk -and -not [string]::IsNullOrWhiteSpace($draftId)) {
+            try {
+                $req = [System.Net.Http.HttpRequestMessage]::new([System.Net.Http.HttpMethod]::Post, "$baseUrl/api/v1/invoices/$draftId/sign")
+                $req.Headers.Authorization = [System.Net.Http.Headers.AuthenticationHeaderValue]::new('Bearer', $token)
+                $signResp = $httpClient.SendAsync($req).GetAwaiter().GetResult()
+                $signCode = [int]$signResp.StatusCode
+                $signBody = $signResp.Content.ReadAsStringAsync().GetAwaiter().GetResult()
+                $signResp.Dispose()
+                $req.Dispose()
+
+                if ($signCode -eq 200 -and -not [string]::IsNullOrWhiteSpace($signBody)) {
+                    $parsedSign = $signBody | ConvertFrom-Json
+                    if ($null -ne $parsedSign.status) {
+                        $signStatus = [string]$parsedSign.status
+                    }
+                }
+            }
+            catch {
+                $signCode = -1
+            }
+            Write-CheckResult -Passed ($signCode -eq 200 -and $signStatus -eq 'Signed') -Message "POST /api/v1/invoices/$draftId/sign returned HTTP $signCode (status='$signStatus', expected 'Signed')"
+        }
+        else {
+            Write-CheckResult -Passed $false -Message 'POST /sign skipped because draft creation failed'
+        }
+
+        # 13. GET /api/v1/invoices/{id}/signed-document returns 200 XML with expected headers and elements
+        $docCode = 0
+        $docContentType = ''
+        $docProfile = ''
+        $docContentOk = $false
+        if ($loginOk -and -not [string]::IsNullOrWhiteSpace($draftId)) {
+            try {
+                $req = [System.Net.Http.HttpRequestMessage]::new([System.Net.Http.HttpMethod]::Get, "$baseUrl/api/v1/invoices/$draftId/signed-document")
+                $req.Headers.Authorization = [System.Net.Http.Headers.AuthenticationHeaderValue]::new('Bearer', $token)
+                $docResp = $httpClient.SendAsync($req).GetAwaiter().GetResult()
+                $docCode = [int]$docResp.StatusCode
+                if ($null -ne $docResp.Content.Headers.ContentType) {
+                    $docContentType = [string]$docResp.Content.Headers.ContentType.MediaType
+                }
+                [System.Collections.Generic.IEnumerable[string]]$profileVals = $null
+                if ($docResp.Headers.TryGetValues('X-Document-Profile', [ref]$profileVals)) {
+                    $docProfile = ($profileVals -join ', ')
+                }
+                $docBody = $docResp.Content.ReadAsStringAsync().GetAwaiter().GetResult()
+                $docResp.Dispose()
+                $req.Dispose()
+
+                $docContentOk = $docBody.StartsWith('<?xml', [System.StringComparison]::Ordinal) -and
+                                ($docBody -clike '*PlaceholderTeifInvoice*') -and
+                                ($docBody -clike '*Signature*')
+            }
+            catch {
+                $docCode = -1
+            }
+            Write-CheckResult -Passed ($docCode -eq 200 -and $docContentType -eq 'application/xml' -and -not [string]::IsNullOrWhiteSpace($docProfile) -and $docContentOk) -Message "GET /api/v1/invoices/$draftId/signed-document returned HTTP $docCode (ContentType='$docContentType', X-Document-Profile='$docProfile', xmlOk=$docContentOk)"
+        }
+        else {
+            Write-CheckResult -Passed $false -Message 'GET /signed-document skipped because draft creation failed'
+        }
+
+        # 14. Second POST /api/v1/invoices/{id}/sign returns 409
+        $resignCode = 0
+        if ($loginOk -and -not [string]::IsNullOrWhiteSpace($draftId)) {
+            try {
+                $req = [System.Net.Http.HttpRequestMessage]::new([System.Net.Http.HttpMethod]::Post, "$baseUrl/api/v1/invoices/$draftId/sign")
+                $req.Headers.Authorization = [System.Net.Http.Headers.AuthenticationHeaderValue]::new('Bearer', $token)
+                $resignResp = $httpClient.SendAsync($req).GetAwaiter().GetResult()
+                $resignCode = [int]$resignResp.StatusCode
+                $resignResp.Dispose()
+                $req.Dispose()
+            }
+            catch {
+                $resignCode = -1
+            }
+            Write-CheckResult -Passed ($resignCode -eq 409) -Message "Second POST /api/v1/invoices/$draftId/sign returned HTTP $resignCode (expected 409)"
+        }
+        else {
+            Write-CheckResult -Passed $false -Message 'Second POST /sign skipped because draft creation failed'
+        }
+
+        # 15. GET /api/v1/audit returns 200 and contains DraftCreated, Issued, and InvoiceSigned entries
         $auditCode = 0
         $hasDraftAudit = $false
         $hasIssuedAudit = $false
+        $hasSignedAudit = $false
         if ($loginOk -and -not [string]::IsNullOrWhiteSpace($draftId)) {
             try {
                 $req = [System.Net.Http.HttpRequestMessage]::new([System.Net.Http.HttpMethod]::Get, "$baseUrl/api/v1/audit?entityType=Invoice&entityId=$draftId")
@@ -395,18 +480,19 @@ try {
                     $actions = @($parsedAudit.items | ForEach-Object { [string]$_.action })
                     $hasDraftAudit = $actions -contains 'DraftCreated'
                     $hasIssuedAudit = $actions -contains 'Issued'
+                    $hasSignedAudit = $actions -contains 'InvoiceSigned'
                 }
             }
             catch {
                 $auditCode = -1
             }
-            Write-CheckResult -Passed ($auditCode -eq 200 -and $hasDraftAudit -and $hasIssuedAudit) -Message "GET /api/v1/audit returned HTTP $auditCode (DraftCreated=$hasDraftAudit, Issued=$hasIssuedAudit)"
+            Write-CheckResult -Passed ($auditCode -eq 200 -and $hasDraftAudit -and $hasIssuedAudit -and $hasSignedAudit) -Message "GET /api/v1/audit returned HTTP $auditCode (DraftCreated=$hasDraftAudit, Issued=$hasIssuedAudit, InvoiceSigned=$hasSignedAudit)"
         }
         else {
             Write-CheckResult -Passed $false -Message 'GET /api/v1/audit skipped because draft creation failed'
         }
 
-        # 13. Login as seeded auditor, verify GET /api/v1/invoices => 200 and POST /api/v1/invoices => 403
+        # 16. Login as seeded auditor, verify GET /invoices => 200, GET /signed-document => 200, POST /invoices => 403, POST /sign => 403
         $auditorToken = $null
         $auditorLoginCode = 0
         $auditorLoginPayload = @{
@@ -438,6 +524,8 @@ try {
 
         $auditorGetCode = 0
         $auditorPostCode = 0
+        $auditorDocCode = 0
+        $auditorSignCode = 0
         if ($auditorLoginOk) {
             try {
                 $reqGet = [System.Net.Http.HttpRequestMessage]::new([System.Net.Http.HttpMethod]::Get, "$baseUrl/api/v1/invoices")
@@ -447,6 +535,13 @@ try {
                 $audGetResp.Dispose()
                 $reqGet.Dispose()
 
+                $reqDoc = [System.Net.Http.HttpRequestMessage]::new([System.Net.Http.HttpMethod]::Get, "$baseUrl/api/v1/invoices/$draftId/signed-document")
+                $reqDoc.Headers.Authorization = [System.Net.Http.Headers.AuthenticationHeaderValue]::new('Bearer', $auditorToken)
+                $audDocResp = $httpClient.SendAsync($reqDoc).GetAwaiter().GetResult()
+                $auditorDocCode = [int]$audDocResp.StatusCode
+                $audDocResp.Dispose()
+                $reqDoc.Dispose()
+
                 $reqPost = [System.Net.Http.HttpRequestMessage]::new([System.Net.Http.HttpMethod]::Post, "$baseUrl/api/v1/invoices")
                 $reqPost.Headers.Authorization = [System.Net.Http.Headers.AuthenticationHeaderValue]::new('Bearer', $auditorToken)
                 $reqPost.Content = [System.Net.Http.StringContent]::new($invoicePayload, [System.Text.Encoding]::UTF8, 'application/json')
@@ -454,30 +549,45 @@ try {
                 $auditorPostCode = [int]$audPostResp.StatusCode
                 $audPostResp.Dispose()
                 $reqPost.Dispose()
+
+                $reqSign = [System.Net.Http.HttpRequestMessage]::new([System.Net.Http.HttpMethod]::Post, "$baseUrl/api/v1/invoices/$draftId/sign")
+                $reqSign.Headers.Authorization = [System.Net.Http.Headers.AuthenticationHeaderValue]::new('Bearer', $auditorToken)
+                $audSignResp = $httpClient.SendAsync($reqSign).GetAwaiter().GetResult()
+                $auditorSignCode = [int]$audSignResp.StatusCode
+                $audSignResp.Dispose()
+                $reqSign.Dispose()
             }
             catch {
                 $auditorGetCode = -1
             }
             Write-CheckResult -Passed ($auditorGetCode -eq 200) -Message "Auditor GET /api/v1/invoices returned $auditorGetCode (expected 200)"
+            Write-CheckResult -Passed ($auditorDocCode -eq 200) -Message "Auditor GET /api/v1/invoices/$draftId/signed-document returned $auditorDocCode (expected 200)"
             Write-CheckResult -Passed ($auditorPostCode -eq 403) -Message "Auditor POST /api/v1/invoices returned $auditorPostCode (expected 403)"
+            Write-CheckResult -Passed ($auditorSignCode -eq 403) -Message "Auditor POST /api/v1/invoices/$draftId/sign returned $auditorSignCode (expected 403)"
         }
         else {
             Write-CheckResult -Passed $false -Message 'Auditor RBAC checks skipped because auditor login failed'
         }
 
-        # 14. Unauthenticated POST /api/v1/invoices returns 401
+        # 17. Unauthenticated POST /api/v1/invoices and GET /api/v1/invoices/{id}/signed-document return 401
         $unauthPostCode = 0
+        $unauthDocCode = 0
         try {
             $unauthContent = [System.Net.Http.StringContent]::new($invoicePayload, [System.Text.Encoding]::UTF8, 'application/json')
             $unauthPostResp = $httpClient.PostAsync("$baseUrl/api/v1/invoices", $unauthContent).GetAwaiter().GetResult()
             $unauthPostCode = [int]$unauthPostResp.StatusCode
             $unauthPostResp.Dispose()
             $unauthContent.Dispose()
+
+            $unauthDocResp = $httpClient.GetAsync("$baseUrl/api/v1/invoices/$draftId/signed-document").GetAwaiter().GetResult()
+            $unauthDocCode = [int]$unauthDocResp.StatusCode
+            $unauthDocResp.Dispose()
         }
         catch {
             $unauthPostCode = -1
         }
         Write-CheckResult -Passed ($unauthPostCode -eq 401) -Message "Unauthenticated POST /api/v1/invoices returned $unauthPostCode (expected 401)"
+        Write-CheckResult -Passed ($unauthDocCode -eq 401) -Message "Unauthenticated GET /api/v1/invoices/$draftId/signed-document returned $unauthDocCode (expected 401)"
 
         if ($script:hasFailure) {
             Write-Output '--- Recent API logs (tail 50) ---'

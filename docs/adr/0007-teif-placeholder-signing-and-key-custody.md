@@ -1,7 +1,7 @@
 # ADR 0007: Placeholder TEIF XML, interim XMLDSig signing, and key custody
 
 ## Status
-Accepted (2026-12-03, Phase 6 Part A; amended 2026-12-03, Phase 6 Part A2 & Part A3)
+Accepted (2026-12-03, Phase 6 Part A; amended 2026-12-03, Phase 6 Parts A2, A3, and Part B)
 
 ## Context
 Under **Code de la TVA art. 18 § II ter [SOURCED]** and **Décret gouvernemental n° 2016-1066 du 15 août 2016, art. 3 (JORT n° 69, pp. 2653–2655) [SOURCED]**, an electronic invoice must bear:
@@ -58,6 +58,23 @@ Two `internal` implementations exist behind `ISigningKeyProvider`:
   - Locks the tenant-filtered row (`FOR UPDATE`), verifies `Status == Issued`, verifies business `ContentHash` (`V1`/`V2`), maps/serializes/XSD-validates, fetches `SigningMaterial` strictly for `_tenantContext.CurrentTenantId`, signs, disposes `SigningMaterial`, calls `AttachSignedDocument` + `SaveChangesAsync`, writes `InvoiceSigned` audit entry (IDs, `SignerKind`, SHA-256 `CertificateThumbprint` only — zero PII/key/XML), and commits.
   - Any failure rolls back cleanly leaving `Issued` intact and retryable; signing failures (`signing.key_unavailable`, `invoice.integrity_check_failed`, `signing.failed`) record `InvoiceSigningFailed` (stable error code only) in an isolated post-rollback short transaction (`IServiceScopeFactory`), logging and rethrowing the original error if audit persistence fails.
 
+### 6. HTTP signing and retrieval endpoints, error table, and download headers (Phase 6 Part B)
+- `POST /api/v1/invoices/{id}/sign` exposes explicit one-shot signing over HTTP (no automatic worker after `Issue`, `A62`; no `Idempotency-Key` support — second calls fail with `409 invoice.not_issued`). It mirrors `POST /issue`'s `invoice:issue` policy, route GUID parsing, optional `{}` body parser + 64 KiB cap, absence of `If-Match`, and `ETag` response header, delegates strictly to `ISignInvoiceService.SignAsync`, and returns `SignInvoiceResponse` (`invoiceId`, `status`, UTC `signedAt`, `signerKind`, `signerCertificateThumbprint`) while logging no XML, PII, paths, passwords, PEMs, or tokens (`A60`). ETag is best-effort; omitted if the post-sign read fails (logging `Warning` with only `InvoiceId`, `TenantId`, and exception type while still returning `200 OK`, verified by `PostSign_WhenPostSignEtagReadThrowsOrReturnsNull_StillReturns200WithoutEtagAndCommitsSignedState`).
+- `GET /api/v1/invoices/{id}/signed-document` enforces `invoice:read` (`Auditor` allowed) and tenant-filtered `AsNoTracking` projection (`Status`, `Number`, `SignedDocumentBytes`; zero `IgnoreQueryFilters()`). `Signed`, `Submitted`, `Registered`, and `Rejected` return their own stored `signed_document_bytes` verbatim (zero re-serialization; no `ETag`), labelled with `Content-Type: application/xml; charset=utf-8`, `Content-Disposition: attachment; filename="<invoiceNumber>.xml"` (`^[A-Z0-9-]+$`), `Cache-Control: no-store`, `X-Content-Type-Options: nosniff`, and `X-Document-Profile: placeholder-v0; interim-xmldsig` (explicitly NOT TEIF-compliant, NOT XAdES, NOT qualified, and NOT TTN-accepted; `A61`).
+- **No verify-on-read in Phase 6:** Signatures are self-verified at signing time (`Section 2`) and protected by write-once PostgreSQL triggers (`signed_document_bytes`, `signed_at`). Re-verifying on every read is deferred until persisted signer identity exists (**OPEN question 14**); offline or archived verification must pass the stored `signed_at` timestamp (`Section 3`).
+
+| Endpoint | Condition | HTTP | `ProblemDetails.code` | Notes |
+|---|---|---|---|---|
+| `/sign`, `/signed-document` | Malformed / empty GUID `{id}` | `400` | `request.invalid_id` | Mirrors `/issue` |
+| `/sign` | Unexpected JSON property / malformed JSON | `400` | `request.unknown_property` / `request.malformed_json` | Empty body or `{}` only |
+| `/sign`, `/signed-document` | Unauthenticated / missing role | `401` / `403` | — | Default-deny; `Auditor` denied `/sign`, allowed `/signed-document` |
+| `/sign`, `/signed-document` | Missing or cross-tenant invoice | `404` | `invoice.not_found` | 404 indistinguishability (`A39`) |
+| `/sign` | `Draft` or already `Signed`+ | `409` | `invoice.not_issued` | No `Idempotency-Key` replay |
+| `/signed-document` | `Draft` or `Issued` (not yet signed) | `409` | `invoice.not_signed` | Raised by `InvoiceNotSignedException` |
+| `/sign` | Payload `> 64 KiB` | `413` | `request.payload_too_large` | Same limit as `/issue` |
+| `/sign` | `SigningFailedException` / `InvoiceIntegrityException` | `500` | `signing.failed` / `invoice.integrity_check_failed` | Generic detail; Error log + `InvoiceSigningFailed` audit |
+| `/sign` | `SigningKeyUnavailableException` | `503` | `signing.key_unavailable` | Generic detail (zero path/env/thumbprint leak) + `InvoiceSigningFailed` audit |
+
 ## Threat Model
 
 | **Threat** | **Control** | **Verification / Test** |
@@ -74,9 +91,10 @@ Two `internal` implementations exist behind `ISigningKeyProvider`:
 | **Clock manipulation / expired certs vs archived verification** | `ISystemClock.UtcNow` for signing and current-time verification; explicit `verificationTime` overload for archived documents; revocation/LTV deferred (`OPEN question 3`) | `SignerAndVerifier_ExpiredAndNotYetValidCertificates_FailAgainstFakeClock`, `Verifier_ArchivedDocumentWithVerificationTime_SucceedsAfterCertExpiry_AndFailsOutsideWindow` + Part A2 Mutation Proof (v) |
 | **Malformed/corrupt XML or Signature unhandled exceptions** | Verifier maps `XmlException`, `CryptographicException`, `FormatException`, `ArgumentException`, `InvalidOperationException`, `NotSupportedException` to typed failures (never swallows `OutOfMemoryException`); signer maps `XmlPayloadSecurityException`/`XmlException` to `CryptographicException` | `Verifier_MalformedInputs_NeverThrowAndReturnTypedFailure`, `Signer_RejectsOversizedDeeplyNestedDoctypeAndComments_WithCryptographicExceptionAndNoNetwork` + Part A2 Mutation Proof (iv) |
 | **DoS via huge XML payloads or deep nesting** | Pre-parse `MaxXmlBytes = 2_097_152` (`xml.too_large`), `MaxCharactersInDocument = 2_097_152`, `MaxXmlElementDepth = 64` (`xml.depth_exceeded`), `Lines <= 500`, `VatSummaries <= 50` across validator, verifier, serializer, and signer | `ValidatorAndDeserialize_RejectOversizedAndDeeplyNested_AndAcceptDocumentAtCap`, `Verifier_RejectsOversizedAndDeeplyNested_AndAcceptsSignedDocumentAtCap`, `SerializerAndValidator_TextAtExactFieldLimitsPasses_AndAboveLimitFails`, `Signer_RejectsOversizedDeeplyNestedDoctypeAndComments_WithCryptographicExceptionAndNoNetwork` + Part A3 Mutation Proof (iii) |
+| **Abuse of `/sign` for resource exhaustion** | Authentication + `invoice:issue` role policy; only `Issued` invoices can be signed once (`409 invoice.not_issued` under row lock/status check before any key fetch/use); no rate limiting added in Phase 6 (revisit in Phase 8) | `SignAndDownload_NegativeMatrix_EnforcesAuthRolesStatesBodyValidationAndTenantIsolation`, `ConcurrentPostSign_EightParallelCallsOnSameIssuedInvoice_ExactlyOneSucceedsAndSevenReturn409`, `ProductionHost_AllEndpointsOutsideAllowList_HaveExplicitAuthorizationPolicy`, `DevelopmentHost_AllInvoiceAuditAndAuthMeEndpoints_HaveExplicitAuthorizationPolicy` + Part B Mutation Proof (i) |
+| **Content sniffing/caching of downloaded signed XML** | `X-Content-Type-Options: nosniff`, `Cache-Control: no-store`, `Content-Disposition: attachment; filename="<invoiceNumber>.xml"` (`^[A-Z0-9-]+$` guard), explicit `Content-Type: application/xml; charset=utf-8`, and `X-Document-Profile: placeholder-v0; interim-xmldsig` | `FullFlowOverHttp_CreateIssueSignGetAndDownload_VerifiesSignatureAndMatchesDbBytes`, `DownloadSignedDocument_ForSignedSubmittedRegisteredAndRejected_ReturnsOwnStoredBytes` + Part B Mutation Proof (iii) |
 
 ## Deferred Items
-- **HTTP signing endpoint & OpenAPI mapping:** Phase 6 Part B (`POST /api/v1/invoices/{id}/sign`, ProblemDetails mappings for `invoice.not_issued`, `signing.key_unavailable`, `signing.failed`, `invoice.integrity_check_failed`).
-- **Submission & TTN countersignature:** Phase 7 (`Submitted -> Registered | Rejected`, TTN unique reference & countersignature persistence).
+- **Submission & TTN countersignature:** Phase 7 (`Submitted -> Registered | Rejected`, TTN unique reference & countersignature persistence, and future countersigned-document download endpoint).
 - **Hardware tokens, HSMs, and remote signing for ANCE/TunTrust certificates:** `OPEN question 21`.
 - **Official TEIF XSD, TTN gateway contract, and XAdES profile:** `OPEN questions 1–3`.

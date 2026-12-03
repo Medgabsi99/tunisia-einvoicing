@@ -19,6 +19,8 @@ internal sealed record ApiEndpointOpenApiMetadata(
     bool RequestBodyOptional = false,
     int SuccessStatusCode = 200,
     Type? SuccessResponseType = null,
+    string SuccessContentType = "application/json",
+    bool SuccessIsBinaryOrTextPayload = false,
     int[]? AdditionalSuccessStatusCodes = null,
     string[]? RequestHeaders = null,
     bool RequireIfMatch = false,
@@ -70,6 +72,7 @@ internal static class ApiOpenApiConfiguration
             typeof(UpsertTenantProfileHttpRequest),
             typeof(InvoiceDetailResponse),
             typeof(InvoiceSummaryResponse),
+            typeof(SignInvoiceResponse),
             typeof(PagedResponse<InvoiceSummaryResponse>),
             typeof(PagedResponse<AuditLogItemResponse>),
             typeof(TenantProfileResponse),
@@ -169,9 +172,23 @@ internal static class ApiOpenApiConfiguration
             {
                 response.Content = new Dictionary<string, OpenApiMediaType>
                 {
-                    ["application/json"] = new OpenApiMediaType
+                    [spec.SuccessContentType] = new OpenApiMediaType
                     {
                         Schema = successSchema
+                    }
+                };
+            }
+            else if (spec.SuccessIsBinaryOrTextPayload)
+            {
+                response.Content = new Dictionary<string, OpenApiMediaType>
+                {
+                    [spec.SuccessContentType] = new OpenApiMediaType
+                    {
+                        Schema = new OpenApiSchema
+                        {
+                            Type = JsonSchemaType.String,
+                            Description = "Stored UTF-8 placeholder XML bytes with an interim enveloped XMLDSig signature (NOT TEIF-compliant, NOT XAdES, NOT qualified, and NOT TTN-accepted)."
+                        }
                     }
                 };
             }
@@ -298,6 +315,26 @@ internal static class ApiOpenApiConfiguration
             "Retry-After" => new OpenApiHeader
             {
                 Description = "Seconds to wait before retrying when an in-flight request holds the same Idempotency-Key lock (emits '1').",
+                Schema = new OpenApiSchema { Type = JsonSchemaType.String }
+            },
+            "Content-Disposition" => new OpenApiHeader
+            {
+                Description = "Attachment filename derived from the allocated invoice number ('attachment; filename=\"<invoiceNumber>.xml\"').",
+                Schema = new OpenApiSchema { Type = JsonSchemaType.String }
+            },
+            "Cache-Control" => new OpenApiHeader
+            {
+                Description = "Cache control directive ('no-store') prohibiting caching of downloaded signed XML documents.",
+                Schema = new OpenApiSchema { Type = JsonSchemaType.String }
+            },
+            "X-Content-Type-Options" => new OpenApiHeader
+            {
+                Description = "Fixed 'nosniff' header preventing browser MIME type sniffing.",
+                Schema = new OpenApiSchema { Type = JsonSchemaType.String }
+            },
+            "X-Document-Profile" => new OpenApiHeader
+            {
+                Description = "Profile label ('placeholder-v0; interim-xmldsig') explicitly denoting placeholder XML that is NOT TEIF-compliant, NOT XAdES, NOT qualified, and NOT TTN-accepted.",
                 Schema = new OpenApiSchema { Type = JsonSchemaType.String }
             },
             _ => new OpenApiHeader
