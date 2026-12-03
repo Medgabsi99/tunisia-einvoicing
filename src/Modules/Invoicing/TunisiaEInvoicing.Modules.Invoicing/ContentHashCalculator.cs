@@ -16,14 +16,23 @@ internal static class ContentHashCalculator
     public const string FormatVersion = "V1";
     public const string FormatVersionWithSupplierIdentity = "V2";
 
+    public static string GetFormatVersion(Invoice invoice)
+    {
+        ArgumentNullException.ThrowIfNull(invoice);
+        return invoice.SupplierLegalName is not null || invoice.SupplierAddress is not null
+            ? FormatVersionWithSupplierIdentity
+            : FormatVersion;
+    }
+
     public static string SerializeCanonicalString(Invoice invoice)
     {
         ArgumentNullException.ThrowIfNull(invoice);
 
-        var includeSupplierDetails = invoice.SupplierLegalName is not null || invoice.SupplierAddress is not null;
+        var formatVersion = GetFormatVersion(invoice);
+        var includeSupplierDetails = string.Equals(formatVersion, FormatVersionWithSupplierIdentity, StringComparison.Ordinal);
 
         var sb = new StringBuilder();
-        sb.Append(includeSupplierDetails ? FormatVersionWithSupplierIdentity : FormatVersion).Append('\n');
+        sb.Append(formatVersion).Append('\n');
         AppendLengthPrefixed(sb, invoice.TenantId.Value.ToString("D"));
         AppendLengthPrefixed(sb, invoice.Number?.Value);
         AppendLengthPrefixed(sb, invoice.Kind.ToString());

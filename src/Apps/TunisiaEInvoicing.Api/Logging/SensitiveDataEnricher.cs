@@ -39,6 +39,10 @@ public sealed class SensitiveDataEnricher : ILogEventEnricher
         "Authorization",
         "AuthorizationHeader",
         "CertPassword",
+        "PfxPassword",
+        "PfxPath",
+        "Certificate",
+        "RawData",
         "MatriculeFiscalSecret"
     };
 

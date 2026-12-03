@@ -293,6 +293,35 @@ public sealed class ModuleBoundaryTests
     }
 
     [Fact]
+    public void Rule4_And_Rule5_SignInvoiceService_IsInternalAndDoesNotBypassQueryFilters()
+    {
+        var signServiceType = InvoicingAssembly.GetType(
+            "TunisiaEInvoicing.Modules.Invoicing.Persistence.SignInvoiceService",
+            throwOnError: true)!;
+
+        Assert.True(signServiceType.IsNotPublic, "SignInvoiceService must remain internal (Rule 4).");
+
+        var typesToInspect = new List<Type> { signServiceType };
+        typesToInspect.AddRange(signServiceType.GetNestedTypes(BindingFlags.Public | BindingFlags.NonPublic));
+
+        foreach (var type in typesToInspect)
+        {
+            foreach (var method in type.GetMethods(BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance | BindingFlags.Static | BindingFlags.DeclaredOnly))
+            {
+                var il = method.GetMethodBody()?.GetILAsByteArray();
+                if (il is null)
+                {
+                    continue;
+                }
+
+                Assert.False(
+                    CallsMethodNamed(il, method.Module, "IgnoreQueryFilters"),
+                    $"SignInvoiceService.{method.Name} must not call IgnoreQueryFilters (Rule 5).");
+            }
+        }
+    }
+
+    [Fact]
     public void Rule7_TestHostFactories_MustDisableCleanupWorkerThroughSharedFactories()
     {
         var repoRoot = LocateSolutionRoot();

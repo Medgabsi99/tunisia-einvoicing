@@ -1,7 +1,7 @@
 # ADR 0003: What happens inside the Issue transaction, and where signing lives
 
 ## Status
-Accepted (new, 2026-11-23); amended 2026-11-25 (failure contract of IssueInvoiceService). Supersedes the ambiguity in ADR 0001 between "Issued" and "cryptographically immutable".
+Accepted (new, 2026-11-23); amended 2026-11-25 (failure contract of IssueInvoiceService); amended 2026-12-03 (Phase 6 Part A `ISignInvoiceService` boundary and failure contract). Supersedes the ambiguity in ADR 0001 between "Issued" and "cryptographically immutable".
 
 ## Context
 The lifecycle is `Draft → Issued → Signed → Submitted → Registered | Rejected` (A09). Two questions were left open:
@@ -20,9 +20,9 @@ Signing may use a hardware token or remote service that is slow or unavailable (
 4. Set state `Issued`; persist the hash; append the audit event.
 5. Insert the outbox message `InvoiceIssued`.
 
-**Outside it (the worker, retriable):**
+**Outside it (retriable — `ISignInvoiceService` / worker):**
 
-6. Map → serialize → validate → **sign** → persist the signed bytes once.
+6. Map → serialize → validate → **sign** → persist the signed bytes once (`ISignInvoiceService.SignAsync`, implemented synchronously in Phase 6 Part A for on-demand API invocation in Part B and/or future worker execution, strictly outside the Issue transaction).
 7. Submit to TTN (idempotency key = invoice id) → on success persist the TTN-countersigned bytes, TTN reference and seal payload → state `Registered`.
 
 **What "immutable" means.** After `Issued`, the business content cannot change; this is enforced by the aggregate (no mutators), a database trigger or constraint rejecting updates to sealed columns, and verified by the content hash. The sealed set is the business content only. Lifecycle state, signed bytes, TTN-countersigned bytes, TTN reference and seal payload are **not** sealed: they are written later by the worker, each at most once, so the database guard must exclude them. It is a *business* seal, not a cryptographic signature; the cryptographic signatures are the issuer's (step 6) and TTN's.
@@ -53,6 +53,19 @@ The issuance transaction explicitly distinguishes clean business failure results
    - **Domain validation failures**: Missing supplier matricule fiscal, invalid customer details, line taxes inconsistent, or 999,999 annual numbering sequence overflow (`InvoiceValidationException`, `NumberSequenceOverflowException`).
    - **Infrastructure / persistence failures**: Failure in writing append-only audit entry, failure in saving outbox message, or PostgreSQL trigger constraint rejection (`InvalidOperationException` / `PostgresException`).
    In all exceptional scenarios, the transaction is rolled back via `RollbackAsync(CancellationToken.None)` to undo any state mutations and leave sequence counters untouched before rethrowing.
+
+### Failure Contract of SignInvoiceService (Phase 6 Part A)
+
+Unlike `IssueInvoiceService` (which returns `IssueInvoiceResult(false, ...)` for missing/non-draft/concurrency cases), `ISignInvoiceService.SignAsync` returns `SignInvoiceResult` on success and throws typed contract exceptions (`InvoicingExceptions` / `SigningKeyUnavailableException`) across all failure paths while preserving ADR 0003's core invariants (outside the Issue transaction, atomic write-once persistence, retriable `Issued` state on failure):
+
+1. **Precondition Rejections (Rollback, Throw, No Failure Audit):**
+   - `InvoiceNotFoundException` (`invoice.not_found`): Invoice does not exist or belongs to a different tenant (`_tenantContext.CurrentTenantId` only).
+   - `InvoiceNotIssuedException` (`invoice.not_issued`): Invoice is in `Draft`, `Signed`, `Submitted`, `Registered`, or `Rejected` (including concurrent duplicate calls losing the `FOR UPDATE` race).
+2. **Signing Failures (Rollback Main Tx, Record `InvoiceSigningFailed` in Separate Short Tx, Rethrow):**
+   - `InvoiceIntegrityException` (`invoice.integrity_check_failed`): Recomputed `ContentHash` (`V1`/`V2`) mismatches or required issued totals/number are corrupt.
+   - `SigningKeyUnavailableException` (`signing.key_unavailable`): No valid certificate/private key is available for the current tenant.
+   - `SigningFailedException` (`signing.failed`, generic message without key/path/XML details): XSD validation, cryptographic signing, self-verification, or transaction commit fails.
+   After rolling back the primary `IUnitOfWork` transaction (leaving `Issued` and `signed_document_bytes = NULL` intact for retry), `SignInvoiceService` opens an isolated short transaction via `IServiceScopeFactory` to append an `InvoiceSigningFailed` audit entry containing the stable error code only; if that secondary audit write fails, it logs safe diagnostics and rethrows the original signing exception.
 
 ## Consequences
 

@@ -422,6 +422,8 @@ internal sealed class Invoice
         _domainEvents.Add(new InvoiceRejected(Id, reason, at));
     }
 
+    internal string GetContentHashFormatVersion() => ContentHashCalculator.GetFormatVersion(this);
+
     public bool VerifyContentHash()
     {
         if (string.IsNullOrEmpty(ContentHash))

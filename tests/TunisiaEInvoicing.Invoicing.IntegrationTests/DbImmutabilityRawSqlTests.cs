@@ -442,6 +442,16 @@ INSERT INTO invoicing.invoices (
             var ex = await Assert.ThrowsAsync<PostgresException>(() => cmd.ExecuteNonQueryAsync());
             Assert.Contains("Cannot overwrite signed_document_bytes", ex.Message);
         }
+
+        // Attempt to clear signed_document_bytes to NULL after signing must also be rejected
+        await using (var cmd = conn.CreateCommand())
+        {
+            cmd.CommandText = @"UPDATE invoicing.invoices SET signed_document_bytes = NULL WHERE id = @id;";
+            cmd.Parameters.AddWithValue("@id", invoiceId);
+
+            var ex = await Assert.ThrowsAsync<PostgresException>(() => cmd.ExecuteNonQueryAsync());
+            Assert.Contains("Cannot overwrite signed_document_bytes", ex.Message);
+        }
     }
 
     [Fact]

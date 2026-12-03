@@ -22,6 +22,8 @@
     <ProjectReference Include="..\..\src\Modules\Invoicing\TunisiaEInvoicing.Modules.Invoicing.Contracts\TunisiaEInvoicing.Modules.Invoicing.Contracts.csproj" />
     <ProjectReference Include="..\..\src\Modules\Taxation\TunisiaEInvoicing.Modules.Taxation\TunisiaEInvoicing.Modules.Taxation.csproj" />
     <ProjectReference Include="..\..\src\Modules\Taxation\TunisiaEInvoicing.Modules.Taxation.Contracts\TunisiaEInvoicing.Modules.Taxation.Contracts.csproj" />
+    <ProjectReference Include="..\..\src\Modules\Compliance.Teif\TunisiaEInvoicing.Modules.Compliance.Teif\TunisiaEInvoicing.Modules.Compliance.Teif.csproj" />
+    <ProjectReference Include="..\..\src\Modules\Compliance.Teif\TunisiaEInvoicing.Modules.Compliance.Teif.Contracts\TunisiaEInvoicing.Modules.Compliance.Teif.Contracts.csproj" />
     <ProjectReference Include="..\..\src\Modules\Audit\TunisiaEInvoicing.Modules.Audit\TunisiaEInvoicing.Modules.Audit.csproj" />
     <ProjectReference Include="..\..\src\Modules\Audit\TunisiaEInvoicing.Modules.Audit.Contracts\TunisiaEInvoicing.Modules.Audit.Contracts.csproj" />
   </ItemGroup>

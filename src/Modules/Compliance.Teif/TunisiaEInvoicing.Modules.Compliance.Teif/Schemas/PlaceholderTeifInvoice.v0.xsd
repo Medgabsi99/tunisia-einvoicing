@@ -1,0 +1,192 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  PLACEHOLDER SCHEMA ONLY (urn:example:einvoicing:placeholder:v0).
+  This schema is NOT derived from TTN's official TEIF XSD (OPEN question 1) and must NEVER be described
+  as TEIF-compliant. It exists solely to enforce deterministic structure on placeholder documents until
+  official TTN specifications are obtained (ADR 0002).
+-->
+<xs:schema xmlns:xs="http://www.w3.org/2001/XMLSchema"
+           targetNamespace="urn:example:einvoicing:placeholder:v0"
+           xmlns:tns="urn:example:einvoicing:placeholder:v0"
+           elementFormDefault="qualified"
+           attributeFormDefault="unqualified">
+
+  <xs:simpleType name="DocumentNumberType">
+    <xs:restriction base="xs:string">
+      <xs:pattern value="(FAC|AV)-[0-9]{4}-[0-9]{6}" />
+    </xs:restriction>
+  </xs:simpleType>
+
+  <xs:simpleType name="OriginalInvoiceNumberType">
+    <xs:restriction base="xs:string">
+      <xs:pattern value="FAC-[0-9]{4}-[0-9]{6}" />
+    </xs:restriction>
+  </xs:simpleType>
+
+  <xs:simpleType name="DocumentKindType">
+    <xs:restriction base="xs:string">
+      <xs:enumeration value="Invoice" />
+      <xs:enumeration value="CreditNote" />
+    </xs:restriction>
+  </xs:simpleType>
+
+  <xs:simpleType name="IsoDateOnlyType">
+    <xs:restriction base="xs:string">
+      <xs:pattern value="[0-9]{4}-(0[1-9]|1[0-2])-(0[1-9]|[12][0-9]|3[01])" />
+    </xs:restriction>
+  </xs:simpleType>
+
+  <xs:simpleType name="CurrencyTndType">
+    <xs:restriction base="xs:string">
+      <xs:enumeration value="TND" />
+    </xs:restriction>
+  </xs:simpleType>
+
+  <xs:simpleType name="MatriculeFiscalType">
+    <xs:restriction base="xs:string">
+      <xs:minLength value="1" />
+      <xs:maxLength value="20" />
+    </xs:restriction>
+  </xs:simpleType>
+
+  <xs:simpleType name="NameMax200Type">
+    <xs:restriction base="xs:string">
+      <xs:minLength value="1" />
+      <xs:maxLength value="200" />
+    </xs:restriction>
+  </xs:simpleType>
+
+  <xs:simpleType name="AddressMax250Type">
+    <xs:restriction base="xs:string">
+      <xs:minLength value="1" />
+      <xs:maxLength value="250" />
+    </xs:restriction>
+  </xs:simpleType>
+
+  <xs:simpleType name="AddressMax300Type">
+    <xs:restriction base="xs:string">
+      <xs:minLength value="1" />
+      <xs:maxLength value="300" />
+    </xs:restriction>
+  </xs:simpleType>
+
+  <xs:simpleType name="DescriptionMax500Type">
+    <xs:restriction base="xs:string">
+      <xs:minLength value="1" />
+      <xs:maxLength value="500" />
+    </xs:restriction>
+  </xs:simpleType>
+
+  <xs:simpleType name="NonNegativeAmount3Type">
+    <xs:restriction base="xs:string">
+      <xs:pattern value="[0-9]+\.[0-9]{3}" />
+    </xs:restriction>
+  </xs:simpleType>
+
+  <xs:simpleType name="PositiveAmount3Type">
+    <xs:restriction base="xs:string">
+      <xs:pattern value="([0-9]*[1-9][0-9]*\.[0-9]{3})|([0-9]+\.(00[1-9]|0[1-9][0-9]|[1-9][0-9]{2}))" />
+    </xs:restriction>
+  </xs:simpleType>
+
+  <xs:simpleType name="Sha256HexType">
+    <xs:restriction base="xs:string">
+      <xs:pattern value="[0-9a-f]{64}" />
+    </xs:restriction>
+  </xs:simpleType>
+
+  <xs:simpleType name="ContentHashFormatVersionType">
+    <xs:restriction base="xs:string">
+      <xs:enumeration value="V1" />
+      <xs:enumeration value="V2" />
+    </xs:restriction>
+  </xs:simpleType>
+
+  <xs:complexType name="DocumentHeaderType">
+    <xs:sequence>
+      <xs:element name="number" type="tns:DocumentNumberType" />
+      <xs:element name="kind" type="tns:DocumentKindType" />
+      <xs:element name="issueDate" type="tns:IsoDateOnlyType" />
+      <xs:element name="originalInvoiceNumber" type="tns:OriginalInvoiceNumberType" minOccurs="0" />
+      <xs:element name="currency" type="tns:CurrencyTndType" />
+    </xs:sequence>
+  </xs:complexType>
+
+  <xs:complexType name="SupplierType">
+    <xs:sequence>
+      <xs:element name="matriculeFiscal" type="tns:MatriculeFiscalType" />
+      <xs:element name="legalName" type="tns:NameMax200Type" minOccurs="0" />
+      <xs:element name="address" type="tns:AddressMax300Type" minOccurs="0" />
+    </xs:sequence>
+  </xs:complexType>
+
+  <xs:complexType name="CustomerType">
+    <xs:sequence>
+      <xs:element name="name" type="tns:NameMax200Type" />
+      <xs:element name="address" type="tns:AddressMax250Type" />
+      <xs:element name="matriculeFiscal" type="tns:MatriculeFiscalType" minOccurs="0" />
+    </xs:sequence>
+  </xs:complexType>
+
+  <xs:complexType name="LineType">
+    <xs:sequence>
+      <xs:element name="description" type="tns:DescriptionMax500Type" />
+      <xs:element name="quantity" type="tns:PositiveAmount3Type" />
+      <xs:element name="unitPriceExclTax" type="tns:NonNegativeAmount3Type" />
+      <xs:element name="vatRate" type="tns:NonNegativeAmount3Type" />
+      <xs:element name="netAmount" type="tns:NonNegativeAmount3Type" />
+      <xs:element name="vatAmount" type="tns:NonNegativeAmount3Type" />
+    </xs:sequence>
+  </xs:complexType>
+
+  <xs:complexType name="LinesType">
+    <xs:sequence>
+      <xs:element name="line" type="tns:LineType" minOccurs="1" maxOccurs="500" />
+    </xs:sequence>
+  </xs:complexType>
+
+  <xs:complexType name="VatSummaryType">
+    <xs:sequence>
+      <xs:element name="vatRate" type="tns:NonNegativeAmount3Type" />
+      <xs:element name="taxableAmount" type="tns:NonNegativeAmount3Type" />
+      <xs:element name="vatAmount" type="tns:NonNegativeAmount3Type" />
+    </xs:sequence>
+  </xs:complexType>
+
+  <xs:complexType name="VatSummariesType">
+    <xs:sequence>
+      <xs:element name="vatSummary" type="tns:VatSummaryType" minOccurs="1" maxOccurs="50" />
+    </xs:sequence>
+  </xs:complexType>
+
+  <xs:complexType name="TotalsType">
+    <xs:sequence>
+      <xs:element name="totalExclTax" type="tns:NonNegativeAmount3Type" />
+      <xs:element name="totalVat" type="tns:NonNegativeAmount3Type" />
+      <xs:element name="fiscalStamp" type="tns:NonNegativeAmount3Type" />
+      <xs:element name="totalPayable" type="tns:NonNegativeAmount3Type" />
+    </xs:sequence>
+  </xs:complexType>
+
+  <xs:complexType name="IntegrityType">
+    <xs:sequence>
+      <xs:element name="contentHash" type="tns:Sha256HexType" />
+      <xs:element name="contentHashFormatVersion" type="tns:ContentHashFormatVersionType" />
+    </xs:sequence>
+  </xs:complexType>
+
+  <xs:element name="PlaceholderTeifInvoice">
+    <xs:complexType>
+      <xs:sequence>
+        <xs:element name="documentHeader" type="tns:DocumentHeaderType" />
+        <xs:element name="supplier" type="tns:SupplierType" />
+        <xs:element name="customer" type="tns:CustomerType" />
+        <xs:element name="lines" type="tns:LinesType" />
+        <xs:element name="vatSummaries" type="tns:VatSummariesType" />
+        <xs:element name="totals" type="tns:TotalsType" />
+        <xs:element name="integrity" type="tns:IntegrityType" />
+        <xs:any namespace="http://www.w3.org/2000/09/xmldsig#" minOccurs="0" maxOccurs="1" processContents="skip" />
+      </xs:sequence>
+    </xs:complexType>
+  </xs:element>
+</xs:schema>

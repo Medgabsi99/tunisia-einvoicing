@@ -5,6 +5,18 @@
   </PropertyGroup>
 
   <ItemGroup>
+    <InternalsVisibleTo Include="TunisiaEInvoicing.Compliance.Teif.UnitTests" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <PackageReference Include="System.Security.Cryptography.Xml" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <EmbeddedResource Include="Schemas\PlaceholderTeifInvoice.v0.xsd" />
+  </ItemGroup>
+
+  <ItemGroup>
     <ProjectReference Include="..\TunisiaEInvoicing.Modules.Compliance.Teif.Contracts\TunisiaEInvoicing.Modules.Compliance.Teif.Contracts.csproj" />
     <ProjectReference Include="..\..\..\Common\TunisiaEInvoicing.Infrastructure.Shared\TunisiaEInvoicing.Infrastructure.Shared.csproj" />
   </ItemGroup>

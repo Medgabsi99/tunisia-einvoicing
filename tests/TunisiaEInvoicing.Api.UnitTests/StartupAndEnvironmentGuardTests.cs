@@ -181,4 +181,110 @@ public sealed class StartupAndEnvironmentGuardTests
         Assert.Null(options.TokenValidationParameters.LifetimeValidator);
         Assert.True(options.TimeProvider is null || ReferenceEquals(options.TimeProvider, TimeProvider.System));
     }
+
+    [Fact]
+    public void ProductionHost_DoesNotResolveDevelopmentSelfSignedKeyProvider_AndFailsClosedOnMissingPfx()
+    {
+        using var rsa = RSA.Create(2048);
+        var privateKeyPem = rsa.ExportRSAPrivateKeyPem();
+
+        using var factory = ApiUnitTestFactory.Create(builder =>
+        {
+            builder.UseEnvironment("Production");
+            builder.UseSetting("Identity:Jwt:PrivateKeyPem", privateKeyPem);
+        });
+
+        var providers = factory.Services
+            .GetServices<TunisiaEInvoicing.Modules.Compliance.Teif.Contracts.ISigningKeyProvider>()
+            .ToList();
+
+        Assert.Single(providers);
+        Assert.Equal("ConfiguredPfxKeyProvider", providers[0].GetType().Name);
+        Assert.DoesNotContain(providers, p => p.GetType().Name.Contains("DevelopmentSelfSigned", StringComparison.Ordinal));
+
+        var ex = Assert.Throws<TunisiaEInvoicing.Modules.Compliance.Teif.Contracts.SigningKeyUnavailableException>(
+            () => providers[0].GetSigningKey(Guid.NewGuid()));
+        Assert.Equal("signing.key_unavailable", ex.Code);
+    }
+
+    [Theory]
+    [InlineData("Development")]
+    [InlineData("Testing")]
+    public void DevelopmentOrTestingHost_ResolvesDevelopmentSelfSignedKeyProvider(string envName)
+    {
+        using var factory = ApiUnitTestFactory.Create(builder =>
+        {
+            builder.UseEnvironment(envName);
+            builder.UseSetting("Identity:Jwt:PrivateKeyPem", string.Empty);
+        });
+
+        var provider = factory.Services.GetRequiredService<TunisiaEInvoicing.Modules.Compliance.Teif.Contracts.ISigningKeyProvider>();
+        Assert.Equal("DevelopmentSelfSignedKeyProvider", provider.GetType().Name);
+    }
+
+    [Fact]
+    public void AppsettingsFiles_MustNotContainPassword_PfxPassword_OrPrivateKeySettings()
+    {
+        var dir = new DirectoryInfo(AppContext.BaseDirectory);
+        while (dir is not null && !File.Exists(Path.Combine(dir.FullName, "TunisiaEInvoicing.sln")))
+        {
+            dir = dir.Parent;
+        }
+
+        Assert.NotNull(dir);
+        var srcRoot = Path.Combine(dir!.FullName, "src");
+        var appsettingsFiles = Directory.GetFiles(srcRoot, "appsettings*.json", SearchOption.AllDirectories)
+            .Where(p => !p.Contains($"{Path.DirectorySeparatorChar}obj{Path.DirectorySeparatorChar}", StringComparison.OrdinalIgnoreCase)
+                     && !p.Contains($"{Path.DirectorySeparatorChar}bin{Path.DirectorySeparatorChar}", StringComparison.OrdinalIgnoreCase))
+            .ToList();
+
+        Assert.NotEmpty(appsettingsFiles);
+
+        var violations = new List<string>();
+        foreach (var file in appsettingsFiles)
+        {
+            var json = File.ReadAllText(file);
+            violations.AddRange(FindForbiddenSecretJsonKeys(Path.GetRelativePath(dir.FullName, file), json));
+        }
+
+        Assert.Empty(violations);
+
+        // Non-vacuity proof: scanner catches forbidden key names
+        var badSample = """{"Signing":{"Keys":{"1111":{"PfxPassword":"secret","Password":"x","PrivateKey":"k"}}}}""";
+        Assert.Equal(3, FindForbiddenSecretJsonKeys("sample.json", badSample).Count);
+    }
+
+    private static List<string> FindForbiddenSecretJsonKeys(string fileLabel, string jsonText)
+    {
+        var violations = new List<string>();
+        using var doc = System.Text.Json.JsonDocument.Parse(jsonText);
+
+        void Walk(System.Text.Json.JsonElement el, string path)
+        {
+            if (el.ValueKind == System.Text.Json.JsonValueKind.Object)
+            {
+                foreach (var prop in el.EnumerateObject())
+                {
+                    var childPath = string.IsNullOrEmpty(path) ? prop.Name : $"{path}:{prop.Name}";
+                    if (prop.Name.Contains("Password", StringComparison.OrdinalIgnoreCase) ||
+                        prop.Name.Contains("PrivateKey", StringComparison.OrdinalIgnoreCase))
+                    {
+                        violations.Add($"{fileLabel}: forbidden secret-like configuration key '{childPath}'.");
+                    }
+
+                    Walk(prop.Value, childPath);
+                }
+            }
+            else if (el.ValueKind == System.Text.Json.JsonValueKind.Array)
+            {
+                for (var i = 0; i < el.GetArrayLength(); i++)
+                {
+                    Walk(el[i], $"{path}[{i}]");
+                }
+            }
+        }
+
+        Walk(doc.RootElement, string.Empty);
+        return violations;
+    }
 }

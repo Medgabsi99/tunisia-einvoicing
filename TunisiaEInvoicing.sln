@@ -69,6 +69,8 @@ Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "TunisiaEInvoicing.Identity.
 EndProject
 Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "TunisiaEInvoicing.Api.IntegrationTests", "tests\TunisiaEInvoicing.Api.IntegrationTests\TunisiaEInvoicing.Api.IntegrationTests.csproj", "{2452A96D-82DB-4F13-BD1C-6BEDB381C867}"
 EndProject
+Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "TunisiaEInvoicing.Compliance.Teif.UnitTests", "tests\TunisiaEInvoicing.Compliance.Teif.UnitTests\TunisiaEInvoicing.Compliance.Teif.UnitTests.csproj", "{6777D845-64BA-4A9D-B951-C157AA67BAA7}"
+EndProject
 Global
 	GlobalSection(SolutionConfigurationPlatforms) = preSolution
 		Debug|Any CPU = Debug|Any CPU
@@ -343,6 +345,18 @@ Global
 		{2452A96D-82DB-4F13-BD1C-6BEDB381C867}.Release|x64.Build.0 = Release|Any CPU
 		{2452A96D-82DB-4F13-BD1C-6BEDB381C867}.Release|x86.ActiveCfg = Release|Any CPU
 		{2452A96D-82DB-4F13-BD1C-6BEDB381C867}.Release|x86.Build.0 = Release|Any CPU
+		{6777D845-64BA-4A9D-B951-C157AA67BAA7}.Debug|Any CPU.ActiveCfg = Debug|Any CPU
+		{6777D845-64BA-4A9D-B951-C157AA67BAA7}.Debug|Any CPU.Build.0 = Debug|Any CPU
+		{6777D845-64BA-4A9D-B951-C157AA67BAA7}.Debug|x64.ActiveCfg = Debug|Any CPU
+		{6777D845-64BA-4A9D-B951-C157AA67BAA7}.Debug|x64.Build.0 = Debug|Any CPU
+		{6777D845-64BA-4A9D-B951-C157AA67BAA7}.Debug|x86.ActiveCfg = Debug|Any CPU
+		{6777D845-64BA-4A9D-B951-C157AA67BAA7}.Debug|x86.Build.0 = Debug|Any CPU
+		{6777D845-64BA-4A9D-B951-C157AA67BAA7}.Release|Any CPU.ActiveCfg = Release|Any CPU
+		{6777D845-64BA-4A9D-B951-C157AA67BAA7}.Release|Any CPU.Build.0 = Release|Any CPU
+		{6777D845-64BA-4A9D-B951-C157AA67BAA7}.Release|x64.ActiveCfg = Release|Any CPU
+		{6777D845-64BA-4A9D-B951-C157AA67BAA7}.Release|x64.Build.0 = Release|Any CPU
+		{6777D845-64BA-4A9D-B951-C157AA67BAA7}.Release|x86.ActiveCfg = Release|Any CPU
+		{6777D845-64BA-4A9D-B951-C157AA67BAA7}.Release|x86.Build.0 = Release|Any CPU
 	EndGlobalSection
 	GlobalSection(SolutionProperties) = preSolution
 		HideSolutionNode = FALSE
@@ -379,5 +393,6 @@ Global
 		{1B82FAE5-943C-4A17-8593-C2B0A2F3D168} = {0AB3BF05-4346-4AA6-1389-037BE0695223}
 		{3A317004-4182-4977-802A-76D65E1FCBA4} = {0AB3BF05-4346-4AA6-1389-037BE0695223}
 		{2452A96D-82DB-4F13-BD1C-6BEDB381C867} = {0AB3BF05-4346-4AA6-1389-037BE0695223}
+		{6777D845-64BA-4A9D-B951-C157AA67BAA7} = {0AB3BF05-4346-4AA6-1389-037BE0695223}
 	EndGlobalSection
 EndGlobal

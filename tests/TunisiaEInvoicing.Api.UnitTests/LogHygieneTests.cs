@@ -271,6 +271,145 @@ public sealed class LogHygieneTests
                  && e.RenderMessage(CultureInfo.InvariantCulture).Contains("/api/v1/audit", StringComparison.Ordinal));
     }
 
+    [Fact]
+    public void SigningWorkflow_WithPfxPasswordAndSensitiveMarkers_DoesNotLeakSecretOrXmlOrPiiToLogs()
+    {
+        var sink = new InMemoryLogSink();
+        var tenantId = Guid.NewGuid();
+        const string markerPassword = "SecretPfxPassword!LogHygiene#2026";
+        const string markerCustomer = "MARKER-SIGN-LOG-CUST-7711";
+        const string markerSupplier = "MARKER-SIGN-LOG-SUPP-8822";
+        const string markerLineDesc = "MARKER-SIGN-LOG-LINE-9933";
+        const string markerCustomerMf = "7654321/B/B/M/000";
+        const string markerSupplierMf = "1234567/A/A/M/000";
+
+        var tempDir = Path.Combine(Path.GetTempPath(), $"sign-log-hygiene-{Guid.NewGuid():N}");
+        Directory.CreateDirectory(tempDir);
+        var pfxPath = Path.Combine(tempDir, "marker-secret-cert-path-4455.pfx");
+
+        try
+        {
+            using var rsa = System.Security.Cryptography.RSA.Create(2048);
+            var req = new System.Security.Cryptography.X509Certificates.CertificateRequest(
+                $"CN={markerSupplier}",
+                rsa,
+                System.Security.Cryptography.HashAlgorithmName.SHA256,
+                System.Security.Cryptography.RSASignaturePadding.Pkcs1);
+            req.CertificateExtensions.Add(new System.Security.Cryptography.X509Certificates.X509KeyUsageExtension(
+                System.Security.Cryptography.X509Certificates.X509KeyUsageFlags.DigitalSignature,
+                critical: true));
+            var now = DateTimeOffset.UtcNow;
+            using var created = req.CreateSelfSigned(now.AddHours(-1), now.AddDays(30));
+            File.WriteAllBytes(pfxPath, created.Export(System.Security.Cryptography.X509Certificates.X509ContentType.Pfx, markerPassword));
+
+            var envVarName = $"TEST_PFX_PW_{Guid.NewGuid():N}";
+            Environment.SetEnvironmentVariable(envVarName, markerPassword);
+
+            try
+            {
+                using var factory = ApiUnitTestFactory.Create(builder =>
+                {
+                    builder.UseEnvironment("Production");
+                    using var jwtRsa = System.Security.Cryptography.RSA.Create(2048);
+                    builder.UseSetting("Identity:Jwt:PrivateKeyPem", jwtRsa.ExportRSAPrivateKeyPem());
+                    builder.UseSetting($"Signing:Keys:{tenantId:D}:PfxPath", pfxPath);
+                    builder.UseSetting($"Signing:Keys:{tenantId:D}:PfxPasswordEnvironmentVariable", envVarName);
+                    builder.UseSetting($"Signing:Keys:{tenantId:D}:SignerKind", "Issuer");
+                    builder.ConfigureServices(services =>
+                    {
+                        services.AddSingleton<ILogEventSink>(sink);
+                    });
+                });
+
+                using var scope = factory.Services.CreateScope();
+                var keyProvider = scope.ServiceProvider.GetRequiredService<TunisiaEInvoicing.Modules.Compliance.Teif.Contracts.ISigningKeyProvider>();
+                var serializer = scope.ServiceProvider.GetRequiredService<TunisiaEInvoicing.Modules.Compliance.Teif.Contracts.ITeifXmlSerializer>();
+                var validator = scope.ServiceProvider.GetRequiredService<TunisiaEInvoicing.Modules.Compliance.Teif.Contracts.ITeifSchemaValidator>();
+                var signer = scope.ServiceProvider.GetRequiredService<TunisiaEInvoicing.Modules.Compliance.Teif.Contracts.IInvoiceSigner>();
+                var verifier = scope.ServiceProvider.GetRequiredService<TunisiaEInvoicing.Modules.Compliance.Teif.Contracts.IInvoiceSignatureVerifier>();
+                var appLogger = scope.ServiceProvider.GetRequiredService<Serilog.ILogger>();
+
+                var model = new TunisiaEInvoicing.Modules.Compliance.Teif.Contracts.TeifInvoiceModel(
+                    "FAC-2026-000555",
+                    TunisiaEInvoicing.Modules.Compliance.Teif.Contracts.TeifDocumentKind.Invoice,
+                    new DateOnly(2026, 7, 15),
+                    null,
+                    "TND",
+                    new TunisiaEInvoicing.Modules.Compliance.Teif.Contracts.TeifSupplierModel(markerSupplierMf, markerSupplier, "Tunis"),
+                    new TunisiaEInvoicing.Modules.Compliance.Teif.Contracts.TeifCustomerModel(markerCustomer, "Sfax", markerCustomerMf),
+                    [new TunisiaEInvoicing.Modules.Compliance.Teif.Contracts.TeifInvoiceLineModel(markerLineDesc, 1m, 100m, 0.19m, 100m, 19m)],
+                    [new TunisiaEInvoicing.Modules.Compliance.Teif.Contracts.TeifVatSummaryModel(0.19m, 100m, 19m)],
+                    new TunisiaEInvoicing.Modules.Compliance.Teif.Contracts.TeifInvoiceTotalsModel(100m, 19m, 1m, 120m),
+                    "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
+                    "V2");
+
+                var unsigned = serializer.Serialize(model);
+                Assert.True(validator.Validate(unsigned).IsValid);
+
+                using var material = keyProvider.GetSigningKey(tenantId);
+                var signed = signer.Sign(unsigned, material);
+                var verified = verifier.Verify(signed, material.CertificateThumbprint);
+                Assert.True(verified.IsValid);
+
+                // Exercise logging path with safe metadata and verify SensitiveDataEnricher handles key fields too
+                appLogger.Information(
+                    "Signing check complete for {TenantId} with {SignerKind} {Thumbprint} {@Material}",
+                    tenantId,
+                    material.SignerKind,
+                    material.CertificateThumbprint,
+                    material);
+
+                // Also trigger unavailable-key exception to confirm failure logs/messages stay clean
+                Assert.Throws<TunisiaEInvoicing.Modules.Compliance.Teif.Contracts.SigningKeyUnavailableException>(
+                    () => keyProvider.GetSigningKey(Guid.NewGuid()));
+
+                var certRawB64Prefix = Convert.ToBase64String(created.RawData)[..24];
+                string[] forbiddenMarkers =
+                [
+                    pfxPath,
+                    "marker-secret-cert-path-4455.pfx",
+                    markerPassword,
+                    certRawB64Prefix,
+                    "-----BEGIN",
+                    "PRIVATE KEY",
+                    "<PlaceholderTeifInvoice",
+                    "<Signature",
+                    "<SignedInfo",
+                    markerCustomer,
+                    markerSupplier,
+                    markerLineDesc,
+                    markerCustomerMf,
+                    markerSupplierMf
+                ];
+
+                Assert.NotEmpty(sink.Events);
+                foreach (var logEvent in sink.Events)
+                {
+                    var message = logEvent.RenderMessage(CultureInfo.InvariantCulture);
+                    foreach (var marker in forbiddenMarkers)
+                    {
+                        Assert.DoesNotContain(marker, message, StringComparison.OrdinalIgnoreCase);
+                        foreach (var prop in logEvent.Properties.Values)
+                        {
+                            Assert.DoesNotContain(marker, prop.ToString(), StringComparison.OrdinalIgnoreCase);
+                        }
+                    }
+                }
+            }
+            finally
+            {
+                Environment.SetEnvironmentVariable(envVarName, null);
+            }
+        }
+        finally
+        {
+            if (Directory.Exists(tempDir))
+            {
+                Directory.Delete(tempDir, recursive: true);
+            }
+        }
+    }
+
     private sealed class StubInvoiceServiceForLogTest : IInvoiceApplicationService
     {
         private static InvoiceDetailContractDto MakeDto(Guid id, string kind = "Invoice", string status = "Draft") => new(

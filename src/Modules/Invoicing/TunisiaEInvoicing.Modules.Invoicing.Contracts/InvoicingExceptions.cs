@@ -122,3 +122,58 @@ public sealed class TenantProfileConflictException : Exception
     {
     }
 }
+
+public sealed class InvoiceNotFoundException : Exception
+{
+    public const string ErrorCode = "invoice.not_found";
+
+    public string Code { get; } = ErrorCode;
+
+    public InvoiceNotFoundException()
+        : base("Invoice was not found.")
+    {
+    }
+}
+
+public sealed class InvoiceNotIssuedException : Exception
+{
+    public const string ErrorCode = "invoice.not_issued";
+
+    public string CurrentStatus { get; }
+    public string Code { get; } = ErrorCode;
+
+    public InvoiceNotIssuedException(string currentStatus)
+        : base($"Operation cannot be performed because the invoice is in '{currentStatus}' state rather than 'Issued'.")
+    {
+        CurrentStatus = currentStatus;
+    }
+}
+
+/// <summary>
+/// Generic signing failure without internal XML, path, or key details (stable code: signing.failed).
+/// Note: <c>SigningKeyUnavailableException</c> (code <c>signing.key_unavailable</c>) is defined in
+/// <c>TunisiaEInvoicing.Modules.Compliance.Teif.Contracts</c>.
+/// </summary>
+public sealed class SigningFailedException : Exception
+{
+    public const string ErrorCode = "signing.failed";
+
+    public string Code { get; } = ErrorCode;
+
+    public SigningFailedException()
+        : base("Invoice signing failed.")
+    {
+    }
+}
+
+public sealed class InvoiceIntegrityException : Exception
+{
+    public const string ErrorCode = "invoice.integrity_check_failed";
+
+    public string Code { get; } = ErrorCode;
+
+    public InvoiceIntegrityException()
+        : base("Invoice business content integrity check failed.")
+    {
+    }
+}

@@ -24,6 +24,7 @@ COPY tests/TunisiaEInvoicing.ArchitectureTests/*.csproj tests/TunisiaEInvoicing.
 COPY tests/TunisiaEInvoicing.Api.UnitTests/*.csproj tests/TunisiaEInvoicing.Api.UnitTests/
 COPY tests/TunisiaEInvoicing.Api.IntegrationTests/*.csproj tests/TunisiaEInvoicing.Api.IntegrationTests/
 COPY tests/TunisiaEInvoicing.Taxation.UnitTests/*.csproj tests/TunisiaEInvoicing.Taxation.UnitTests/
+COPY tests/TunisiaEInvoicing.Compliance.Teif.UnitTests/*.csproj tests/TunisiaEInvoicing.Compliance.Teif.UnitTests/
 COPY tests/TunisiaEInvoicing.Invoicing.UnitTests/*.csproj tests/TunisiaEInvoicing.Invoicing.UnitTests/
 COPY tests/TunisiaEInvoicing.Identity.UnitTests/*.csproj tests/TunisiaEInvoicing.Identity.UnitTests/
 COPY tests/TunisiaEInvoicing.Invoicing.IntegrationTests/*.csproj tests/TunisiaEInvoicing.Invoicing.IntegrationTests/
