@@ -5,7 +5,30 @@
   </PropertyGroup>
 
   <ItemGroup>
+    <FrameworkReference Include="Microsoft.AspNetCore.App" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <InternalsVisibleTo Include="TunisiaEInvoicing.Submission.UnitTests" />
+    <InternalsVisibleTo Include="TunisiaEInvoicing.Submission.IntegrationTests" />
+    <InternalsVisibleTo Include="TunisiaEInvoicing.Api.IntegrationTests" />
+    <InternalsVisibleTo Include="TunisiaEInvoicing.ArchitectureTests" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <PackageReference Include="Npgsql.EntityFrameworkCore.PostgreSQL" />
+    <PackageReference Include="Microsoft.EntityFrameworkCore.Relational" />
+    <PackageReference Include="Microsoft.EntityFrameworkCore.Design">
+      <PrivateAssets>all</PrivateAssets>
+      <IncludeAssets>runtime; build; native; contentfiles; analyzers; buildtransitive</IncludeAssets>
+    </PackageReference>
+  </ItemGroup>
+
+  <ItemGroup>
     <ProjectReference Include="..\TunisiaEInvoicing.Modules.Submission.Contracts\TunisiaEInvoicing.Modules.Submission.Contracts.csproj" />
+    <ProjectReference Include="..\..\Invoicing\TunisiaEInvoicing.Modules.Invoicing.Contracts\TunisiaEInvoicing.Modules.Invoicing.Contracts.csproj" />
+    <ProjectReference Include="..\..\Compliance.Teif\TunisiaEInvoicing.Modules.Compliance.Teif.Contracts\TunisiaEInvoicing.Modules.Compliance.Teif.Contracts.csproj" />
+    <ProjectReference Include="..\..\Audit\TunisiaEInvoicing.Modules.Audit.Contracts\TunisiaEInvoicing.Modules.Audit.Contracts.csproj" />
     <ProjectReference Include="..\..\..\Common\TunisiaEInvoicing.Infrastructure.Shared\TunisiaEInvoicing.Infrastructure.Shared.csproj" />
   </ItemGroup>
 </Project>

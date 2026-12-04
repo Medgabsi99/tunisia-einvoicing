@@ -20,6 +20,7 @@ COPY src/Modules/Audit/TunisiaEInvoicing.Modules.Audit/*.csproj src/Modules/Audi
 COPY src/Modules/Identity/TunisiaEInvoicing.Modules.Identity.Contracts/*.csproj src/Modules/Identity/TunisiaEInvoicing.Modules.Identity.Contracts/
 COPY src/Modules/Identity/TunisiaEInvoicing.Modules.Identity/*.csproj src/Modules/Identity/TunisiaEInvoicing.Modules.Identity/
 COPY src/Apps/TunisiaEInvoicing.Api/*.csproj src/Apps/TunisiaEInvoicing.Api/
+COPY src/Apps/TunisiaEInvoicing.MockTtnGateway/*.csproj src/Apps/TunisiaEInvoicing.MockTtnGateway/
 COPY tests/TunisiaEInvoicing.ArchitectureTests/*.csproj tests/TunisiaEInvoicing.ArchitectureTests/
 COPY tests/TunisiaEInvoicing.Api.UnitTests/*.csproj tests/TunisiaEInvoicing.Api.UnitTests/
 COPY tests/TunisiaEInvoicing.Api.IntegrationTests/*.csproj tests/TunisiaEInvoicing.Api.IntegrationTests/
@@ -29,6 +30,9 @@ COPY tests/TunisiaEInvoicing.Invoicing.UnitTests/*.csproj tests/TunisiaEInvoicin
 COPY tests/TunisiaEInvoicing.Identity.UnitTests/*.csproj tests/TunisiaEInvoicing.Identity.UnitTests/
 COPY tests/TunisiaEInvoicing.Invoicing.IntegrationTests/*.csproj tests/TunisiaEInvoicing.Invoicing.IntegrationTests/
 COPY tests/TunisiaEInvoicing.Identity.IntegrationTests/*.csproj tests/TunisiaEInvoicing.Identity.IntegrationTests/
+COPY tests/TunisiaEInvoicing.MockTtnGateway.IntegrationTests/*.csproj tests/TunisiaEInvoicing.MockTtnGateway.IntegrationTests/
+COPY tests/TunisiaEInvoicing.Submission.UnitTests/*.csproj tests/TunisiaEInvoicing.Submission.UnitTests/
+COPY tests/TunisiaEInvoicing.Submission.IntegrationTests/*.csproj tests/TunisiaEInvoicing.Submission.IntegrationTests/
 
 # Restore dependencies
 RUN dotnet restore TunisiaEInvoicing.sln

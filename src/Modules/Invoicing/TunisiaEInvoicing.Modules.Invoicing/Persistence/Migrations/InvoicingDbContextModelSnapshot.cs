@@ -80,6 +80,15 @@ namespace TunisiaEInvoicing.Modules.Invoicing.Persistence.Migrations
                         .HasColumnType("bytea")
                         .HasColumnName("signed_document_bytes");
 
+                    b.Property<string>("SignerCertificateThumbprint")
+                        .HasColumnType("character(64)")
+                        .HasColumnName("signer_certificate_thumbprint");
+
+                    b.Property<string>("SignerKind")
+                        .HasMaxLength(32)
+                        .HasColumnType("character varying(32)")
+                        .HasColumnName("signer_kind");
+
                     b.Property<short>("Status")
                         .HasColumnType("smallint")
                         .HasColumnName("status");
@@ -112,10 +121,37 @@ namespace TunisiaEInvoicing.Modules.Invoicing.Persistence.Migrations
                         .HasColumnType("bytea")
                         .HasColumnName("ttn_countersigned_bytes");
 
+                    b.Property<string>("TtnDocumentSha256")
+                        .HasColumnType("character(64)")
+                        .HasColumnName("ttn_document_sha256");
+
+                    b.Property<string>("TtnGatewayKeyId")
+                        .HasMaxLength(128)
+                        .HasColumnType("character varying(128)")
+                        .HasColumnName("ttn_gateway_key_id");
+
+                    b.Property<string>("TtnReceipt")
+                        .HasColumnType("text")
+                        .HasColumnName("ttn_receipt");
+
                     b.Property<string>("TtnReference")
                         .HasMaxLength(100)
                         .HasColumnType("character varying(100)")
                         .HasColumnName("ttn_reference");
+
+                    b.Property<DateTimeOffset?>("TtnRegisteredAt")
+                        .HasColumnType("timestamptz")
+                        .HasColumnName("ttn_registered_at");
+
+                    b.Property<string>("TtnRegistrationReference")
+                        .HasMaxLength(100)
+                        .HasColumnType("character varying(100)")
+                        .HasColumnName("ttn_registration_reference");
+
+                    b.Property<string>("TtnRejectionCode")
+                        .HasMaxLength(128)
+                        .HasColumnType("character varying(128)")
+                        .HasColumnName("ttn_rejection_code");
 
                     b.Property<uint>("xmin")
                         .IsConcurrencyToken()
@@ -139,11 +175,23 @@ namespace TunisiaEInvoicing.Modules.Invoicing.Persistence.Migrations
 
                             t.HasCheckConstraint("CK_invoices_kind_original_number", "(kind = 1 AND original_invoice_number IS NULL) OR (kind = 2 AND original_invoice_number IS NOT NULL)");
 
+                            t.HasCheckConstraint("CK_invoices_receipt_rejection_exclusive", "(ttn_registration_reference IS NULL AND ttn_document_sha256 IS NULL AND ttn_registered_at IS NULL AND ttn_receipt IS NULL AND ttn_gateway_key_id IS NULL) OR ttn_rejection_code IS NULL");
+
+                            t.HasCheckConstraint("CK_invoices_signer_certificate_thumbprint", "signer_certificate_thumbprint IS NULL OR signer_certificate_thumbprint ~ '^[0-9A-Fa-f]{64}$'");
+
+                            t.HasCheckConstraint("CK_invoices_signer_kind", "signer_kind IS NULL OR signer_kind IN ('Issuer', 'AuthorisedPerson')");
+
                             t.HasCheckConstraint("CK_invoices_status", "status IN (1, 2, 3, 4, 5, 6)");
 
                             t.HasCheckConstraint("CK_invoices_status_issued", "status < 2 OR (number IS NOT NULL AND content_hash IS NOT NULL AND issued_at IS NOT NULL)");
 
-                            t.HasCheckConstraint("CK_invoices_status_registered", "status <> 5 OR (ttn_reference IS NOT NULL AND ttn_countersigned_bytes IS NOT NULL AND seal_payload IS NOT NULL AND registered_at IS NOT NULL)");
+                            t.HasCheckConstraint("CK_invoices_status_registered", "status <> 5 OR ((ttn_reference IS NOT NULL AND ttn_countersigned_bytes IS NOT NULL AND seal_payload IS NOT NULL AND registered_at IS NOT NULL) OR (ttn_registration_reference IS NOT NULL AND ttn_document_sha256 IS NOT NULL AND ttn_registered_at IS NOT NULL AND ttn_receipt IS NOT NULL AND ttn_gateway_key_id IS NOT NULL AND registered_at IS NOT NULL))");
+
+                            t.HasCheckConstraint("CK_invoices_status_rejected", "status <> 6 OR (rejected_at IS NOT NULL AND (rejection_reason IS NOT NULL OR ttn_rejection_code IS NOT NULL))");
+
+                            t.HasCheckConstraint("CK_invoices_ttn_document_sha256", "ttn_document_sha256 IS NULL OR ttn_document_sha256 ~ '^[0-9A-Fa-f]{64}$'");
+
+                            t.HasCheckConstraint("CK_invoices_ttn_receipt_max_bytes", "ttn_receipt IS NULL OR octet_length(ttn_receipt) <= 8192");
                         });
                 });
 

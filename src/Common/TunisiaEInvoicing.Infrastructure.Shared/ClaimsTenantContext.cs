@@ -16,30 +16,51 @@ public sealed class ClaimsTenantContext : ITenantContext
 {
     private readonly IHttpContextAccessor _httpContextAccessor;
     private readonly IHostEnvironment? _environment;
+    private readonly BackgroundTenantContext? _backgroundTenantContext;
 
-    public ClaimsTenantContext(IHttpContextAccessor httpContextAccessor, IHostEnvironment? environment = null)
+    public ClaimsTenantContext(
+        IHttpContextAccessor httpContextAccessor,
+        IHostEnvironment? environment = null,
+        BackgroundTenantContext? backgroundTenantContext = null)
     {
         _httpContextAccessor = httpContextAccessor ?? throw new ArgumentNullException(nameof(httpContextAccessor));
         _environment = environment;
+        _backgroundTenantContext = backgroundTenantContext;
     }
 
     public TenantId CurrentTenantId
     {
         get
         {
-            var user = _httpContextAccessor.HttpContext?.User;
-            if (user?.Identity?.IsAuthenticated == true)
+            var httpContext = _httpContextAccessor.HttpContext;
+            if (httpContext is not null)
             {
-                var claim = user.FindFirst("tenant_id");
-                if (claim is not null && Guid.TryParse(claim.Value, out var tenantGuid) && tenantGuid != Guid.Empty)
+                var user = httpContext.User;
+                if (user?.Identity?.IsAuthenticated == true)
                 {
-                    return new TenantId(tenantGuid);
+                    var claim = user.FindFirst("tenant_id");
+                    if (claim is not null && Guid.TryParse(claim.Value, out var tenantGuid) && tenantGuid != Guid.Empty)
+                    {
+                        return new TenantId(tenantGuid);
+                    }
+
+                    throw new InvalidOperationException("Authenticated user has missing or invalid 'tenant_id' claim.");
                 }
 
-                throw new InvalidOperationException("Authenticated user has missing or invalid 'tenant_id' claim.");
+                // In Development environment only, allow fallback to DevTenantContext.DefaultTenantId if unauthenticated
+                if (_environment?.IsDevelopment() == true)
+                {
+                    return DevTenantContext.DefaultTenantId;
+                }
+
+                throw new InvalidOperationException("No authenticated user with tenant context is present.");
             }
 
-            // In Development environment only, allow fallback to DevTenantContext.DefaultTenantId if unauthenticated
+            if (_backgroundTenantContext?.TenantId is { } backgroundTenantId)
+            {
+                return backgroundTenantId;
+            }
+
             if (_environment?.IsDevelopment() == true)
             {
                 return DevTenantContext.DefaultTenantId;

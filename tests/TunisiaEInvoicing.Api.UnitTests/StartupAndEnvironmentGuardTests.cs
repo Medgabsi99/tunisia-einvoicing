@@ -207,6 +207,179 @@ public sealed class StartupAndEnvironmentGuardTests
         Assert.Equal("signing.key_unavailable", ex.Code);
     }
 
+    [Fact]
+    public void HostStartup_ProductionWithSubmissionWorkerEnabledAndHttpGatewayUrl_FailsAtStartupBeforeServingRequests()
+    {
+        using var rsa = RSA.Create(2048);
+        var privateKeyPem = rsa.ExportRSAPrivateKeyPem();
+
+        using var factory = ApiUnitTestFactory.Create(builder =>
+        {
+            builder.UseEnvironment("Production");
+            builder.UseSetting("Identity:Jwt:PrivateKeyPem", privateKeyPem);
+            builder.UseSetting("Submission:Worker:Enabled", "true");
+            builder.UseSetting("Submission:Gateway:BaseUrl", "http://mock-ttn.internal");
+            builder.UseSetting("Submission:Gateway:ApiKeyEnvironmentVariable", "MOCK_TTN_API_KEY");
+            builder.UseSetting("Submission:Gateway:Receipt:PinnedPublicKeyPems:k1", "-----BEGIN PUBLIC KEY-----\nMIIBIjANBg==\n-----END PUBLIC KEY-----");
+        });
+
+        var ex = Assert.Throws<OptionsValidationException>(() => _ = factory.Server);
+        Assert.Contains("must use https outside Development/Testing", ex.Message, StringComparison.Ordinal);
+    }
+
+    [Theory]
+    [InlineData("Development")]
+    [InlineData("Testing")]
+    [InlineData("Production")]
+    public async Task HostStartup_AllEnvironments_DefaultSubmissionWorkerIsDisabledAndStartsCleanlyWithoutGatewayEnvVars(string envName)
+    {
+        using var rsa = RSA.Create(2048);
+        var privateKeyPem = rsa.ExportRSAPrivateKeyPem();
+
+        using var factory = ApiUnitTestFactory.CreateWithUnconfiguredSubmissionDefaults(builder =>
+        {
+            builder.UseEnvironment(envName);
+            if (string.Equals(envName, "Production", StringComparison.Ordinal))
+            {
+                builder.UseSetting("Identity:Jwt:PrivateKeyPem", privateKeyPem);
+            }
+        });
+
+        using var client = factory.CreateClient();
+        var cfg = factory.Services.GetRequiredService<Microsoft.Extensions.Configuration.IConfiguration>();
+        Assert.Null(cfg["Submission:Worker:Enabled"]);
+        var health = await client.GetAsync("/health/live");
+        Assert.Equal(HttpStatusCode.OK, health.StatusCode);
+    }
+
+    [Theory]
+    [InlineData("Development", "http://localhost:5100", true)]
+    [InlineData("Testing", "http://localhost:5100", false)]
+    [InlineData("Production", "https://mock-ttn.internal", false)]
+    public async Task HostStartup_SubmissionWorkerEnabled_AllEnvironments_FailOnMissingUrlKeyOrReceipt_AndSucceedWhenConfigured(
+        string envName,
+        string validBaseUrl,
+        bool allowDevFetch)
+    {
+        using var jwtRsa = RSA.Create(2048);
+        var jwtPem = jwtRsa.ExportRSAPrivateKeyPem();
+        using var receiptRsa = RSA.Create(3072);
+        var receiptPem = receiptRsa.ExportSubjectPublicKeyInfoPem();
+
+        void ApplyBaseHostSettings(IWebHostBuilder builder)
+        {
+            builder.UseEnvironment(envName);
+            if (string.Equals(envName, "Production", StringComparison.Ordinal))
+            {
+                builder.UseSetting("Identity:Jwt:PrivateKeyPem", jwtPem);
+            }
+        }
+
+        var uniqueEnvVar = $"TEST_MOCK_TTN_KEY_{Guid.NewGuid():N}";
+
+        // 1. Missing BaseUrl -> fails startup
+        using (var missingUrlFactory = ApiUnitTestFactory.Create(builder =>
+        {
+            ApplyBaseHostSettings(builder);
+            Environment.SetEnvironmentVariable(uniqueEnvVar, "test-secret");
+            builder.UseSetting("Submission:Worker:Enabled", "true");
+            builder.UseSetting("Submission:Gateway:ApiKeyEnvironmentVariable", uniqueEnvVar);
+            builder.UseSetting("Submission:Gateway:Receipt:PinnedPublicKeyPems:k1", receiptPem);
+        }))
+        {
+            try
+            {
+                var ex = Assert.Throws<OptionsValidationException>(() => _ = missingUrlFactory.Server);
+                Assert.Contains("Submission:Gateway:BaseUrl is required", ex.Message, StringComparison.Ordinal);
+            }
+            finally
+            {
+                Environment.SetEnvironmentVariable(uniqueEnvVar, null);
+            }
+        }
+
+        // 2. Missing / unset API key env var -> fails startup without leaking secret values
+        using (var missingKeyFactory = ApiUnitTestFactory.Create(builder =>
+        {
+            ApplyBaseHostSettings(builder);
+            builder.UseSetting("Submission:Worker:Enabled", "true");
+            builder.UseSetting("Submission:Gateway:BaseUrl", validBaseUrl);
+            builder.UseSetting("Submission:Gateway:ApiKeyEnvironmentVariable", $"UNSET_KEY_{Guid.NewGuid():N}");
+            builder.UseSetting("Submission:Gateway:Receipt:PinnedPublicKeyPems:k1", receiptPem);
+        }))
+        {
+            var ex = Assert.Throws<OptionsValidationException>(() => _ = missingKeyFactory.Server);
+            Assert.Contains("ApiKeyEnvironmentVariable", ex.Message, StringComparison.Ordinal);
+        }
+
+        // 3. Missing receipt public key / pinning -> fails startup
+        Environment.SetEnvironmentVariable(uniqueEnvVar, "test-secret");
+        try
+        {
+            using (var missingReceiptFactory = ApiUnitTestFactory.Create(builder =>
+            {
+                ApplyBaseHostSettings(builder);
+                builder.UseSetting("Submission:Worker:Enabled", "true");
+                builder.UseSetting("Submission:Gateway:BaseUrl", validBaseUrl);
+                builder.UseSetting("Submission:Gateway:ApiKeyEnvironmentVariable", uniqueEnvVar);
+            }))
+            {
+                var ex = Assert.Throws<OptionsValidationException>(() => _ = missingReceiptFactory.Server);
+                Assert.Contains("pinned gateway public keys", ex.Message, StringComparison.Ordinal);
+            }
+
+            // 4. Valid per-environment config -> host starts cleanly
+            using var validFactory = ApiUnitTestFactory.Create(builder =>
+            {
+                ApplyBaseHostSettings(builder);
+                builder.UseSetting("Submission:Worker:Enabled", "true");
+                builder.UseSetting("Submission:Gateway:BaseUrl", validBaseUrl);
+                builder.UseSetting("Submission:Gateway:ApiKeyEnvironmentVariable", uniqueEnvVar);
+                if (allowDevFetch)
+                {
+                    builder.UseSetting("Submission:Gateway:Receipt:FetchKeysFromGatewayInDevelopment", "true");
+                }
+                else
+                {
+                    builder.UseSetting("Submission:Gateway:Receipt:PinnedPublicKeyPems:k1", receiptPem);
+                }
+            });
+
+            using var client = validFactory.CreateClient();
+            var health = await client.GetAsync("/health/live");
+            Assert.Equal(HttpStatusCode.OK, health.StatusCode);
+        }
+        finally
+        {
+            Environment.SetEnvironmentVariable(uniqueEnvVar, null);
+        }
+    }
+
+    [Fact]
+    public void HostStartup_TestingWithFetchKeysFromGatewayInDevelopment_FailsAtStartup()
+    {
+        var uniqueEnvVar = $"TEST_MOCK_TTN_KEY_{Guid.NewGuid():N}";
+        Environment.SetEnvironmentVariable(uniqueEnvVar, "test-secret");
+        try
+        {
+            using var factory = ApiUnitTestFactory.Create(builder =>
+            {
+                builder.UseEnvironment("Testing");
+                builder.UseSetting("Submission:Worker:Enabled", "true");
+                builder.UseSetting("Submission:Gateway:BaseUrl", "http://localhost:5100");
+                builder.UseSetting("Submission:Gateway:ApiKeyEnvironmentVariable", uniqueEnvVar);
+                builder.UseSetting("Submission:Gateway:Receipt:FetchKeysFromGatewayInDevelopment", "true");
+            });
+
+            var ex = Assert.Throws<OptionsValidationException>(() => _ = factory.Server);
+            Assert.Contains("FetchKeysFromGatewayInDevelopment is permitted only in Development", ex.Message, StringComparison.Ordinal);
+        }
+        finally
+        {
+            Environment.SetEnvironmentVariable(uniqueEnvVar, null);
+        }
+    }
+
     [Theory]
     [InlineData("Development")]
     [InlineData("Testing")]
@@ -250,8 +423,8 @@ public sealed class StartupAndEnvironmentGuardTests
         Assert.Empty(violations);
 
         // Non-vacuity proof: scanner catches forbidden key names
-        var badSample = """{"Signing":{"Keys":{"1111":{"PfxPassword":"secret","Password":"x","PrivateKey":"k"}}}}""";
-        Assert.Equal(3, FindForbiddenSecretJsonKeys("sample.json", badSample).Count);
+        var badSample = """{"Signing":{"Keys":{"1111":{"PfxPassword":"secret","Password":"x","PrivateKey":"k"}}},"Submission":{"Gateway":{"ApiKey":"raw-secret"}}}""";
+        Assert.Equal(4, FindForbiddenSecretJsonKeys("sample.json", badSample).Count);
     }
 
     private static List<string> FindForbiddenSecretJsonKeys(string fileLabel, string jsonText)
@@ -267,7 +440,10 @@ public sealed class StartupAndEnvironmentGuardTests
                 {
                     var childPath = string.IsNullOrEmpty(path) ? prop.Name : $"{path}:{prop.Name}";
                     if (prop.Name.Contains("Password", StringComparison.OrdinalIgnoreCase) ||
-                        prop.Name.Contains("PrivateKey", StringComparison.OrdinalIgnoreCase))
+                        prop.Name.Contains("PrivateKey", StringComparison.OrdinalIgnoreCase) ||
+                        string.Equals(prop.Name, "ApiKey", StringComparison.OrdinalIgnoreCase) ||
+                        (string.Equals(childPath, "Submission:Worker:Enabled", StringComparison.OrdinalIgnoreCase) &&
+                         prop.Value.ValueKind == System.Text.Json.JsonValueKind.True))
                     {
                         violations.Add($"{fileLabel}: forbidden secret-like configuration key '{childPath}'.");
                     }

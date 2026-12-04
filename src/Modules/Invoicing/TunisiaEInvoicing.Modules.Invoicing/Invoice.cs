@@ -47,6 +47,14 @@ internal sealed class Invoice
     public InvoiceNumber? OriginalInvoiceNumber { get; }
     public InvoiceTotals? Totals { get; private set; }
     public string? ContentHash { get; private set; }
+    public string? SignerCertificateThumbprint { get; private set; }
+    public string? SignerKind { get; private set; }
+    public string? TtnRegistrationReference { get; private set; }
+    public string? TtnDocumentSha256 { get; private set; }
+    public DateTimeOffset? TtnRegisteredAt { get; private set; }
+    public string? TtnReceipt { get; private set; }
+    public string? TtnGatewayKeyId { get; private set; }
+    public string? TtnRejectionCode { get; private set; }
     public string? RejectionReason { get; private set; }
 
     public IReadOnlyList<InvoiceLine> Lines => _lines.AsReadOnly();
@@ -351,6 +359,35 @@ internal sealed class Invoice
         _domainEvents.Add(new InvoiceSigned(Id, at));
     }
 
+    public void AttachSignedDocument(
+        byte[] bytes,
+        DateTimeOffset at,
+        string signerCertificateThumbprint,
+        string signerKind)
+    {
+        if (SignerCertificateThumbprint is not null || SignerKind is not null)
+        {
+            throw new InvalidOperationException("Signer identity has already been set and cannot be overwritten (write-once).");
+        }
+
+        ArgumentException.ThrowIfNullOrWhiteSpace(signerCertificateThumbprint);
+        if (signerCertificateThumbprint.Length != 64 || !signerCertificateThumbprint.All(Uri.IsHexDigit))
+        {
+            throw new ArgumentException("Signer certificate thumbprint must be a 64-character hexadecimal SHA-256 digest.", nameof(signerCertificateThumbprint));
+        }
+
+        ArgumentException.ThrowIfNullOrWhiteSpace(signerKind);
+        if (!string.Equals(signerKind, "Issuer", StringComparison.Ordinal) &&
+            !string.Equals(signerKind, "AuthorisedPerson", StringComparison.Ordinal))
+        {
+            throw new ArgumentException("Signer kind must be 'Issuer' or 'AuthorisedPerson'.", nameof(signerKind));
+        }
+
+        AttachSignedDocument(bytes, at);
+        SignerCertificateThumbprint = signerCertificateThumbprint.ToUpperInvariant();
+        SignerKind = signerKind;
+    }
+
     public void MarkSubmitted(DateTimeOffset at)
     {
         if (Status != InvoiceStatus.Signed)
@@ -420,6 +457,85 @@ internal sealed class Invoice
         RejectedAt = at;
         Status = InvoiceStatus.Rejected; // Terminal state per A09
         _domainEvents.Add(new InvoiceRejected(Id, reason, at));
+    }
+
+    public void RegisterWithMockReceipt(
+        string registrationReference,
+        string documentSha256,
+        DateTimeOffset registeredAt,
+        string receipt,
+        string gatewayKeyId)
+    {
+        if (TtnRegistrationReference is not null ||
+            TtnDocumentSha256 is not null ||
+            TtnRegisteredAt is not null ||
+            TtnReceipt is not null ||
+            TtnGatewayKeyId is not null ||
+            RegisteredAt is not null ||
+            TtnRejectionCode is not null ||
+            RejectedAt is not null)
+        {
+            throw new InvalidOperationException("Registration or rejection artifacts have already been set and cannot be overwritten (write-once).");
+        }
+
+        if (Status != InvoiceStatus.Submitted)
+        {
+            throw new InvalidInvoiceStateTransitionException(Status, nameof(RegisterWithMockReceipt));
+        }
+
+        ArgumentException.ThrowIfNullOrWhiteSpace(registrationReference);
+        ArgumentException.ThrowIfNullOrWhiteSpace(documentSha256);
+        ArgumentException.ThrowIfNullOrWhiteSpace(receipt);
+        ArgumentException.ThrowIfNullOrWhiteSpace(gatewayKeyId);
+
+        if (documentSha256.Length != 64 || !documentSha256.All(Uri.IsHexDigit))
+        {
+            throw new ArgumentException("Document SHA-256 must be a 64-character hex string.", nameof(documentSha256));
+        }
+
+        if (System.Text.Encoding.UTF8.GetByteCount(receipt) > 8192)
+        {
+            throw new ArgumentException("Mock receipt exceeds maximum 8 KiB storage bound.", nameof(receipt));
+        }
+
+        TtnRegistrationReference = registrationReference;
+        TtnDocumentSha256 = documentSha256.ToLowerInvariant();
+        TtnRegisteredAt = registeredAt;
+        TtnReceipt = receipt;
+        TtnGatewayKeyId = gatewayKeyId;
+        RegisteredAt = registeredAt;
+
+        Status = InvoiceStatus.Registered;
+        _domainEvents.Add(new InvoiceRegistered(Id, registrationReference, registeredAt));
+    }
+
+    public void RejectWithCode(string rejectionCode, DateTimeOffset at)
+    {
+        if (Status != InvoiceStatus.Submitted)
+        {
+            throw new InvalidInvoiceStateTransitionException(Status, nameof(RejectWithCode));
+        }
+
+        if (TtnRejectionCode is not null ||
+            RejectedAt is not null ||
+            RejectionReason is not null ||
+            TtnReceipt is not null ||
+            TtnRegistrationReference is not null)
+        {
+            throw new InvalidOperationException("Rejection or registration artifacts have already been set and cannot be overwritten (write-once).");
+        }
+
+        ArgumentException.ThrowIfNullOrWhiteSpace(rejectionCode);
+        if (rejectionCode.Length > 128)
+        {
+            throw new ArgumentException("Rejection code exceeds 128 characters.", nameof(rejectionCode));
+        }
+
+        TtnRejectionCode = rejectionCode;
+        RejectionReason = rejectionCode;
+        RejectedAt = at;
+        Status = InvoiceStatus.Rejected;
+        _domainEvents.Add(new InvoiceRejected(Id, rejectionCode, at));
     }
 
     internal string GetContentHashFormatVersion() => ContentHashCalculator.GetFormatVersion(this);

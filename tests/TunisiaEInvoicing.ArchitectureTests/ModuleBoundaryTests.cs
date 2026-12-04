@@ -84,9 +84,21 @@ public sealed class ModuleBoundaryTests
             "TunisiaEInvoicing.Modules.Identity.Services.AuthenticationService"
         };
 
+        Assert.Equal(2, allowedCallers.Count);
         var violations = FindRule5Violations(ModuleAssemblies, allowedCallers);
         Assert.Empty(violations);
     }
+
+    private static readonly HashSet<string> AllowedNonJwtTimeProviderFiles = new(StringComparer.OrdinalIgnoreCase)
+    {
+        Path.Combine("src", "Apps", "TunisiaEInvoicing.MockTtnGateway", "Program.cs"),
+        Path.Combine("src", "Apps", "TunisiaEInvoicing.MockTtnGateway", "MockTtnReceiptFactory.cs"),
+        Path.Combine("src", "Modules", "Submission", "TunisiaEInvoicing.Modules.Submission", "MockTtnGatewayClient.cs"),
+        Path.Combine("src", "Modules", "Submission", "TunisiaEInvoicing.Modules.Submission", "MockTtnReceiptVerifier.cs"),
+        Path.Combine("src", "Modules", "Submission", "TunisiaEInvoicing.Modules.Submission", "SubmissionService.cs"),
+        Path.Combine("src", "Modules", "Submission", "TunisiaEInvoicing.Modules.Submission", "SubmissionWorker.cs"),
+        Path.Combine("src", "Modules", "Submission", "TunisiaEInvoicing.Modules.Submission", "SubmissionModuleExtensions.cs")
+    };
 
     [Fact]
     public void Rule6_ProductionSource_MustNotDisableJwtLifetimeValidationOrOverrideTimeProvider()
@@ -124,25 +136,44 @@ public sealed class ModuleBoundaryTests
 
         var violations = FindJwtLifetimeRuleViolations("Mock.cs", badSource);
         Assert.Equal(3, violations.Count);
+
+        var allowListedViolations = FindJwtLifetimeRuleViolations(
+            Path.Combine("src", "Modules", "Submission", "TunisiaEInvoicing.Modules.Submission", "SubmissionWorker.cs"),
+            "options.TimeProvider = new FakeTimeProvider();");
+        Assert.Equal(2, allowListedViolations.Count);
     }
 
     internal static List<string> FindJwtLifetimeRuleViolations(string fileLabel, string sourceText)
     {
         var violations = new List<string>();
-        string[] forbiddenPatterns =
+        string[] jwtPatterns =
         [
             "ValidateLifetime = false",
             "RequireExpirationTime = false",
-            "LifetimeValidator",
-            "TimeProvider"
+            "LifetimeValidator"
         ];
 
-        foreach (var pattern in forbiddenPatterns)
+        foreach (var pattern in jwtPatterns)
         {
             if (sourceText.Contains(pattern, StringComparison.Ordinal))
             {
                 violations.Add($"Forbidden JWT lifetime pattern '{pattern}' found in production file '{fileLabel}'.");
             }
+        }
+
+        if (AllowedNonJwtTimeProviderFiles.Contains(fileLabel))
+        {
+            foreach (var pattern in new[] { ".TimeProvider =", "FakeTimeProvider" })
+            {
+                if (sourceText.Contains(pattern, StringComparison.Ordinal))
+                {
+                    violations.Add($"Forbidden TimeProvider override pattern '{pattern}' found in production file '{fileLabel}'.");
+                }
+            }
+        }
+        else if (sourceText.Contains("TimeProvider", StringComparison.Ordinal))
+        {
+            violations.Add($"Forbidden JWT lifetime pattern 'TimeProvider' found in production file '{fileLabel}'.");
         }
 
         return violations;
@@ -336,30 +367,133 @@ public sealed class ModuleBoundaryTests
 
         Assert.NotEmpty(testFiles);
 
-        var allowedSharedFactories = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
+        var allowedSharedApiFactories = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
         {
             Path.Combine("tests", "TunisiaEInvoicing.Api.UnitTests", "ApiUnitTestFactory.cs"),
-            Path.Combine("tests", "TunisiaEInvoicing.Api.IntegrationTests", "ApiPostgresFixture.cs")
+            Path.Combine("tests", "TunisiaEInvoicing.Api.IntegrationTests", "ApiPostgresFixture.cs"),
+            Path.Combine("tests", "TunisiaEInvoicing.Submission.IntegrationTests", "SubmissionPostgresFixture.cs")
         };
+
+        var allowedSharedMockFactories = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
+        {
+            Path.Combine("tests", "TunisiaEInvoicing.MockTtnGateway.IntegrationTests", "MockTtnGatewayTestFactory.cs")
+        };
+
+        var allAllowedFactories = new HashSet<string>(allowedSharedApiFactories, StringComparer.OrdinalIgnoreCase);
+        allAllowedFactories.UnionWith(allowedSharedMockFactories);
 
         var violations = new List<string>();
         foreach (var file in testFiles)
         {
             var relPath = Path.GetRelativePath(repoRoot, file);
             var text = File.ReadAllText(file);
-            violations.AddRange(FindTestHostFactoryViolations(relPath, text, allowedSharedFactories));
+            violations.AddRange(FindTestHostFactoryViolations(relPath, text, allAllowedFactories));
         }
 
         Assert.Empty(violations);
 
-        foreach (var sharedRelPath in allowedSharedFactories)
+        foreach (var sharedRelPath in allowedSharedApiFactories)
         {
             var fullPath = Path.Combine(repoRoot, sharedRelPath);
             Assert.True(File.Exists(fullPath), $"Expected shared factory '{sharedRelPath}' to exist.");
             var text = File.ReadAllText(fullPath);
             Assert.Contains("\"Invoicing:Idempotency:Cleanup:Enabled\"", text, StringComparison.Ordinal);
+            Assert.Contains("\"Submission:Worker:Enabled\"", text, StringComparison.Ordinal);
             Assert.Contains("\"false\"", text, StringComparison.Ordinal);
         }
+
+        foreach (var mockFactoryRelPath in allowedSharedMockFactories)
+        {
+            var fullPath = Path.Combine(repoRoot, mockFactoryRelPath);
+            Assert.True(File.Exists(fullPath), $"Expected mock shared factory '{mockFactoryRelPath}' to exist.");
+        }
+    }
+
+    [Fact]
+    public void MockTtnGateway_FollowsRules1_3_4_AndIsNotReferencedByAnyProductionProject()
+    {
+        var mockAssembly = typeof(TunisiaEInvoicing.MockTtnGateway.Program).Assembly;
+        var apiAssembly = typeof(Program).Assembly;
+        var sharedAssembly = typeof(TunisiaEInvoicing.Infrastructure.Shared.ITenantContext).Assembly;
+
+        // Rule 1 + Rule 3: MockTtnGateway must reference NO module implementation and NOT Api.
+        var refs = mockAssembly.GetReferencedAssemblies().Select(a => a.Name!).ToHashSet(StringComparer.Ordinal);
+        foreach (var mod in ModuleAssemblies)
+        {
+            Assert.DoesNotContain(mod.GetName().Name!, refs);
+        }
+        Assert.DoesNotContain(apiAssembly.GetName().Name!, refs);
+
+        // Rule 4: All types in MockTtnGateway are internal.
+        Assert.Empty(mockAssembly.GetExportedTypes());
+
+        // No production assembly or src csproj may reference MockTtnGateway.
+        var mockName = mockAssembly.GetName().Name!;
+        foreach (var prodAsm in ModuleAssemblies.Concat(ContractAssemblies).Append(apiAssembly).Append(sharedAssembly))
+        {
+            var prodRefs = prodAsm.GetReferencedAssemblies().Select(a => a.Name!).ToHashSet(StringComparer.Ordinal);
+            Assert.DoesNotContain(mockName, prodRefs);
+        }
+
+        var repoRoot = LocateSolutionRoot();
+        var srcCsprojs = Directory.GetFiles(Path.Combine(repoRoot, "src"), "*.csproj", SearchOption.AllDirectories);
+        Assert.NotEmpty(srcCsprojs);
+        foreach (var csproj in srcCsprojs)
+        {
+            if (string.Equals(Path.GetFileName(csproj), "TunisiaEInvoicing.MockTtnGateway.csproj", StringComparison.OrdinalIgnoreCase))
+            {
+                continue;
+            }
+
+            var text = File.ReadAllText(csproj);
+            Assert.DoesNotContain("TunisiaEInvoicing.MockTtnGateway", text, StringComparison.OrdinalIgnoreCase);
+        }
+    }
+
+    [Fact]
+    public void ProductionSource_MustUseIHttpClientFactory_NotDirectNewHttpClient_AndNeverReadGatewaySecretsFromRequests()
+    {
+        var repoRoot = LocateSolutionRoot();
+        var srcRoot = Path.Combine(repoRoot, "src");
+        var sourceFiles = Directory.GetFiles(srcRoot, "*.cs", SearchOption.AllDirectories)
+            .Where(path => !path.Contains($"{Path.DirectorySeparatorChar}obj{Path.DirectorySeparatorChar}", StringComparison.OrdinalIgnoreCase)
+                        && !path.Contains($"{Path.DirectorySeparatorChar}bin{Path.DirectorySeparatorChar}", StringComparison.OrdinalIgnoreCase))
+            .OrderBy(p => p, StringComparer.OrdinalIgnoreCase)
+            .ToList();
+
+        Assert.NotEmpty(sourceFiles);
+        var directHttpClientRegex = new Regex(@"\bnew\s+(?:global::)?(?:System\.Net\.Http\.)?HttpClient\s*\(", RegexOptions.CultureInvariant);
+
+        foreach (var file in sourceFiles)
+        {
+            var rel = Path.GetRelativePath(repoRoot, file);
+            var text = File.ReadAllText(file);
+            Assert.False(directHttpClientRegex.IsMatch(text), $"Direct 'new HttpClient()' is forbidden in production file '{rel}'. Use IHttpClientFactory / typed HttpClient.");
+
+            // Gateway BaseUrl / ApiKey config must not be sourced from incoming HTTP requests.
+            if (rel.StartsWith(Path.Combine("src", "Modules", "Submission"), StringComparison.OrdinalIgnoreCase))
+            {
+                Assert.DoesNotContain("HttpContext", text, StringComparison.Ordinal);
+                Assert.DoesNotContain("IHttpContextAccessor", text, StringComparison.Ordinal);
+            }
+            else if (rel.StartsWith(Path.Combine("src", "Apps", "TunisiaEInvoicing.Api"), StringComparison.OrdinalIgnoreCase))
+            {
+                Assert.DoesNotContain("SubmissionGatewayOptions", text, StringComparison.Ordinal);
+                Assert.DoesNotContain("Submission:Gateway", text, StringComparison.Ordinal);
+                Assert.DoesNotContain("X-Mock-Ttn-Api-Key", text, StringComparison.OrdinalIgnoreCase);
+            }
+        }
+
+        // Submission references only Contracts of other modules + Infrastructure.Shared (never other module implementations).
+        var submissionRefs = SubmissionAssembly.GetReferencedAssemblies().Select(a => a.Name!).ToHashSet(StringComparer.Ordinal);
+        foreach (var mod in ModuleAssemblies.Where(m => m != SubmissionAssembly))
+        {
+            Assert.DoesNotContain(mod.GetName().Name!, submissionRefs);
+        }
+        Assert.Contains("TunisiaEInvoicing.Infrastructure.Shared", submissionRefs);
+        Assert.Contains("TunisiaEInvoicing.Modules.Invoicing.Contracts", submissionRefs);
+        Assert.Contains("TunisiaEInvoicing.Modules.Compliance.Teif.Contracts", submissionRefs);
+        Assert.Contains("TunisiaEInvoicing.Modules.Audit.Contracts", submissionRefs);
     }
 
     [Fact]

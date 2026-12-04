@@ -168,7 +168,7 @@ public sealed class SignInvoiceServiceTests
         byte[] signedBytes;
         await using (var cmd = rawConn.CreateCommand())
         {
-            cmd.CommandText = "SELECT status, signed_at, signed_document_bytes FROM invoicing.invoices WHERE id = @id;";
+            cmd.CommandText = "SELECT status, signed_at, signed_document_bytes, signer_certificate_thumbprint, signer_kind FROM invoicing.invoices WHERE id = @id;";
             cmd.Parameters.AddWithValue("@id", invoiceId);
             await using var reader = await cmd.ExecuteReaderAsync();
             Assert.True(await reader.ReadAsync());
@@ -176,6 +176,8 @@ public sealed class SignInvoiceServiceTests
             Assert.False(reader.IsDBNull(1));
             Assert.False(reader.IsDBNull(2));
             signedBytes = (byte[])reader[2];
+            Assert.Equal(signResult.SignerCertificateThumbprint, reader.GetString(3));
+            Assert.Equal(signResult.SignerKind, reader.GetString(4));
         }
 
         var verified = verifier.Verify(signedBytes, signResult.SignerCertificateThumbprint);
@@ -208,13 +210,21 @@ WHERE tenant_id = @t AND entity_id = @id AND action = 'InvoiceSigned';";
             Assert.DoesNotContain("<PlaceholderTeifInvoice", details, StringComparison.OrdinalIgnoreCase);
         }
 
-        // 3. Signed bytes become immutable at database trigger level immediately after signing
+        // 3. Signed bytes and signer identity become immutable at database trigger level immediately after signing
         await using (var tamperCmd = rawConn.CreateCommand())
         {
             tamperCmd.CommandText = "UPDATE invoicing.invoices SET signed_document_bytes = '\\x01020304' WHERE id = @id;";
             tamperCmd.Parameters.AddWithValue("@id", invoiceId);
             var pgEx = await Assert.ThrowsAsync<PostgresException>(() => tamperCmd.ExecuteNonQueryAsync());
             Assert.Contains("Cannot overwrite signed_document_bytes", pgEx.Message);
+        }
+
+        await using (var tamperThumbCmd = rawConn.CreateCommand())
+        {
+            tamperThumbCmd.CommandText = "UPDATE invoicing.invoices SET signer_certificate_thumbprint = repeat('0', 64) WHERE id = @id;";
+            tamperThumbCmd.Parameters.AddWithValue("@id", invoiceId);
+            var pgEx = await Assert.ThrowsAsync<PostgresException>(() => tamperThumbCmd.ExecuteNonQueryAsync());
+            Assert.Contains("Cannot overwrite signer_certificate_thumbprint", pgEx.Message);
         }
     }
 

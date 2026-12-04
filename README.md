@@ -287,3 +287,45 @@ $download = Invoke-WebRequest -Method Get `
 
 $download | Select-Object -ExpandProperty Headers
 ```
+
+## Submission (mock TTN)
+
+> **Important honesty notice:** `TunisiaEInvoicing.MockTtnGateway` and the Phase 7 Part A `Submission` module implement a **MOCK** submission gateway and **MOCK** compact `RS256` receipt verifier for local development and automated testing. It is **NOT** the real El Fatoora / Tunisie Tradenet (`TTN`) protocol, **NOT** XAdES, and **NOT** a real TTN trust chain (`OPEN questions 1–3, 21–23`; see [ADR 0008](docs/adr/0008-ttn-submission-architecture.md)). Phase 7 Part A delivers the mock host, `submission.submissions` queue, worker, and verifier core only; HTTP submit/status endpoints and Docker Compose wiring come in Part B.
+
+### Running the Mock TTN Gateway Locally (`Development`)
+
+`TunisiaEInvoicing.MockTtnGateway` is a standalone host (never referenced by `TunisiaEInvoicing.Api` or bundled in its image). Configure the API key via the environment variable referenced by `MockTtn:Auth:ApiKeyEnvironmentVariable` (default `MOCK_TTN_API_KEY` in `Development`):
+
+```powershell
+# Start the standalone MOCK gateway in Development (ephemeral RSA-3072 key generated in memory)
+$env:MOCK_TTN_API_KEY = "dev-only-mock-ttn-key"
+dotnet run --project src/Apps/TunisiaEInvoicing.MockTtnGateway --urls http://localhost:5100
+```
+
+- Endpoints exposed by the mock host:
+  - `POST /mock-ttn/v0/invoices` (requires `X-Mock-Ttn-Api-Key`, `Idempotency-Key` GUID, `Content-Type: application/xml`)
+  - `GET /mock-ttn/v0/keys` (publishes mock RSA public JWK + `kid`)
+  - `GET /health/live`
+- Outside `Development`/`Testing`, `MockTtn:Signing:PfxPath` and `MockTtn:Signing:PfxPasswordEnvironmentVariable` (an RSA `>= 3072`-bit PFX) are mandatory at startup (fail closed), and the `Submission` worker requires `https://` `Submission:Gateway:BaseUrl`, `Submission:Gateway:ApiKeyEnvironmentVariable`, and pinned public key material (`Submission:Gateway:Receipt:PublicKeyPath` with `KeyId` for PEM, or `PinnedPublicKeyPems`, with `FetchKeysFromGatewayInDevelopment = false`).
+
+### Submission Worker & Gateway Configuration Defaults
+
+`Submission:Worker:Enabled` defaults to **`false`** in **all environments** (`Development`, `Testing`, `Production`) with no secrets stored in any `appsettings*.json`, so `TunisiaEInvoicing.Api` starts cleanly in `Development` and Docker Compose with **zero gateway environment variables**.
+
+| Environment | `Submission:Worker:Enabled` default | Required when `Enabled = true` | Notes |
+|---|---|---|---|
+| `Development` | `false` | `NpgsqlDataSource`, `BaseUrl` (`http`/`https`), resolved `ApiKeyEnvironmentVariable`, `AttemptTimeout + 10s < LeaseDuration`, and pinned receipt key **or** `FetchKeysFromGatewayInDevelopment = true` | `Api` starts cleanly in Docker Compose with no gateway env vars |
+| `Testing` | `false` | Same as above **except** `FetchKeysFromGatewayInDevelopment` must be `false` (pinned key mandatory); PEM `PublicKeyPath` requires `KeyId` | Shared test factories keep worker disabled per Rule R7 |
+| `Production` | `false` | Same as `Testing`, **plus** `BaseUrl` must use `https://` and `FetchKeysFromGatewayInDevelopment` must be `false` | Fails closed on startup (`OptionsValidationException`) on any misconfiguration |
+
+### Mock Gateway Invoice-Number Suffix Scenarios
+
+`POST /mock-ttn/v0/invoices` parses `<documentHeader><number>` inside `<PlaceholderTeifInvoice xmlns="urn:example:einvoicing:placeholder:v0">` (without verifying XMLDSig—the `Submission` worker enforces XMLDSig verification locally before dispatch) and selects one deterministic test scenario:
+
+| Invoice Number Suffix | HTTP Status | Response Code / Outcome | Purpose |
+|---|---|---|---|
+| Any other number | `200 OK` | `MOCK-{16 hex}` registration + compact `RS256` receipt (`v = mock-ttn-receipt-v0`) | Normal mock registration path (`Submitted -> Registered`) |
+| `...9999` | `422 Unprocessable Entity` | `mock_ttn.rejected_invalid_supplier` | Permanent gateway rejection (`Submitted -> Rejected`) |
+| `...9998` | `503` (first 2 calls per `Idempotency-Key`), then `200 OK` | `mock_ttn.temporarily_unavailable` then `200` receipt | Transient outage + exponential backoff recovery |
+| `...9997` | `200 OK` after configurable delay (`MockTtn:Delay:AmbiguousTimeoutMilliseconds`) | Persists `200` result before sleeping; replay returns `Idempotent-Replayed: true` | Ambiguous client timeout / post-200 crash recovery |
+| `...9996` | `429 Too Many Requests` (`Retry-After: 1`) | `mock_ttn.rate_limited` | Rate-limit throttle (`Retry-After` + `DeadLettered` at `MaxAttempts`) |

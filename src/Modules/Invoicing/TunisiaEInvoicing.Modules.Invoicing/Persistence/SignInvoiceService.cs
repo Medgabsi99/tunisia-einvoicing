@@ -177,9 +177,9 @@ FOR UPDATE;";
                 signedBytes = _invoiceSigner.Sign(unsignedXml, material);
             }
 
-            // 6. Transition Issued -> Signed, persist signed bytes once, write InvoiceSigned audit, and commit.
+            // 6. Transition Issued -> Signed, persist signed bytes + signer identity once, write InvoiceSigned audit, and commit.
             var signedAt = _clock.UtcNow;
-            invoice.AttachSignedDocument(signedBytes, signedAt);
+            invoice.AttachSignedDocument(signedBytes, signedAt, thumbprint, signerKind.ToString());
             await _dbContext.SaveChangesAsync(cancellationToken);
 
             await _auditLogWriter.WriteAsync(new AuditEntry(

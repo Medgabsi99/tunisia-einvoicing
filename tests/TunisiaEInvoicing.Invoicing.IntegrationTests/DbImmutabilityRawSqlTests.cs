@@ -333,13 +333,16 @@ INSERT INTO invoicing.invoices (
     supplier_legal_name, supplier_address,
     customer_name, customer_address, customer_matricule_fiscal, total_excl_tax, total_vat, fiscal_stamp, total_payable,
     line_results, vat_summaries, content_hash, issued_at,
-    ttn_reference, ttn_countersigned_bytes, seal_payload, registered_at
+    ttn_reference, ttn_countersigned_bytes, seal_payload, registered_at,
+    rejected_at, ttn_rejection_code
 ) VALUES (
     @id, @tenantId, 1, @status, @number, '2026-09-01', '1234567/A/A/M/000',
     'Sealed Supplier Legal', 'Sealed Supplier Address',
     'Tamper Client', 'Tunis', '7654321/B/B/M/000', 100.000, 19.000, 1.000, 120.000,
     '[]'::jsonb, '[]'::jsonb, '1122334455667788990011223344556677889900112233445566778899001122', NOW(),
-    'TTN-REF-SEED', '\x05060708', '\x090a0b0c', NOW()
+    'TTN-REF-SEED', '\x05060708', '\x090a0b0c', NOW(),
+    CASE WHEN @status = 6 THEN NOW() ELSE NULL END,
+    CASE WHEN @status = 6 THEN 'test.seed_rejected' ELSE NULL END
 );";
             cmd.Parameters.AddWithValue("@id", invoiceId);
             cmd.Parameters.AddWithValue("@tenantId", tenantId);
@@ -616,6 +619,279 @@ VALUES (@id, @tenantId, 'Invoice', 'INV-123', 'Created', 'Initial creation', NOW
 
             var ex = await Assert.ThrowsAsync<PostgresException>(() => cmd.ExecuteNonQueryAsync());
             Assert.Contains("audit_logs table is append-only", ex.Message);
+        }
+    }
+
+    [Fact]
+    public async Task SubmissionReceiptAndRejectionTrigger_BlocksForbiddenTransitionsAndOverwrites()
+    {
+        await using var conn = new NpgsqlConnection(_fixture.ConnectionString);
+        await conn.OpenAsync();
+
+        var validThumbprint = new string('A', 64);
+        var validSha256 = new string('b', 64);
+        const string validReceipt = "hdr.payload.sig";
+
+        async Task<Guid> SeedInvoiceAtStatusAsync(int status, string number)
+        {
+            var id = Guid.NewGuid();
+            var tenantId = Guid.NewGuid();
+            await using var cmd = conn.CreateCommand();
+            cmd.CommandText = @"
+INSERT INTO invoicing.invoices (
+    id, tenant_id, kind, status, number, issue_date, supplier_matricule_fiscal,
+    customer_name, customer_address, total_excl_tax, total_vat, fiscal_stamp, total_payable,
+    line_results, vat_summaries, content_hash, issued_at,
+    signed_document_bytes, signed_at, signer_certificate_thumbprint, signer_kind, submitted_at
+) VALUES (
+    @id, @tenantId, 1, @status, @number, '2026-09-01', '1234567/A/A/M/000',
+    'Trigger Client', 'Tunis', 100.000, 19.000, 1.000, 120.000,
+    '[]'::jsonb, '[]'::jsonb, @hash, NOW(),
+    @signedBytes, CASE WHEN @status >= 3 THEN NOW() ELSE NULL END,
+    CASE WHEN @status >= 3 THEN @thumb ELSE NULL END,
+    CASE WHEN @status >= 3 THEN 'Issuer' ELSE NULL END,
+    CASE WHEN @status >= 4 THEN NOW() ELSE NULL END
+);";
+            cmd.Parameters.AddWithValue("@id", id);
+            cmd.Parameters.AddWithValue("@tenantId", tenantId);
+            cmd.Parameters.AddWithValue("@status", (short)status);
+            cmd.Parameters.AddWithValue("@number", number);
+            cmd.Parameters.AddWithValue("@hash", validSha256);
+            cmd.Parameters.AddWithValue("@signedBytes", status >= 3 ? new byte[] { 1, 2, 3 } : DBNull.Value);
+            cmd.Parameters.AddWithValue("@thumb", validThumbprint);
+            await cmd.ExecuteNonQueryAsync();
+            return id;
+        }
+
+        // 1. Direct Signed (3) -> Registered (5) must fail (mutation proof e target)
+        var signedId = await SeedInvoiceAtStatusAsync(3, $"FAC-2026-{Random.Shared.Next(100000, 999999)}");
+        await using (var cmd = conn.CreateCommand())
+        {
+            cmd.CommandText = @"
+UPDATE invoicing.invoices SET
+    status = 5,
+    ttn_registration_reference = 'MOCK-0011223344556677',
+    ttn_document_sha256 = @sha,
+    ttn_registered_at = NOW(),
+    ttn_receipt = @receipt,
+    ttn_gateway_key_id = 'mock-ttn-001',
+    registered_at = NOW()
+WHERE id = @id;";
+            cmd.Parameters.AddWithValue("@id", signedId);
+            cmd.Parameters.AddWithValue("@sha", validSha256);
+            cmd.Parameters.AddWithValue("@receipt", validReceipt);
+
+            var ex = await Assert.ThrowsAsync<PostgresException>(() => cmd.ExecuteNonQueryAsync());
+            Assert.Contains("Illegal status transition from 3 to 5", ex.Message);
+        }
+
+        // 2. Setting receipt while remaining Submitted (4) without transitioning to Registered (5) fails
+        var submittedId1 = await SeedInvoiceAtStatusAsync(4, $"FAC-2026-{Random.Shared.Next(100000, 999999)}");
+        await using (var cmd = conn.CreateCommand())
+        {
+            cmd.CommandText = @"UPDATE invoicing.invoices SET ttn_receipt = @receipt WHERE id = @id;";
+            cmd.Parameters.AddWithValue("@id", submittedId1);
+            cmd.Parameters.AddWithValue("@receipt", validReceipt);
+
+            var ex = await Assert.ThrowsAsync<PostgresException>(() => cmd.ExecuteNonQueryAsync());
+            Assert.Contains("Submission receipt artifacts can only be set on Submitted -> Registered", ex.Message);
+        }
+
+        // 3. Setting both receipt and rejection on Submitted -> Registered fails
+        await using (var cmd = conn.CreateCommand())
+        {
+            cmd.CommandText = @"
+UPDATE invoicing.invoices SET
+    status = 5,
+    ttn_registration_reference = 'MOCK-0011223344556677',
+    ttn_document_sha256 = @sha,
+    ttn_registered_at = NOW(),
+    ttn_receipt = @receipt,
+    ttn_gateway_key_id = 'mock-ttn-001',
+    ttn_rejection_code = 'mock_ttn.rejected_invalid_supplier',
+    registered_at = NOW()
+WHERE id = @id;";
+            cmd.Parameters.AddWithValue("@id", submittedId1);
+            cmd.Parameters.AddWithValue("@sha", validSha256);
+            cmd.Parameters.AddWithValue("@receipt", validReceipt);
+
+            await Assert.ThrowsAsync<PostgresException>(() => cmd.ExecuteNonQueryAsync());
+        }
+
+        // 4. Receipt > 8 KiB fails CHECK constraint CK_invoices_ttn_receipt_max_bytes
+        await using (var cmd = conn.CreateCommand())
+        {
+            cmd.CommandText = @"
+UPDATE invoicing.invoices SET
+    status = 5,
+    ttn_registration_reference = 'MOCK-0011223344556677',
+    ttn_document_sha256 = @sha,
+    ttn_registered_at = NOW(),
+    ttn_receipt = @bigReceipt,
+    ttn_gateway_key_id = 'mock-ttn-001',
+    registered_at = NOW()
+WHERE id = @id;";
+            cmd.Parameters.AddWithValue("@id", submittedId1);
+            cmd.Parameters.AddWithValue("@sha", validSha256);
+            cmd.Parameters.AddWithValue("@bigReceipt", new string('a', 8193));
+
+            await Assert.ThrowsAsync<PostgresException>(() => cmd.ExecuteNonQueryAsync());
+        }
+
+        // 5. Legal Submitted (4) -> Registered (5) with mock receipt succeeds
+        await using (var cmd = conn.CreateCommand())
+        {
+            cmd.CommandText = @"
+UPDATE invoicing.invoices SET
+    status = 5,
+    ttn_registration_reference = 'MOCK-0011223344556677',
+    ttn_document_sha256 = @sha,
+    ttn_registered_at = NOW(),
+    ttn_receipt = @receipt,
+    ttn_gateway_key_id = 'mock-ttn-001',
+    registered_at = NOW()
+WHERE id = @id;";
+            cmd.Parameters.AddWithValue("@id", submittedId1);
+            cmd.Parameters.AddWithValue("@sha", validSha256);
+            cmd.Parameters.AddWithValue("@receipt", validReceipt);
+            Assert.Equal(1, await cmd.ExecuteNonQueryAsync());
+        }
+
+        // 6. Registered (5) -> Rejected (6) fails, and overwriting receipt fails
+        await using (var cmd = conn.CreateCommand())
+        {
+            cmd.CommandText = @"UPDATE invoicing.invoices SET status = 6, ttn_rejection_code = 'bad', rejected_at = NOW() WHERE id = @id;";
+            cmd.Parameters.AddWithValue("@id", submittedId1);
+            var ex = await Assert.ThrowsAsync<PostgresException>(() => cmd.ExecuteNonQueryAsync());
+            Assert.Contains("Illegal status transition from 5 to 6", ex.Message);
+        }
+
+        await using (var cmd = conn.CreateCommand())
+        {
+            cmd.CommandText = @"UPDATE invoicing.invoices SET ttn_receipt = 'forged.receipt.sig' WHERE id = @id;";
+            cmd.Parameters.AddWithValue("@id", submittedId1);
+            var ex = await Assert.ThrowsAsync<PostgresException>(() => cmd.ExecuteNonQueryAsync());
+            Assert.Contains("Cannot overwrite ttn_receipt", ex.Message);
+        }
+
+        // 7. Legal Submitted (4) -> Rejected (6) succeeds, and subsequent receipt or overwrite fails
+        var submittedId2 = await SeedInvoiceAtStatusAsync(4, $"FAC-2026-{Random.Shared.Next(100000, 999999)}");
+        await using (var cmd = conn.CreateCommand())
+        {
+            cmd.CommandText = @"
+UPDATE invoicing.invoices SET
+    status = 6,
+    ttn_rejection_code = 'mock_ttn.rejected_invalid_supplier',
+    rejection_reason = 'mock_ttn.rejected_invalid_supplier',
+    rejected_at = NOW()
+WHERE id = @id;";
+            cmd.Parameters.AddWithValue("@id", submittedId2);
+            Assert.Equal(1, await cmd.ExecuteNonQueryAsync());
+        }
+
+        await using (var cmd = conn.CreateCommand())
+        {
+            cmd.CommandText = @"UPDATE invoicing.invoices SET ttn_receipt = @receipt WHERE id = @id;";
+            cmd.Parameters.AddWithValue("@id", submittedId2);
+            cmd.Parameters.AddWithValue("@receipt", validReceipt);
+            await Assert.ThrowsAsync<PostgresException>(() => cmd.ExecuteNonQueryAsync());
+        }
+
+        await using (var cmd = conn.CreateCommand())
+        {
+            cmd.CommandText = @"UPDATE invoicing.invoices SET ttn_rejection_code = 'tampered' WHERE id = @id;";
+            cmd.Parameters.AddWithValue("@id", submittedId2);
+            var ex = await Assert.ThrowsAsync<PostgresException>(() => cmd.ExecuteNonQueryAsync());
+            Assert.Contains("Cannot overwrite ttn_rejection_code", ex.Message);
+        }
+    }
+
+    [Fact]
+    public async Task RejectedStatusWithoutReasonOrCodeAndRejectedAt_ViolatesCheckConstraint()
+    {
+        await using var conn = new NpgsqlConnection(_fixture.ConnectionString);
+        await conn.OpenAsync();
+
+        async Task<Guid> SeedSubmittedInvoiceAsync()
+        {
+            var id = Guid.NewGuid();
+            await using var cmd = conn.CreateCommand();
+            cmd.CommandText = @"
+INSERT INTO invoicing.invoices (
+    id, tenant_id, kind, status, number, issue_date, supplier_matricule_fiscal,
+    customer_name, customer_address, total_excl_tax, total_vat, fiscal_stamp, total_payable,
+    line_results, vat_summaries, content_hash, issued_at,
+    signed_document_bytes, signed_at, signer_certificate_thumbprint, signer_kind, submitted_at
+) VALUES (
+    @id, @tenantId, 1, 4, @number, '2026-09-01', '1234567/A/A/M/000',
+    'Constraint Client', 'Tunis', 100.000, 19.000, 1.000, 120.000,
+    '[]'::jsonb, '[]'::jsonb, @hash, NOW(),
+    '\x010203', NOW(), @thumb, 'Issuer', NOW()
+);";
+            cmd.Parameters.AddWithValue("@id", id);
+            cmd.Parameters.AddWithValue("@tenantId", Guid.NewGuid());
+            cmd.Parameters.AddWithValue("@number", $"FAC-2026-{Random.Shared.Next(100000, 999999)}");
+            cmd.Parameters.AddWithValue("@hash", new string('c', 64));
+            cmd.Parameters.AddWithValue("@thumb", new string('D', 64));
+            await cmd.ExecuteNonQueryAsync();
+            return id;
+        }
+
+        // 1. status = 6 with rejected_at IS NOT NULL but BOTH rejection_reason and ttn_rejection_code NULL -> fails CK_invoices_status_rejected
+        var missingBothId = await SeedSubmittedInvoiceAsync();
+        await using (var cmd = conn.CreateCommand())
+        {
+            cmd.CommandText = @"
+UPDATE invoicing.invoices SET
+    status = 6,
+    rejected_at = NOW(),
+    rejection_reason = NULL,
+    ttn_rejection_code = NULL
+WHERE id = @id;";
+            cmd.Parameters.AddWithValue("@id", missingBothId);
+            var ex = await Assert.ThrowsAsync<PostgresException>(() => cmd.ExecuteNonQueryAsync());
+            Assert.Equal("CK_invoices_status_rejected", ex.ConstraintName);
+        }
+
+        // 2. status = 6 with ttn_rejection_code set but rejected_at NULL -> fails CK_invoices_status_rejected
+        var missingTimestampId = await SeedSubmittedInvoiceAsync();
+        await using (var cmd = conn.CreateCommand())
+        {
+            cmd.CommandText = @"
+UPDATE invoicing.invoices SET
+    status = 6,
+    rejected_at = NULL,
+    ttn_rejection_code = 'mock_ttn.rejected_invalid_supplier'
+WHERE id = @id;";
+            cmd.Parameters.AddWithValue("@id", missingTimestampId);
+            var ex = await Assert.ThrowsAsync<PostgresException>(() => cmd.ExecuteNonQueryAsync());
+            Assert.Equal("CK_invoices_status_rejected", ex.ConstraintName);
+        }
+
+        // 3. status = 6 with rejected_at AND ttn_rejection_code (reason NULL) -> succeeds
+        await using (var cmd = conn.CreateCommand())
+        {
+            cmd.CommandText = @"
+UPDATE invoicing.invoices SET
+    status = 6,
+    rejected_at = NOW(),
+    ttn_rejection_code = 'mock_ttn.rejected_invalid_supplier'
+WHERE id = @id;";
+            cmd.Parameters.AddWithValue("@id", missingBothId);
+            Assert.Equal(1, await cmd.ExecuteNonQueryAsync());
+        }
+
+        // 4. status = 6 with rejected_at AND rejection_reason (code NULL) -> succeeds
+        await using (var cmd = conn.CreateCommand())
+        {
+            cmd.CommandText = @"
+UPDATE invoicing.invoices SET
+    status = 6,
+    rejected_at = NOW(),
+    rejection_reason = 'Rejected by upstream mock validation'
+WHERE id = @id;";
+            cmd.Parameters.AddWithValue("@id", missingTimestampId);
+            Assert.Equal(1, await cmd.ExecuteNonQueryAsync());
         }
     }
 }

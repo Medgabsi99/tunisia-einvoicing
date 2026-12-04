@@ -28,5 +28,6 @@
     <ProjectReference Include="..\..\src\Modules\Identity\TunisiaEInvoicing.Modules.Identity.Contracts\TunisiaEInvoicing.Modules.Identity.Contracts.csproj" />
     <ProjectReference Include="..\..\src\Modules\Identity\TunisiaEInvoicing.Modules.Identity\TunisiaEInvoicing.Modules.Identity.csproj" />
     <ProjectReference Include="..\..\src\Apps\TunisiaEInvoicing.Api\TunisiaEInvoicing.Api.csproj" />
+    <ProjectReference Include="..\..\src\Apps\TunisiaEInvoicing.MockTtnGateway\TunisiaEInvoicing.MockTtnGateway.csproj" />
   </ItemGroup>
 </Project>

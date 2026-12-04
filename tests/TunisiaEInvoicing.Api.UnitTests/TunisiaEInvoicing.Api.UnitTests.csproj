@@ -16,5 +16,6 @@
 
   <ItemGroup>
     <ProjectReference Include="..\..\src\Apps\TunisiaEInvoicing.Api\TunisiaEInvoicing.Api.csproj" />
+    <ProjectReference Include="..\..\src\Apps\TunisiaEInvoicing.MockTtnGateway\TunisiaEInvoicing.MockTtnGateway.csproj" />
   </ItemGroup>
 </Project>

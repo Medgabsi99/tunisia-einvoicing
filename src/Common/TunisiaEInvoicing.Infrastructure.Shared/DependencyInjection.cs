@@ -10,6 +10,7 @@ public static class DependencyInjection
     {
         services.AddSingleton<ISystemClock, SystemClock>();
         services.AddHttpContextAccessor();
+        services.AddScoped<BackgroundTenantContext>();
         services.AddScoped<ITenantContext, ClaimsTenantContext>();
 
         if (!string.IsNullOrWhiteSpace(connectionString))

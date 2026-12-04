@@ -97,7 +97,7 @@ try
         builder.Configuration.GetSection(IdempotencyOptions.SectionName));
     builder.Services.AddTaxationModule(builder.Configuration);
     builder.Services.AddComplianceTeifModule(builder.Configuration, builder.Environment);
-    builder.Services.AddSubmissionModule();
+    builder.Services.AddSubmissionModule(builder.Configuration);
     builder.Services.AddAuditModule(builder.Configuration);
     builder.Services.AddIdentityModule(builder.Configuration);
 

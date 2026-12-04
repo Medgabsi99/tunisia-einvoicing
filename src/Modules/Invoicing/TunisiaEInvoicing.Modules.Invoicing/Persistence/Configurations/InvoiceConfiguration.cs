@@ -18,7 +18,19 @@ internal sealed class InvoiceConfiguration : IEntityTypeConfiguration<Invoice>
             t.HasCheckConstraint("CK_invoices_status_issued",
                 "status < 2 OR (number IS NOT NULL AND content_hash IS NOT NULL AND issued_at IS NOT NULL)");
             t.HasCheckConstraint("CK_invoices_status_registered",
-                "status <> 5 OR (ttn_reference IS NOT NULL AND ttn_countersigned_bytes IS NOT NULL AND seal_payload IS NOT NULL AND registered_at IS NOT NULL)");
+                "status <> 5 OR ((ttn_reference IS NOT NULL AND ttn_countersigned_bytes IS NOT NULL AND seal_payload IS NOT NULL AND registered_at IS NOT NULL) OR (ttn_registration_reference IS NOT NULL AND ttn_document_sha256 IS NOT NULL AND ttn_registered_at IS NOT NULL AND ttn_receipt IS NOT NULL AND ttn_gateway_key_id IS NOT NULL AND registered_at IS NOT NULL))");
+            t.HasCheckConstraint("CK_invoices_status_rejected",
+                "status <> 6 OR (rejected_at IS NOT NULL AND (rejection_reason IS NOT NULL OR ttn_rejection_code IS NOT NULL))");
+            t.HasCheckConstraint("CK_invoices_signer_certificate_thumbprint",
+                "signer_certificate_thumbprint IS NULL OR signer_certificate_thumbprint ~ '^[0-9A-Fa-f]{64}$'");
+            t.HasCheckConstraint("CK_invoices_signer_kind",
+                "signer_kind IS NULL OR signer_kind IN ('Issuer', 'AuthorisedPerson')");
+            t.HasCheckConstraint("CK_invoices_ttn_document_sha256",
+                "ttn_document_sha256 IS NULL OR ttn_document_sha256 ~ '^[0-9A-Fa-f]{64}$'");
+            t.HasCheckConstraint("CK_invoices_ttn_receipt_max_bytes",
+                "ttn_receipt IS NULL OR octet_length(ttn_receipt) <= 8192");
+            t.HasCheckConstraint("CK_invoices_receipt_rejection_exclusive",
+                "(ttn_registration_reference IS NULL AND ttn_document_sha256 IS NULL AND ttn_registered_at IS NULL AND ttn_receipt IS NULL AND ttn_gateway_key_id IS NULL) OR ttn_rejection_code IS NULL");
         });
 
         builder.HasKey(x => x.Id);
@@ -102,6 +114,38 @@ internal sealed class InvoiceConfiguration : IEntityTypeConfiguration<Invoice>
         builder.Property(x => x.ContentHash)
             .HasColumnName("content_hash")
             .HasColumnType("character(64)");
+
+        builder.Property(x => x.SignerCertificateThumbprint)
+            .HasColumnName("signer_certificate_thumbprint")
+            .HasColumnType("character(64)");
+
+        builder.Property(x => x.SignerKind)
+            .HasColumnName("signer_kind")
+            .HasMaxLength(32);
+
+        builder.Property(x => x.TtnRegistrationReference)
+            .HasColumnName("ttn_registration_reference")
+            .HasMaxLength(100);
+
+        builder.Property(x => x.TtnDocumentSha256)
+            .HasColumnName("ttn_document_sha256")
+            .HasColumnType("character(64)");
+
+        builder.Property(x => x.TtnRegisteredAt)
+            .HasColumnName("ttn_registered_at")
+            .HasColumnType("timestamptz");
+
+        builder.Property(x => x.TtnReceipt)
+            .HasColumnName("ttn_receipt")
+            .HasColumnType("text");
+
+        builder.Property(x => x.TtnGatewayKeyId)
+            .HasColumnName("ttn_gateway_key_id")
+            .HasMaxLength(128);
+
+        builder.Property(x => x.TtnRejectionCode)
+            .HasColumnName("ttn_rejection_code")
+            .HasMaxLength(128);
 
         builder.Property(x => x.RejectionReason)
             .HasColumnName("rejection_reason")

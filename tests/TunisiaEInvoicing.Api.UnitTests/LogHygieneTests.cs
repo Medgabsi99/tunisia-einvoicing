@@ -638,4 +638,85 @@ public sealed class LogHygieneTests
                 Error: null));
         }
     }
+
+    [Fact]
+    public async Task MockTtnGateway_DoesNotLogApiKeys_XmlBodies_OrReceipts()
+    {
+        var sink = new InMemoryLogSink();
+        const string envVarName = "LOG_HYGIENE_MOCK_TTN_API_KEY";
+        const string secretApiKey = "mock-ttn-secret-api-key-998877";
+        const string markerCustomer = "MARKER-MOCK-TTN-CUSTOMER-SECRET";
+        const string markerMf = "7776665/C/C/M/000";
+
+        Environment.SetEnvironmentVariable(envVarName, secretApiKey);
+        try
+        {
+            using var factory = ApiUnitTestFactory.CreateMockTtnGateway(builder =>
+            {
+                builder.UseSetting("MockTtn:Auth:ApiKeyEnvironmentVariable", envVarName);
+                builder.ConfigureServices(services => services.AddSingleton<ILogEventSink>(sink));
+            });
+
+            var client = factory.CreateClient();
+            var xml = Encoding.UTF8.GetBytes($"""
+                <?xml version="1.0" encoding="utf-8"?>
+                <PlaceholderTeifInvoice xmlns="urn:example:einvoicing:placeholder:v0">
+                  <documentHeader>
+                    <number>FAC-2026-000777</number>
+                    <kind>Invoice</kind>
+                    <issueDate>2026-12-04</issueDate>
+                    <currency>TND</currency>
+                  </documentHeader>
+                  <supplier>
+                    <matriculeFiscal>{markerMf}</matriculeFiscal>
+                  </supplier>
+                  <customer>
+                    <name>{markerCustomer}</name>
+                    <address>Secret Street</address>
+                  </customer>
+                </PlaceholderTeifInvoice>
+                """);
+
+            using var req = new HttpRequestMessage(HttpMethod.Post, "/mock-ttn/v0/invoices")
+            {
+                Content = new ByteArrayContent(xml)
+            };
+            req.Content.Headers.ContentType = new MediaTypeHeaderValue("application/xml");
+            req.Headers.TryAddWithoutValidation("X-Mock-Ttn-Api-Key", secretApiKey);
+            req.Headers.TryAddWithoutValidation("Idempotency-Key", Guid.NewGuid().ToString("D"));
+
+            var resp = await client.SendAsync(req);
+            resp.EnsureSuccessStatusCode();
+
+            var json = await resp.Content.ReadFromJsonAsync<System.Text.Json.JsonElement>();
+            var receipt = json.GetProperty("receipt").GetString()!;
+
+            // Non-vacuous check: ensure gateway logged the outcome
+            Assert.NotEmpty(sink.Events);
+            Assert.Contains(sink.Events, e => e.RenderMessage(CultureInfo.InvariantCulture).Contains("Mock TTN gateway", StringComparison.Ordinal));
+
+            foreach (var logEvent in sink.Events)
+            {
+                var rendered = logEvent.RenderMessage(CultureInfo.InvariantCulture);
+                Assert.DoesNotContain(secretApiKey, rendered, StringComparison.OrdinalIgnoreCase);
+                Assert.DoesNotContain(markerCustomer, rendered, StringComparison.OrdinalIgnoreCase);
+                Assert.DoesNotContain(markerMf, rendered, StringComparison.OrdinalIgnoreCase);
+                Assert.DoesNotContain("<PlaceholderTeifInvoice", rendered, StringComparison.OrdinalIgnoreCase);
+                Assert.DoesNotContain(receipt, rendered, StringComparison.Ordinal);
+
+                foreach (var (_, propValue) in logEvent.Properties)
+                {
+                    var propStr = propValue.ToString();
+                    Assert.DoesNotContain(secretApiKey, propStr, StringComparison.OrdinalIgnoreCase);
+                    Assert.DoesNotContain(markerCustomer, propStr, StringComparison.OrdinalIgnoreCase);
+                    Assert.DoesNotContain(markerMf, propStr, StringComparison.OrdinalIgnoreCase);
+                    Assert.DoesNotContain(receipt, propStr, StringComparison.Ordinal);
+                }
+            }
+        }
+        finally
+        {
+            Environment.SetEnvironmentVariable(envVarName, null);
+        }
+    }
 }

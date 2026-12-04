@@ -1,0 +1,18 @@
+<Project Sdk="Microsoft.NET.Sdk.Web">
+  <PropertyGroup>
+    <RootNamespace>TunisiaEInvoicing.MockTtnGateway</RootNamespace>
+    <AssemblyName>TunisiaEInvoicing.MockTtnGateway</AssemblyName>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <InternalsVisibleTo Include="TunisiaEInvoicing.MockTtnGateway.IntegrationTests" />
+    <InternalsVisibleTo Include="TunisiaEInvoicing.Submission.IntegrationTests" />
+    <InternalsVisibleTo Include="TunisiaEInvoicing.Api.UnitTests" />
+    <InternalsVisibleTo Include="TunisiaEInvoicing.ArchitectureTests" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <PackageReference Include="Serilog.AspNetCore" />
+    <PackageReference Include="Serilog.Sinks.Console" />
+  </ItemGroup>
+</Project>

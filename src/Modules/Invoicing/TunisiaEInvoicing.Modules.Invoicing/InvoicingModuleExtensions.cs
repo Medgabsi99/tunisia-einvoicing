@@ -42,6 +42,7 @@ public static class InvoicingModuleExtensions
         services.AddScoped<INumberSequenceAllocator, PostgresNumberSequenceAllocator>();
         services.AddScoped<IIssueInvoiceService, IssueInvoiceService>();
         services.AddScoped<ISignInvoiceService, SignInvoiceService>();
+        services.AddScoped<IInvoiceSubmissionStateService, InvoiceSubmissionStateService>();
         services.AddScoped<IInvoiceApplicationService, InvoiceApplicationService>();
         services.AddScoped<ITenantProfileService, TenantProfileService>();
         services.AddHostedService<IdempotencyKeyCleanupWorker>();

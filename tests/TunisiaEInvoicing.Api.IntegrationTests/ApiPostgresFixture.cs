@@ -10,6 +10,7 @@ using TunisiaEInvoicing.Infrastructure.Shared;
 using TunisiaEInvoicing.Modules.Audit.Persistence;
 using TunisiaEInvoicing.Modules.Identity.Persistence;
 using TunisiaEInvoicing.Modules.Invoicing.Persistence;
+using TunisiaEInvoicing.Modules.Submission.Persistence;
 using TunisiaEInvoicing.Modules.Taxation.Persistence;
 using Xunit;
 
@@ -63,6 +64,15 @@ public sealed class ApiPostgresFixture : IAsyncLifetime
         {
             await ctx.Database.MigrateAsync();
         }
+
+        var submissionOptions = new DbContextOptionsBuilder<SubmissionDbContext>()
+            .UseNpgsql(ConnectionString, n => n.MigrationsHistoryTable("__EFMigrationsHistory", "submission"))
+            .Options;
+        await using (var uow5 = new UnitOfWork(ConnectionString))
+        await using (var ctx = new SubmissionDbContext(submissionOptions, new DevTenantContext(), uow5))
+        {
+            await ctx.Database.MigrateAsync();
+        }
     }
 
     public async Task DisposeAsync()
@@ -102,6 +112,7 @@ public sealed class ApiPostgresFixture : IAsyncLifetime
             builder.UseSetting("APPLY_MIGRATIONS", "false");
             builder.UseSetting("SEED_DEV_USERS", "false");
             builder.UseSetting("Invoicing:Idempotency:Cleanup:Enabled", "false");
+            builder.UseSetting("Submission:Worker:Enabled", "false");
             configureBuilder?.Invoke(builder);
         });
     }

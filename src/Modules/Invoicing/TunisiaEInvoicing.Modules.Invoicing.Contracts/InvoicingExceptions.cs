@@ -191,3 +191,33 @@ public sealed class InvoiceIntegrityException : Exception
     {
     }
 }
+
+public sealed class InvoiceAlreadySubmittedException : Exception
+{
+    public string CurrentStatus { get; }
+
+    public InvoiceAlreadySubmittedException(string currentStatus)
+        : base($"Invoice has already been submitted and is currently in '{currentStatus}' state.")
+    {
+        CurrentStatus = currentStatus;
+    }
+}
+
+public sealed class InvoiceSignerIdentityMissingException : Exception
+{
+    public InvoiceSignerIdentityMissingException()
+        : base("Signed invoice is missing persisted signer certificate identity.")
+    {
+    }
+}
+
+public sealed class InvoiceNotSubmittedException : Exception
+{
+    public string CurrentStatus { get; }
+
+    public InvoiceNotSubmittedException(string currentStatus)
+        : base($"Operation requires 'Submitted' state, but invoice is in '{currentStatus}' state.")
+    {
+        CurrentStatus = currentStatus;
+    }
+}
