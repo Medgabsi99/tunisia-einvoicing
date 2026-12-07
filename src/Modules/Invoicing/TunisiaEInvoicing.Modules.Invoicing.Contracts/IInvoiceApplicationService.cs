@@ -98,7 +98,11 @@ public sealed record InvoiceSummaryContractDto(
     uint ConcurrencyToken,
     string? SupplierLegalName = null,
     string? SupplierAddress = null,
-    DateTimeOffset? SignedAt = null);
+    DateTimeOffset? SignedAt = null,
+    DateTimeOffset? SubmittedAt = null,
+    DateTimeOffset? RegisteredAt = null,
+    string? RegistrationReference = null,
+    string? RejectionCode = null);
 
 public sealed record InvoiceDetailContractDto(
     Guid Id,
@@ -116,7 +120,11 @@ public sealed record InvoiceDetailContractDto(
     uint ConcurrencyToken,
     string? SupplierLegalName = null,
     string? SupplierAddress = null,
-    DateTimeOffset? SignedAt = null);
+    DateTimeOffset? SignedAt = null,
+    DateTimeOffset? SubmittedAt = null,
+    DateTimeOffset? RegisteredAt = null,
+    string? RegistrationReference = null,
+    string? RejectionCode = null);
 
 public sealed record InvoicePageContractDto(
     IReadOnlyList<InvoiceSummaryContractDto> Items,

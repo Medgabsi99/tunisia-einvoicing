@@ -667,6 +667,12 @@ INSERT INTO invoicing.invoices (
 
         public Task MarkRejectedAsync(RejectInvoiceSubmissionCommand command, CancellationToken cancellationToken = default)
             => inner.MarkRejectedAsync(command, cancellationToken);
+
+        public Task<InvoiceSubmissionProjectionDto?> GetSubmissionProjectionAsync(Guid invoiceId, CancellationToken cancellationToken = default)
+            => inner.GetSubmissionProjectionAsync(invoiceId, cancellationToken);
+
+        public Task<InvoiceRegistrationReceiptDto?> GetRegistrationReceiptAsync(Guid invoiceId, CancellationToken cancellationToken = default)
+            => inner.GetRegistrationReceiptAsync(invoiceId, cancellationToken);
     }
 
     private async Task DeferPendingRowsAsync(Guid? invoiceId = null)
@@ -1072,6 +1078,72 @@ WHERE tenant_id = @t AND entity_id = @id;";
         Assert.StartsWith("MOCK-", r.GetString(1), StringComparison.Ordinal);
     }
 
+    [Fact]
+    public async Task Worker_WhenInvoiceStatusIsNotSubmitted_DeadLettersWithMismatchWithoutCallingGateway()
+    {
+        await DeferPendingRowsAsync();
+        var clock = new MutableTestTimeProvider(DateTimeOffset.UtcNow);
+        var gatewayProbe = new RecordingGatewayProbeHandler();
+
+        await using var sp = _fixture.BuildServiceProvider(
+            clock,
+            gatewayHandlerFactory: () => gatewayProbe);
+
+        var tenantId = TenantId.New();
+        var invoiceId = await CreateSignedInvoiceAsync(sp, tenantId);
+        await EnqueueAsync(sp, tenantId, invoiceId);
+
+        // Force the invoice out of Submitted (4) -> Rejected (6) via raw SQL (a legal transition permitted
+        // by invoicing.prevent_invoice_tampering when rejected_at and ttn_rejection_code are set).
+        await using (var conn = new NpgsqlConnection(_fixture.ConnectionString))
+        {
+            await conn.OpenAsync();
+            await using var cmd = conn.CreateCommand();
+            cmd.CommandText = @"
+UPDATE invoicing.invoices
+SET status = 6,
+    rejected_at = NOW(),
+    ttn_rejection_code = 'test.forced_rejected'
+WHERE id = @id AND tenant_id = @tenantId;";
+            cmd.Parameters.AddWithValue("@id", invoiceId);
+            cmd.Parameters.AddWithValue("@tenantId", tenantId.Value);
+            Assert.Equal(1, await cmd.ExecuteNonQueryAsync());
+        }
+
+        var worker = sp.GetRequiredService<SubmissionWorker>();
+        await worker.ProcessSingleBatchAsync(CancellationToken.None);
+
+        // Gateway MUST NOT be invoked when invoice status is not Submitted.
+        Assert.Empty(gatewayProbe.SentIdempotencyKeys);
+
+        var status = await GetStatusAsync(sp, tenantId, invoiceId);
+        Assert.NotNull(status);
+        Assert.Equal("DeadLettered", status!.State);
+        Assert.Equal("submission.invoice_state_mismatch", status.LastErrorCode);
+
+        // Invoice must remain untouched in Rejected (6) with original code, plus SubmissionDeadLettered audit entry recorded.
+        await using (var conn = new NpgsqlConnection(_fixture.ConnectionString))
+        {
+            await conn.OpenAsync();
+
+            await using var invCmd = conn.CreateCommand();
+            invCmd.CommandText = "SELECT status, ttn_rejection_code FROM invoicing.invoices WHERE id = @id AND tenant_id = @tenantId;";
+            invCmd.Parameters.AddWithValue("@id", invoiceId);
+            invCmd.Parameters.AddWithValue("@tenantId", tenantId.Value);
+            await using var r = await invCmd.ExecuteReaderAsync();
+            Assert.True(await r.ReadAsync());
+            Assert.Equal((short)6, r.GetInt16(0));
+            Assert.Equal("test.forced_rejected", r.GetString(1));
+            await r.DisposeAsync();
+
+            await using var auditCmd = conn.CreateCommand();
+            auditCmd.CommandText = "SELECT COUNT(*) FROM audit.audit_logs WHERE tenant_id = @tenantId AND entity_id = @id AND action = 'SubmissionDeadLettered' AND details = 'submission.invoice_state_mismatch';";
+            auditCmd.Parameters.AddWithValue("@tenantId", tenantId.Value);
+            auditCmd.Parameters.AddWithValue("@id", invoiceId.ToString());
+            Assert.Equal(1L, Convert.ToInt64(await auditCmd.ExecuteScalarAsync(), CultureInfo.InvariantCulture));
+        }
+    }
+
     private sealed class ClassificationScenarioHandler(string scenarioKey) : DelegatingHandler
     {
         protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
@@ -1166,6 +1238,12 @@ WHERE tenant_id = @t AND entity_id = @id;";
 
         public Task MarkRejectedAsync(RejectInvoiceSubmissionCommand command, CancellationToken cancellationToken = default)
             => inner.MarkRejectedAsync(command, cancellationToken);
+
+        public Task<InvoiceSubmissionProjectionDto?> GetSubmissionProjectionAsync(Guid invoiceId, CancellationToken cancellationToken = default)
+            => inner.GetSubmissionProjectionAsync(invoiceId, cancellationToken);
+
+        public Task<InvoiceRegistrationReceiptDto?> GetRegistrationReceiptAsync(Guid invoiceId, CancellationToken cancellationToken = default)
+            => inner.GetRegistrationReceiptAsync(invoiceId, cancellationToken);
     }
 
     private sealed class AlwaysThrowingStateService(Action onCall) : IInvoiceSubmissionStateService
@@ -1183,6 +1261,12 @@ WHERE tenant_id = @t AND entity_id = @id;";
             => throw new InvalidOperationException("Simulated persistent state service failure.");
 
         public Task MarkRejectedAsync(RejectInvoiceSubmissionCommand command, CancellationToken cancellationToken = default)
+            => throw new InvalidOperationException("Simulated persistent state service failure.");
+
+        public Task<InvoiceSubmissionProjectionDto?> GetSubmissionProjectionAsync(Guid invoiceId, CancellationToken cancellationToken = default)
+            => throw new InvalidOperationException("Simulated persistent state service failure.");
+
+        public Task<InvoiceRegistrationReceiptDto?> GetRegistrationReceiptAsync(Guid invoiceId, CancellationToken cancellationToken = default)
             => throw new InvalidOperationException("Simulated persistent state service failure.");
     }
 

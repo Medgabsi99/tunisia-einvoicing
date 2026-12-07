@@ -3,6 +3,7 @@ namespace TunisiaEInvoicing.MockTtnGateway;
 using System;
 using System.Globalization;
 using System.IO;
+using System.Net.Http;
 using System.Net.Http.Headers;
 using System.Security.Cryptography;
 using System.Text;
@@ -37,8 +38,13 @@ internal sealed class Program
             new EventId(7102, "MockTtnInvoiceProcessed"),
             "Mock TTN gateway handled idempotency key {IdempotencyKey} with status {StatusCode} code {Code} replayed {IsReplayed}.");
 
-    public static void Main(string[] args)
+    public static int Main(string[] args)
     {
+        if (args.Length == 1 && string.Equals(args[0], "--healthcheck", StringComparison.OrdinalIgnoreCase))
+        {
+            return RunHealthcheckAsync().GetAwaiter().GetResult();
+        }
+
         Log.Logger = new LoggerConfiguration()
             .MinimumLevel.Information()
             .MinimumLevel.Override("Microsoft.AspNetCore.Hosting.Diagnostics", LogEventLevel.Warning)
@@ -102,6 +108,25 @@ internal sealed class Program
         finally
         {
             Log.CloseAndFlush();
+        }
+
+        return 0;
+    }
+
+    private static async Task<int> RunHealthcheckAsync()
+    {
+        try
+        {
+            using var handler = new SocketsHttpHandler { AllowAutoRedirect = false, UseCookies = false, UseProxy = false };
+            using var invoker = new HttpMessageInvoker(handler);
+            using var request = new HttpRequestMessage(HttpMethod.Get, "http://127.0.0.1:5100/health/live");
+            using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(3));
+            using var response = await invoker.SendAsync(request, cts.Token);
+            return response.IsSuccessStatusCode ? 0 : 1;
+        }
+        catch
+        {
+            return 1;
         }
     }
 

@@ -89,6 +89,73 @@ public sealed class ModuleBoundaryTests
         Assert.Empty(violations);
     }
 
+    [Fact]
+    public void Rule8_BackgroundTenantContextSetTenantMustBeConfinedToExplicitAllowList()
+    {
+        // ADR 0008 (R8): BackgroundTenantContext.SetTenant replaces HTTP-claim tenant scoping for
+        // non-HTTP workers and may only be called from an explicit allow-list of production classes.
+        var allowedCallers = new HashSet<string>(StringComparer.Ordinal)
+        {
+            "TunisiaEInvoicing.Modules.Submission.SubmissionWorker"
+        };
+
+        Assert.Single(allowedCallers);
+
+        var productionAssemblies = ModuleAssemblies
+            .Concat(ContractAssemblies)
+            .Append(typeof(Program).Assembly)
+            .Append(typeof(TunisiaEInvoicing.MockTtnGateway.Program).Assembly)
+            .Append(typeof(TunisiaEInvoicing.Infrastructure.Shared.BackgroundTenantContext).Assembly)
+            .ToArray();
+
+        var violations = FindRule8Violations(productionAssemblies, allowedCallers);
+        Assert.Empty(violations);
+    }
+
+    [Fact]
+    public void ProofOfRule8_DetectsUnauthorizedBackgroundTenantSetTenant()
+    {
+        var allowedCallers = new HashSet<string>(StringComparer.Ordinal)
+        {
+            "TunisiaEInvoicing.Modules.Submission.SubmissionWorker"
+        };
+
+        var violations = FindRule8Violations([typeof(ViolatingSetTenantCaller).Assembly], allowedCallers);
+
+        Assert.NotEmpty(violations);
+        Assert.Contains(violations, v => v.Contains("ViolatingSetTenantCaller.BadMethod"));
+    }
+
+    [Fact]
+    public void Rule8_NonVacuity_DetectsSetTenantInSubmissionWorker()
+    {
+        var workerType = SubmissionAssembly.GetType(
+            "TunisiaEInvoicing.Modules.Submission.SubmissionWorker",
+            throwOnError: true)!;
+
+        var typesToInspect = new List<Type> { workerType };
+        typesToInspect.AddRange(workerType.GetNestedTypes(BindingFlags.Public | BindingFlags.NonPublic));
+
+        var detected = false;
+        foreach (var type in typesToInspect)
+        {
+            foreach (var method in type.GetMethods(BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance | BindingFlags.Static | BindingFlags.DeclaredOnly))
+            {
+                var il = method.GetMethodBody()?.GetILAsByteArray();
+                if (il is not null && CallsMethodOnDeclaringType(
+                    il,
+                    method.Module,
+                    typeof(TunisiaEInvoicing.Infrastructure.Shared.BackgroundTenantContext),
+                    "SetTenant"))
+                {
+                    detected = true;
+                }
+            }
+        }
+
+        Assert.True(detected);
+    }
+
     private static readonly HashSet<string> AllowedNonJwtTimeProviderFiles = new(StringComparer.OrdinalIgnoreCase)
     {
         Path.Combine("src", "Apps", "TunisiaEInvoicing.MockTtnGateway", "Program.cs"),
@@ -708,7 +775,52 @@ public sealed class ModuleBoundaryTests
         return violations;
     }
 
+    internal static List<string> FindRule8Violations(
+        IEnumerable<Assembly> assemblies,
+        ISet<string> allowedCallers)
+    {
+        var violations = new List<string>();
+        var targetType = typeof(TunisiaEInvoicing.Infrastructure.Shared.BackgroundTenantContext);
+
+        foreach (var assembly in assemblies)
+        {
+            foreach (var type in assembly.GetTypes())
+            {
+                foreach (var method in type.GetMethods(BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance | BindingFlags.Static | BindingFlags.DeclaredOnly))
+                {
+                    var body = method.GetMethodBody();
+                    if (body is null) continue;
+
+                    var il = body.GetILAsByteArray();
+                    if (il is null) continue;
+
+                    if (CallsMethodOnDeclaringType(il, method.Module, targetType, "SetTenant"))
+                    {
+                        var effectiveType = type.IsNested ? type.DeclaringType! : type;
+                        var callerTypeName = effectiveType.FullName ?? effectiveType.Name;
+
+                        if (!allowedCallers.Contains(callerTypeName))
+                        {
+                            violations.Add(
+                                $"Unauthorized call to 'BackgroundTenantContext.SetTenant' detected in '{callerTypeName}.{method.Name}'. " +
+                                "Background tenant overrides may only be invoked from approved worker classes (Rule 8).");
+                        }
+                    }
+                }
+            }
+        }
+
+        return violations;
+    }
+
     internal static bool CallsMethodNamed(byte[] il, Module module, string targetMethodName)
+        => CallsMethodOnDeclaringType(il, module, declaringType: null, targetMethodName);
+
+    internal static bool CallsMethodOnDeclaringType(
+        byte[] il,
+        Module module,
+        Type? declaringType,
+        string targetMethodName)
     {
         for (var i = 0; i < il.Length - 4; i++)
         {
@@ -719,7 +831,9 @@ public sealed class ModuleBoundaryTests
                 try
                 {
                     var resolved = module.ResolveMethod(token);
-                    if (resolved is not null && resolved.Name.Equals(targetMethodName, StringComparison.Ordinal))
+                    if (resolved is not null &&
+                        resolved.Name.Equals(targetMethodName, StringComparison.Ordinal) &&
+                        (declaringType is null || resolved.DeclaringType == declaringType))
                     {
                         return true;
                     }
@@ -751,5 +865,14 @@ internal static class TestQueryFilterExtensions
 {
     public static void IgnoreQueryFilters()
     {
+    }
+}
+
+internal sealed class ViolatingSetTenantCaller
+{
+    public static void BadMethod()
+    {
+        var ctx = new TunisiaEInvoicing.Infrastructure.Shared.BackgroundTenantContext();
+        ctx.SetTenant(TunisiaEInvoicing.Infrastructure.Shared.TenantId.New());
     }
 }

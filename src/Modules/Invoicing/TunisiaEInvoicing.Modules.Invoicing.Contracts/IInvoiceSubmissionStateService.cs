@@ -26,6 +26,18 @@ public sealed record RejectInvoiceSubmissionCommand(
     string RejectionCode,
     DateTimeOffset RejectedAt);
 
+public sealed record InvoiceSubmissionProjectionDto(
+    string? RegistrationReference,
+    DateTimeOffset? RegisteredAt,
+    string? RejectionCode);
+
+public sealed record InvoiceRegistrationReceiptDto(
+    string RegistrationReference,
+    DateTimeOffset RegisteredAt,
+    string DocumentSha256,
+    string GatewayKeyId,
+    string Receipt);
+
 /// <summary>
 /// Cross-module contract exposed by Invoicing so the Submission module can atomically
 /// enqueue signed invoices and persist verified TTN gateway outcomes without referencing
@@ -48,5 +60,13 @@ public interface IInvoiceSubmissionStateService
 
     Task MarkRejectedAsync(
         RejectInvoiceSubmissionCommand command,
+        CancellationToken cancellationToken = default);
+
+    Task<InvoiceSubmissionProjectionDto?> GetSubmissionProjectionAsync(
+        Guid invoiceId,
+        CancellationToken cancellationToken = default);
+
+    Task<InvoiceRegistrationReceiptDto?> GetRegistrationReceiptAsync(
+        Guid invoiceId,
         CancellationToken cancellationToken = default);
 }

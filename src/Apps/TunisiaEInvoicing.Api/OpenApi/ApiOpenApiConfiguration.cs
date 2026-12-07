@@ -73,6 +73,9 @@ internal static class ApiOpenApiConfiguration
             typeof(InvoiceDetailResponse),
             typeof(InvoiceSummaryResponse),
             typeof(SignInvoiceResponse),
+            typeof(SubmitInvoiceResponse),
+            typeof(SubmissionStatusResponse),
+            typeof(RegistrationReceiptResponse),
             typeof(PagedResponse<InvoiceSummaryResponse>),
             typeof(PagedResponse<AuditLogItemResponse>),
             typeof(TenantProfileResponse),
@@ -165,7 +168,12 @@ internal static class ApiOpenApiConfiguration
         {
             var response = new OpenApiResponse
             {
-                Description = status == 201 ? "Created" : "OK"
+                Description = status switch
+                {
+                    201 => "Created",
+                    202 => "Accepted",
+                    _ => "OK"
+                }
             };
 
             if (successSchema is not null)
@@ -205,7 +213,8 @@ internal static class ApiOpenApiConfiguration
                     }
 
                     if (string.Equals(headerName, "Location", StringComparison.OrdinalIgnoreCase) &&
-                        status != 201)
+                        status != 201 &&
+                        status != 202)
                     {
                         continue;
                     }
@@ -324,7 +333,7 @@ internal static class ApiOpenApiConfiguration
             },
             "Cache-Control" => new OpenApiHeader
             {
-                Description = "Cache control directive ('no-store') prohibiting caching of downloaded signed XML documents.",
+                Description = "Cache control directive ('no-store') prohibiting caching of signed XML documents, submission statuses, or MOCK receipts.",
                 Schema = new OpenApiSchema { Type = JsonSchemaType.String }
             },
             "X-Content-Type-Options" => new OpenApiHeader
@@ -335,6 +344,16 @@ internal static class ApiOpenApiConfiguration
             "X-Document-Profile" => new OpenApiHeader
             {
                 Description = "Profile label ('placeholder-v0; interim-xmldsig') explicitly denoting placeholder XML that is NOT TEIF-compliant, NOT XAdES, NOT qualified, and NOT TTN-accepted.",
+                Schema = new OpenApiSchema { Type = JsonSchemaType.String }
+            },
+            "X-Mock-Ttn-Profile" => new OpenApiHeader
+            {
+                Description = "Mock gateway profile label ('mock-v0') explicitly denoting a local MOCK TTN simulation protocol, NOT real El Fatoora/TTN.",
+                Schema = new OpenApiSchema { Type = JsonSchemaType.String }
+            },
+            "X-Mock-Ttn-Notice" => new OpenApiHeader
+            {
+                Description = "Honesty notice ('MOCK receipt, not a TTN countersignature') clarifying that the payload is a MOCK test receipt and NOT a TTN countersignature.",
                 Schema = new OpenApiSchema { Type = JsonSchemaType.String }
             },
             _ => new OpenApiHeader

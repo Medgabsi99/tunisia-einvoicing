@@ -19,6 +19,7 @@ using TunisiaEInvoicing.Modules.Audit.Contracts;
 using TunisiaEInvoicing.Modules.Compliance.Teif.Contracts;
 using TunisiaEInvoicing.Modules.Identity.Contracts;
 using TunisiaEInvoicing.Modules.Invoicing.Contracts;
+using TunisiaEInvoicing.Modules.Submission.Contracts;
 using Xunit;
 
 public sealed class LogHygieneTests
@@ -718,5 +719,116 @@ public sealed class LogHygieneTests
         {
             Environment.SetEnvironmentVariable(envVarName, null);
         }
+    }
+
+    [Fact]
+    public async Task SubmissionHttpEndpoints_DoNotLogReceipts_XmlBytes_OrInternalExceptions()
+    {
+        var sink = new InMemoryLogSink();
+        var invoiceId = Guid.NewGuid();
+        var submissionId = Guid.NewGuid();
+        const string markerReceipt = "eyJhbGciOiJSUzI1NiJ9.eyJNT0NLIjoiU0VDUkVUX1JFQ0VJUFRfOTk4OCJ9.MOCKSIG9988";
+        const string markerXml = "<PlaceholderTeifInvoice>SECRET_XML_9988</PlaceholderTeifInvoice>";
+        const string markerExceptionMessage = "SENSITIVE_DB_CONN_STRING_OR_KEY_9988";
+
+        using var factory = ApiUnitTestFactory.Create(builder =>
+        {
+            builder.ConfigureServices(services =>
+            {
+                services.AddSingleton<ILogEventSink>(sink);
+                services.AddScoped<ISubmissionService>(_ => new StubSubmissionServiceForLogTest(submissionId, invoiceId, markerExceptionMessage));
+                services.AddScoped<IInvoiceSubmissionStateService>(_ => new StubReceiptStateServiceForLogTest(markerReceipt, markerXml));
+                services.AddScoped<IInvoiceApplicationService>(_ => new StubInvoiceServiceForSignLogTest(Encoding.UTF8.GetBytes(markerXml)));
+            });
+        });
+
+        string adminToken;
+        using (var scope = factory.Services.CreateScope())
+        {
+            var tokenService = scope.ServiceProvider.GetRequiredService<ITokenService>();
+            var admin = new UserDto(Guid.NewGuid(), Guid.NewGuid(), "submit-log@tenant.tn", UserRole.Admin, true, DateTimeOffset.UtcNow);
+            adminToken = tokenService.GenerateAccessToken(admin, Guid.NewGuid(), DateTimeOffset.UtcNow);
+        }
+
+        var client = factory.CreateClient();
+        client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", adminToken);
+
+        var submitResp = await client.PostAsync($"/api/v1/invoices/{invoiceId}/submit", null);
+        Assert.Equal(System.Net.HttpStatusCode.Accepted, submitResp.StatusCode);
+
+        var statusResp = await client.GetAsync($"/api/v1/invoices/{invoiceId}/submission");
+        Assert.Equal(System.Net.HttpStatusCode.OK, statusResp.StatusCode);
+
+        var receiptResp = await client.GetAsync($"/api/v1/invoices/{invoiceId}/registration-receipt");
+        Assert.Equal(System.Net.HttpStatusCode.OK, receiptResp.StatusCode);
+
+        var failedSubmitResp = await client.PostAsync($"/api/v1/invoices/{Guid.Empty}/submit", null);
+        Assert.Equal(System.Net.HttpStatusCode.BadRequest, failedSubmitResp.StatusCode);
+
+        Assert.NotEmpty(sink.Events);
+        foreach (var logEvent in sink.Events)
+        {
+            var msg = logEvent.RenderMessage(CultureInfo.InvariantCulture);
+            Assert.DoesNotContain(markerReceipt, msg, StringComparison.Ordinal);
+            Assert.DoesNotContain(markerXml, msg, StringComparison.Ordinal);
+            Assert.DoesNotContain(markerExceptionMessage, msg, StringComparison.Ordinal);
+            Assert.DoesNotContain(adminToken, msg, StringComparison.Ordinal);
+
+            foreach (var prop in logEvent.Properties.Values)
+            {
+                var propStr = prop.ToString();
+                Assert.DoesNotContain(markerReceipt, propStr, StringComparison.Ordinal);
+                Assert.DoesNotContain(markerXml, propStr, StringComparison.Ordinal);
+                Assert.DoesNotContain(markerExceptionMessage, propStr, StringComparison.Ordinal);
+                Assert.DoesNotContain(adminToken, propStr, StringComparison.Ordinal);
+            }
+        }
+    }
+
+    private sealed class StubSubmissionServiceForLogTest(Guid submissionId, Guid expectedInvoiceId, string markerExceptionMessage) : ISubmissionService
+    {
+        public Task<SubmissionEnqueueResultDto> EnqueueAsync(Guid invoiceId, CancellationToken cancellationToken = default)
+        {
+            if (invoiceId != expectedInvoiceId)
+            {
+                throw new InvalidOperationException(markerExceptionMessage);
+            }
+
+            return Task.FromResult(new SubmissionEnqueueResultDto(submissionId, invoiceId, "Pending", DateTimeOffset.UtcNow));
+        }
+
+        public Task<SubmissionStatusDto?> GetStatusAsync(Guid invoiceId, CancellationToken cancellationToken = default)
+            => Task.FromResult<SubmissionStatusDto?>(new SubmissionStatusDto(
+                submissionId,
+                invoiceId,
+                "Succeeded",
+                1,
+                null,
+                null,
+                null,
+                DateTimeOffset.UtcNow.AddSeconds(-5),
+                DateTimeOffset.UtcNow));
+    }
+
+    private sealed class StubReceiptStateServiceForLogTest(string markerReceipt, string markerXml) : IInvoiceSubmissionStateService
+    {
+        public Task<SignedInvoiceSubmissionDocumentDto?> GetSignedDocumentForSubmissionAsync(Guid invoiceId, CancellationToken cancellationToken = default)
+            => Task.FromResult<SignedInvoiceSubmissionDocumentDto?>(new SignedInvoiceSubmissionDocumentDto(
+                invoiceId, "Submitted", "FAC-2026-000001", Encoding.UTF8.GetBytes(markerXml), DateTimeOffset.UtcNow, new string('a', 64), "Issuer"));
+
+        public Task MarkSubmittedAsync(Guid invoiceId, DateTimeOffset submittedAt, CancellationToken cancellationToken = default)
+            => Task.CompletedTask;
+
+        public Task MarkRegisteredAsync(RegisterInvoiceReceiptCommand command, CancellationToken cancellationToken = default)
+            => Task.CompletedTask;
+
+        public Task MarkRejectedAsync(RejectInvoiceSubmissionCommand command, CancellationToken cancellationToken = default)
+            => Task.CompletedTask;
+
+        public Task<InvoiceSubmissionProjectionDto?> GetSubmissionProjectionAsync(Guid invoiceId, CancellationToken cancellationToken = default)
+            => Task.FromResult<InvoiceSubmissionProjectionDto?>(new InvoiceSubmissionProjectionDto("MOCK-0123456789ABCDEF", DateTimeOffset.UtcNow, null));
+
+        public Task<InvoiceRegistrationReceiptDto?> GetRegistrationReceiptAsync(Guid invoiceId, CancellationToken cancellationToken = default)
+            => Task.FromResult<InvoiceRegistrationReceiptDto?>(new InvoiceRegistrationReceiptDto("MOCK-0123456789ABCDEF", DateTimeOffset.UtcNow, new string('b', 64), "k1", markerReceipt));
     }
 }

@@ -70,6 +70,9 @@ public sealed class OpenApiDocumentTests
             "UpsertTenantProfileHttpRequest",
             "InvoiceDetailResponse",
             "SignInvoiceResponse",
+            "SubmitInvoiceResponse",
+            "SubmissionStatusResponse",
+            "RegistrationReceiptResponse",
             "TenantProfileResponse",
             "LoginRequest",
             "LoginResponse"
@@ -188,6 +191,56 @@ public sealed class OpenApiDocumentTests
         }
 
         Assert.Contains("invoice.not_signed", docResponses.GetProperty("409").GetProperty("description").GetString()!, StringComparison.Ordinal);
+
+        // 5b. Phase 7 Part B: POST /submit, GET /submission, GET /registration-receipt & additive DTO fields
+        foreach (var additiveProp in new[] { "submittedAt", "registeredAt", "registrationReference", "rejectionCode" })
+        {
+            Assert.True(schemas.GetProperty("InvoiceDetailResponse").GetProperty("properties").TryGetProperty(additiveProp, out _), $"Expected '{additiveProp}' on InvoiceDetailResponse.");
+            Assert.True(schemas.GetProperty("InvoiceSummaryResponse").GetProperty("properties").TryGetProperty(additiveProp, out _), $"Expected '{additiveProp}' on InvoiceSummaryResponse.");
+        }
+
+        Assert.False(schemas.GetProperty("InvoiceDetailResponse").GetProperty("properties").TryGetProperty("receipt", out _));
+        Assert.False(schemas.GetProperty("InvoiceSummaryResponse").GetProperty("properties").TryGetProperty("receipt", out _));
+
+        var postSubmitOp = pathsElement.GetProperty("/api/v1/invoices/{id}/submit").GetProperty("post");
+        Assert.Contains("MOCK", postSubmitOp.GetProperty("summary").GetString()!, StringComparison.OrdinalIgnoreCase);
+        var submitResponses = postSubmitOp.GetProperty("responses");
+        Assert.True(submitResponses.GetProperty("202").GetProperty("content").TryGetProperty("application/json", out _));
+        Assert.True(submitResponses.GetProperty("202").GetProperty("headers").TryGetProperty("Location", out _));
+        Assert.True(submitResponses.GetProperty("202").GetProperty("headers").TryGetProperty("ETag", out _));
+        foreach (var status in new[] { "400", "401", "403", "404", "409", "413", "500", "503" })
+        {
+            Assert.True(submitResponses.TryGetProperty(status, out var respObj), $"Expected status '{status}' on POST /api/v1/invoices/{{id}}/submit.");
+            Assert.True(respObj.GetProperty("content").TryGetProperty("application/problem+json", out _));
+        }
+        Assert.Contains("submission.already_submitted", submitResponses.GetProperty("409").GetProperty("description").GetString()!, StringComparison.Ordinal);
+
+        var getSubmissionOp = pathsElement.GetProperty("/api/v1/invoices/{id}/submission").GetProperty("get");
+        Assert.Contains("MOCK", getSubmissionOp.GetProperty("summary").GetString()!, StringComparison.OrdinalIgnoreCase);
+        var subResponses = getSubmissionOp.GetProperty("responses");
+        Assert.True(subResponses.GetProperty("200").GetProperty("content").TryGetProperty("application/json", out _));
+        Assert.True(subResponses.GetProperty("200").GetProperty("headers").TryGetProperty("Cache-Control", out _));
+        foreach (var status in new[] { "400", "401", "403", "404", "500" })
+        {
+            Assert.True(subResponses.TryGetProperty(status, out var respObj), $"Expected status '{status}' on GET /api/v1/invoices/{{id}}/submission.");
+            Assert.True(respObj.GetProperty("content").TryGetProperty("application/problem+json", out _));
+        }
+
+        var getReceiptOp = pathsElement.GetProperty("/api/v1/invoices/{id}/registration-receipt").GetProperty("get");
+        Assert.Contains("MOCK", getReceiptOp.GetProperty("summary").GetString()!, StringComparison.OrdinalIgnoreCase);
+        var receiptResponses = getReceiptOp.GetProperty("responses");
+        var receipt200 = receiptResponses.GetProperty("200");
+        Assert.True(receipt200.GetProperty("content").TryGetProperty("application/json", out _));
+        foreach (var expectedHeader in new[] { "X-Mock-Ttn-Profile", "X-Mock-Ttn-Notice", "Cache-Control", "X-Content-Type-Options" })
+        {
+            Assert.True(receipt200.GetProperty("headers").TryGetProperty(expectedHeader, out _), $"Expected header '{expectedHeader}' in 200 response of /registration-receipt.");
+        }
+        foreach (var status in new[] { "400", "401", "403", "404", "409", "500" })
+        {
+            Assert.True(receiptResponses.TryGetProperty(status, out var respObj), $"Expected status '{status}' on GET /api/v1/invoices/{{id}}/registration-receipt.");
+            Assert.True(respObj.GetProperty("content").TryGetProperty("application/problem+json", out _));
+        }
+        Assert.Contains("invoice.not_registered", receiptResponses.GetProperty("409").GetProperty("description").GetString()!, StringComparison.Ordinal);
 
         // 6. Honesty assertion across all OpenAPI string fields: banned compliance terms may appear ONLY when explicitly negated
         var unnegatedViolations = FindUnnegatedComplianceClaimsInOpenApiJson(root);

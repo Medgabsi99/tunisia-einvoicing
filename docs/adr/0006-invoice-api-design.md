@@ -1,7 +1,7 @@
 # ADR 0006: Invoice API design
 
 ## Status
-Accepted (2026-11-26: Phase 5 Part A; 2026-11-26: Phase 5 Part B; 2026-11-30: Phase 5 Part C)
+Accepted (2026-11-26: Phase 5 Part A; 2026-11-26: Phase 5 Part B; 2026-11-30: Phase 5 Part C; 2026-12-03: Phase 6 Part B; 2026-12-07: Phase 7 Part B)
 
 ## Context
 Phases 1–4 implemented the `Invoicing`, `Taxation`, `Audit`, and `Identity` bounded contexts: domain invariants (`Invoice`, `Customer`, `InvoiceLine`), gapless sequential numbering, transactional outbox, append-only audit trail, JWT authentication (`RS256`), default-deny role policies, and strict `ClaimsTenantContext` resolution from the validated `tenant_id` claim. However, no HTTP endpoints existed yet to create, update, read, list, or issue invoices and credit notes or to query tenant audit entries.
@@ -145,10 +145,26 @@ Because `TunisiaEInvoicing.Modules.Invoicing` keeps domain types internal per AD
 | `/sign` | `SigningFailedException` / `InvoiceIntegrityException` | `500` | `signing.failed` / `invoice.integrity_check_failed` | Rolled back + `InvoiceSigningFailed` audit; generic detail |
 | `/sign` | `SigningKeyUnavailableException` | `503` | `signing.key_unavailable` | Rolled back + `InvoiceSigningFailed` audit; generic detail (no paths/env/keys) |
 
-### 10. Deliberately Deferred (Phase 7+)
+### 10. Amendment — Phase 7 Part B: Mock TTN Submission, Status, & Registration Receipt Endpoints (`ASSUMPTIONS A71–A72`)
+
+> **Honesty notice:** All three endpoints interact with the asynchronous **MOCK** TTN submission queue and gateway (`mock-v0`, NOT real El Fatoora / Tunisie Tradenet, NOT XAdES, and NOT a real TTN trust chain; see [ADR 0008](0008-ttn-submission-architecture.md)).
+
+- **`POST /api/v1/invoices/{id}/submit` (explicit async queue admission)**:
+  - **Conventions mirrored from `POST /sign`**: Requires policy `invoice:issue` (`Admin` and `Accountant` allowed, `Auditor` `403`, unauthenticated `401`, tenant resolved from `tenant_id` JWT claim only); applies identical route `{id}` GUID validation (`400 request.invalid_id`), `StrictJsonBodyParser.ParseOptionalEmptyObjectAsync` (`64 KiB` limit, unknown property `400 request.unknown_property`, malformed JSON `400 request.malformed_json`, oversize `413`), no `If-Match`, and no `Idempotency-Key` replay (any repeat after commit returns `409 submission.already_submitted`).
+  - **Delegation, `202 Accepted`, & best-effort `ETag`**: Delegates strictly to `ISubmissionService.EnqueueAsync`. On commit (`Signed -> Submitted`, `submission.submissions` row `Pending`, `InvoiceSubmissionQueued` audit), returns `202 Accepted` with `Location: /api/v1/invoices/{id}/submission`, JSON `SubmitInvoiceResponse` `{ invoiceId, submissionId, status ("Submitted"), submissionState ("Pending"), queuedAt }`, and best-effort `ETag` (post-commit `GetByIdAsync` wrapped identically to `/sign` — failure or null logs a `Warning` with IDs and exception type only and returns `202` without `ETag`).
+  - **Failure mapping decision**: `ISubmissionService.EnqueueAsync` throws typed `Submission.Contracts` exceptions created in Phase 7 Part A, so `InvoiceProblemDetailsMapper` maps `SubmissionInvoiceNotFoundException` (`404 invoice.not_found`), `SubmissionNotSignedException` (`409 submission.not_signed`, preserving Part A `SubmissionNotSignedException.ErrorCode`), `SubmissionAlreadySubmittedException` (`409 submission.already_submitted`), `SubmissionSignerIdentityMissingException` (`409 submission.signer_identity_missing`), and `SubmissionGatewayUnavailableException` (`503 submission.gateway_unavailable`, generic detail).
+- **`GET /api/v1/invoices/{id}/submission` (tenant-scoped status polling)**:
+  - **Authorization & tenant isolation**: Requires `invoice:read` (`Auditor` allowed). Reads `ISubmissionService.GetStatusAsync` plus nullable invoice projection (`RegistrationReference`, `RegisteredAt`, `RejectionCode`) via `IInvoiceSubmissionStateService.GetSubmissionProjectionAsync` (both `AsNoTracking()`, EF global query filter, zero `IgnoreQueryFilters()`). Missing or cross-tenant IDs return identical `404 submission.not_found`. Sets `Cache-Control: no-store`.
+  - **Strict `SubmissionStatusResponse`**: `{ invoiceId, submissionId, state, attemptCount, nextAttemptAt, lastErrorCode, queuedAt, updatedAt, registrationReference, registeredAt, rejectionCode }`. `nextAttemptAt` is populated **only** when `state == "Pending"` (and returned as `null` for `InFlight`, `Succeeded`, `Rejected`, `DeadLettered`).
+- **`GET /api/v1/invoices/{id}/registration-receipt` (MOCK receipt download)**:
+  - **Authorization & state gating**: Requires `invoice:read` (`Auditor` allowed). Delegates to `IInvoiceSubmissionStateService.GetRegistrationReceiptAsync` (`AsNoTracking()`, tenant-filtered, zero `IgnoreQueryFilters()`): returns `404 invoice.not_found` when missing/cross-tenant, `409 invoice.not_registered` (`InvoiceNotRegisteredException`) for any non-`Registered` state (`Draft`/`Issued`/`Signed`/`Submitted`/`Rejected`), and `200 OK` JSON `RegistrationReceiptResponse` `{ registrationReference, registeredAt, documentSha256, gatewayKeyId, receipt }` **only** for `Registered` invoices.
+  - **Headers & no verify-on-read**: Emits `X-Mock-Ttn-Profile: mock-v0`, `X-Mock-Ttn-Notice: MOCK receipt, not a TTN countersignature`, `Cache-Control: no-store`, and `X-Content-Type-Options: nosniff`. Does not re-verify the receipt on read (`ADR 0008` Section 9).
+- **Additive DTO Extensions**: `InvoiceSummaryResponse` and `InvoiceDetailResponse` expose additive trailing nullable fields `submittedAt`, `registeredAt`, `registrationReference`, and `rejectionCode` (and **never** expose raw `receipt` / `ttn_receipt`).
+
+### 11. Deliberately Deferred (Phase 8+)
 - **No `DELETE` endpoint** and **no endpoint editing an `Issued`+ invoice** (immutability per ADR 0003 / A04).
 - **Remaining Deferred Work**:
-  - **Phase 7**: TTN gateway submission (`Submitted -> Registered | Rejected`), TTN unique reference and countersigned document storage/download endpoint, and official TTN TEIF XSD + XAdES profile once available (`OPEN questions 1–3, 21`).
+  - **Phase 8+**: Official TTN TEIF XSD + XAdES countersigned XML storage/download endpoint, real TTN gateway authentication/mTLS transport (`OPEN questions 1–3, 21–23`), and operator `DeadLettered` manual resubmit / reconciliation endpoints (`OPEN question 25`).
 
 ---
 

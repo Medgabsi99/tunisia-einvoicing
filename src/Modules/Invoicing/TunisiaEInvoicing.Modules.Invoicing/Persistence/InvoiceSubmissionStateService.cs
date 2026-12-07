@@ -199,6 +199,77 @@ internal sealed class InvoiceSubmissionStateService : IInvoiceSubmissionStateSer
         await _dbContext.SaveChangesAsync(cancellationToken);
     }
 
+    public async Task<InvoiceSubmissionProjectionDto?> GetSubmissionProjectionAsync(
+        Guid invoiceId,
+        CancellationToken cancellationToken = default)
+    {
+        if (invoiceId == Guid.Empty)
+        {
+            return null;
+        }
+
+        _ = _tenantContext.CurrentTenantId;
+
+        // Tenant-filtered via InvoicingDbContext global query filter; never uses IgnoreQueryFilters().
+        return await _dbContext.Invoices
+            .AsNoTracking()
+            .Where(i => i.Id == new InvoiceId(invoiceId))
+            .Select(i => new InvoiceSubmissionProjectionDto(
+                i.TtnRegistrationReference,
+                i.TtnRegisteredAt ?? i.RegisteredAt,
+                i.TtnRejectionCode))
+            .FirstOrDefaultAsync(cancellationToken);
+    }
+
+    public async Task<InvoiceRegistrationReceiptDto?> GetRegistrationReceiptAsync(
+        Guid invoiceId,
+        CancellationToken cancellationToken = default)
+    {
+        if (invoiceId == Guid.Empty)
+        {
+            return null;
+        }
+
+        _ = _tenantContext.CurrentTenantId;
+
+        // Tenant-filtered via InvoicingDbContext global query filter; never uses IgnoreQueryFilters().
+        var row = await _dbContext.Invoices
+            .AsNoTracking()
+            .Where(i => i.Id == new InvoiceId(invoiceId))
+            .Select(i => new
+            {
+                i.Status,
+                i.TtnRegistrationReference,
+                RegisteredAt = i.TtnRegisteredAt ?? i.RegisteredAt,
+                i.TtnDocumentSha256,
+                i.TtnGatewayKeyId,
+                i.TtnReceipt
+            })
+            .FirstOrDefaultAsync(cancellationToken);
+
+        if (row is null)
+        {
+            return null;
+        }
+
+        if (row.Status != InvoiceStatus.Registered ||
+            string.IsNullOrWhiteSpace(row.TtnRegistrationReference) ||
+            row.RegisteredAt is null ||
+            string.IsNullOrWhiteSpace(row.TtnDocumentSha256) ||
+            string.IsNullOrWhiteSpace(row.TtnGatewayKeyId) ||
+            string.IsNullOrWhiteSpace(row.TtnReceipt))
+        {
+            throw new InvoiceNotRegisteredException(row.Status.ToString());
+        }
+
+        return new InvoiceRegistrationReceiptDto(
+            row.TtnRegistrationReference,
+            row.RegisteredAt.Value,
+            row.TtnDocumentSha256,
+            row.TtnGatewayKeyId,
+            row.TtnReceipt);
+    }
+
     private async Task<InvoiceStatus?> LockTenantInvoiceRowAsync(
         Guid invoiceId,
         CancellationToken cancellationToken)

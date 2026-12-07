@@ -79,6 +79,24 @@ public sealed class EndpointAuthorizationPolicyTests
             e => NormalizeRoute(e.RoutePattern.RawText).Equals("/api/v1/invoices/{id}/signed-document", StringComparison.OrdinalIgnoreCase)
                  && (e.Metadata.GetMetadata<HttpMethodMetadata>()?.HttpMethods.Contains("GET", StringComparer.OrdinalIgnoreCase) ?? false));
         Assert.Contains(downloadEndpoint.Metadata.GetOrderedMetadata<IAuthorizeData>(), a => a.Policy == "invoice:read");
+
+        var submitEndpoint = Assert.Single(
+            protectedAppEndpoints,
+            e => NormalizeRoute(e.RoutePattern.RawText).Equals("/api/v1/invoices/{id}/submit", StringComparison.OrdinalIgnoreCase)
+                 && (e.Metadata.GetMetadata<HttpMethodMetadata>()?.HttpMethods.Contains("POST", StringComparer.OrdinalIgnoreCase) ?? false));
+        Assert.Contains(submitEndpoint.Metadata.GetOrderedMetadata<IAuthorizeData>(), a => a.Policy == "invoice:issue");
+
+        var submissionStatusEndpoint = Assert.Single(
+            protectedAppEndpoints,
+            e => NormalizeRoute(e.RoutePattern.RawText).Equals("/api/v1/invoices/{id}/submission", StringComparison.OrdinalIgnoreCase)
+                 && (e.Metadata.GetMetadata<HttpMethodMetadata>()?.HttpMethods.Contains("GET", StringComparer.OrdinalIgnoreCase) ?? false));
+        Assert.Contains(submissionStatusEndpoint.Metadata.GetOrderedMetadata<IAuthorizeData>(), a => a.Policy == "invoice:read");
+
+        var receiptEndpoint = Assert.Single(
+            protectedAppEndpoints,
+            e => NormalizeRoute(e.RoutePattern.RawText).Equals("/api/v1/invoices/{id}/registration-receipt", StringComparison.OrdinalIgnoreCase)
+                 && (e.Metadata.GetMetadata<HttpMethodMetadata>()?.HttpMethods.Contains("GET", StringComparer.OrdinalIgnoreCase) ?? false));
+        Assert.Contains(receiptEndpoint.Metadata.GetOrderedMetadata<IAuthorizeData>(), a => a.Policy == "invoice:read");
     }
 
     [Fact]

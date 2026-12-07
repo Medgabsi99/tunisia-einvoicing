@@ -457,6 +457,20 @@ WHERE id = @id AND state = @inFlightState AND claim_token = @claimToken;";
                 return;
             }
 
+            if (!string.Equals(doc.Status, "Submitted", StringComparison.Ordinal))
+            {
+                await _hooks.BeforeOutcomeWriteAsync(item.SubmissionId, cancellationToken);
+                await TryFencedDeadLetterInTransactionAsync(
+                    item,
+                    submissionDb,
+                    auditWriter,
+                    unitOfWork,
+                    "submission.invoice_state_mismatch",
+                    _timeProvider.GetUtcNow(),
+                    cancellationToken);
+                return;
+            }
+
             if (string.IsNullOrWhiteSpace(doc.SignerCertificateThumbprint) || string.IsNullOrWhiteSpace(doc.SignerKind))
             {
                 await _hooks.BeforeOutcomeWriteAsync(item.SubmissionId, cancellationToken);

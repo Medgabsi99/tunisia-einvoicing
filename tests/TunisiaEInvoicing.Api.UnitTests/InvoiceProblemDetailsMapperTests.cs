@@ -13,6 +13,7 @@ using TunisiaEInvoicing.Api.Errors;
 using TunisiaEInvoicing.Modules.Compliance.Teif.Contracts;
 using TunisiaEInvoicing.Modules.Identity.Contracts;
 using TunisiaEInvoicing.Modules.Invoicing.Contracts;
+using TunisiaEInvoicing.Modules.Submission.Contracts;
 using TunisiaEInvoicing.Modules.Taxation.Contracts;
 using Xunit;
 
@@ -203,6 +204,43 @@ public sealed class InvoiceProblemDetailsMapperTests
         var integrityFailed = InvoiceProblemDetailsMapper.FromException(new InvoiceIntegrityException());
         Assert.Equal(StatusCodes.Status500InternalServerError, integrityFailed.StatusCode);
         Assert.Equal("invoice.integrity_check_failed", integrityFailed.Code);
+
+        var subInvoiceNotFound = InvoiceProblemDetailsMapper.FromException(new SubmissionInvoiceNotFoundException());
+        Assert.Equal(StatusCodes.Status404NotFound, subInvoiceNotFound.StatusCode);
+        Assert.Equal("invoice.not_found", subInvoiceNotFound.Code);
+
+        var subNotFound = InvoiceProblemDetailsMapper.FromException(new SubmissionNotFoundException());
+        Assert.Equal(StatusCodes.Status404NotFound, subNotFound.StatusCode);
+        Assert.Equal("submission.not_found", subNotFound.Code);
+
+        var subNotSigned = InvoiceProblemDetailsMapper.FromException(new SubmissionNotSignedException("Issued"));
+        Assert.Equal(StatusCodes.Status409Conflict, subNotSigned.StatusCode);
+        Assert.Equal("submission.not_signed", subNotSigned.Code);
+        Assert.DoesNotContain("Issued", subNotSigned.Detail, StringComparison.Ordinal);
+
+        var alreadySubmitted = InvoiceProblemDetailsMapper.FromException(new SubmissionAlreadySubmittedException());
+        Assert.Equal(StatusCodes.Status409Conflict, alreadySubmitted.StatusCode);
+        Assert.Equal("submission.already_submitted", alreadySubmitted.Code);
+
+        var signerMissing = InvoiceProblemDetailsMapper.FromException(new SubmissionSignerIdentityMissingException());
+        Assert.Equal(StatusCodes.Status409Conflict, signerMissing.StatusCode);
+        Assert.Equal("submission.signer_identity_missing", signerMissing.Code);
+
+        var gatewayUnavailable = InvoiceProblemDetailsMapper.FromException(new SubmissionGatewayUnavailableException());
+        Assert.Equal(StatusCodes.Status503ServiceUnavailable, gatewayUnavailable.StatusCode);
+        Assert.Equal("submission.gateway_unavailable", gatewayUnavailable.Code);
+        Assert.Equal("Submission gateway service is currently unavailable.", gatewayUnavailable.Detail);
+
+        var notRegistered = InvoiceProblemDetailsMapper.FromException(new InvoiceNotRegisteredException("Submitted"));
+        Assert.Equal(StatusCodes.Status409Conflict, notRegistered.StatusCode);
+        Assert.Equal("invoice.not_registered", notRegistered.Code);
+        Assert.DoesNotContain("Submitted", notRegistered.Detail, StringComparison.Ordinal);
+
+        var unexpected = InvoiceProblemDetailsMapper.FromException(new InvalidOperationException("SECRET_STACK_DETAIL_DO_NOT_LEAK"));
+        Assert.Equal(StatusCodes.Status500InternalServerError, unexpected.StatusCode);
+        Assert.Equal("server.internal_error", unexpected.Code);
+        Assert.Equal("An unexpected error occurred.", unexpected.Detail);
+        Assert.DoesNotContain("SECRET_STACK_DETAIL_DO_NOT_LEAK", unexpected.Detail, StringComparison.Ordinal);
     }
 
     [Theory]
@@ -242,6 +280,85 @@ public sealed class InvoiceProblemDetailsMapperTests
         Assert.Equal(expectedCode, root.GetProperty("code").GetString());
         Assert.DoesNotContain("Exception", body, StringComparison.OrdinalIgnoreCase);
         Assert.DoesNotContain("System.", body, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task SubmissionEndpoints_Internal500And503_ReturnGenericProblemDetailsWithoutLeakingExceptionMessages()
+    {
+        const string secretMarker = "INTERNAL_DB_SECRET_DETAIL_9911";
+        using var factory = ApiUnitTestFactory.Create(builder =>
+        {
+            builder.ConfigureServices(services =>
+            {
+                services.AddScoped<ISubmissionService>(_ => new ThrowingSubmissionService(secretMarker));
+                services.AddScoped<IInvoiceSubmissionStateService>(_ => new ThrowingReceiptReader(secretMarker));
+            });
+        });
+
+        string adminToken;
+        using (var scope = factory.Services.CreateScope())
+        {
+            var tokenService = scope.ServiceProvider.GetRequiredService<ITokenService>();
+            var admin = new UserDto(Guid.NewGuid(), Guid.NewGuid(), "sub-err@tenant.tn", UserRole.Admin, true, DateTimeOffset.UtcNow);
+            adminToken = tokenService.GenerateAccessToken(admin, Guid.NewGuid(), DateTimeOffset.UtcNow);
+        }
+
+        var client = factory.CreateClient();
+        client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", adminToken);
+        var id = Guid.NewGuid();
+
+        // POST /submit -> 500 generic
+        var submitResp = await client.PostAsync($"/api/v1/invoices/{id}/submit", null);
+        Assert.Equal(HttpStatusCode.InternalServerError, submitResp.StatusCode);
+        var submitBody = await submitResp.Content.ReadAsStringAsync();
+        Assert.DoesNotContain(secretMarker, submitBody, StringComparison.Ordinal);
+        using (var submitDoc = JsonDocument.Parse(submitBody))
+        {
+            Assert.Equal("server.internal_error", submitDoc.RootElement.GetProperty("code").GetString());
+            Assert.Equal("An unexpected error occurred.", submitDoc.RootElement.GetProperty("detail").GetString());
+        }
+
+        // GET /submission -> 500 generic
+        var statusResp = await client.GetAsync($"/api/v1/invoices/{id}/submission");
+        Assert.Equal(HttpStatusCode.InternalServerError, statusResp.StatusCode);
+        var statusBody = await statusResp.Content.ReadAsStringAsync();
+        Assert.DoesNotContain(secretMarker, statusBody, StringComparison.Ordinal);
+
+        // GET /registration-receipt -> 500 generic
+        var receiptResp = await client.GetAsync($"/api/v1/invoices/{id}/registration-receipt");
+        Assert.Equal(HttpStatusCode.InternalServerError, receiptResp.StatusCode);
+        var receiptBody = await receiptResp.Content.ReadAsStringAsync();
+        Assert.DoesNotContain(secretMarker, receiptBody, StringComparison.Ordinal);
+    }
+
+    private sealed class ThrowingSubmissionService(string marker) : ISubmissionService
+    {
+        public Task<SubmissionEnqueueResultDto> EnqueueAsync(Guid invoiceId, CancellationToken cancellationToken = default)
+            => throw new InvalidOperationException(marker);
+
+        public Task<SubmissionStatusDto?> GetStatusAsync(Guid invoiceId, CancellationToken cancellationToken = default)
+            => throw new InvalidOperationException(marker);
+    }
+
+    private sealed class ThrowingReceiptReader(string marker) : IInvoiceSubmissionStateService
+    {
+        public Task<SignedInvoiceSubmissionDocumentDto?> GetSignedDocumentForSubmissionAsync(Guid invoiceId, CancellationToken cancellationToken = default)
+            => throw new InvalidOperationException(marker);
+
+        public Task MarkSubmittedAsync(Guid invoiceId, DateTimeOffset submittedAt, CancellationToken cancellationToken = default)
+            => throw new InvalidOperationException(marker);
+
+        public Task MarkRegisteredAsync(RegisterInvoiceReceiptCommand command, CancellationToken cancellationToken = default)
+            => throw new InvalidOperationException(marker);
+
+        public Task MarkRejectedAsync(RejectInvoiceSubmissionCommand command, CancellationToken cancellationToken = default)
+            => throw new InvalidOperationException(marker);
+
+        public Task<InvoiceSubmissionProjectionDto?> GetSubmissionProjectionAsync(Guid invoiceId, CancellationToken cancellationToken = default)
+            => throw new InvalidOperationException(marker);
+
+        public Task<InvoiceRegistrationReceiptDto?> GetRegistrationReceiptAsync(Guid invoiceId, CancellationToken cancellationToken = default)
+            => throw new InvalidOperationException(marker);
     }
 
     private sealed class ThrowingSignService(Type exceptionType) : ISignInvoiceService

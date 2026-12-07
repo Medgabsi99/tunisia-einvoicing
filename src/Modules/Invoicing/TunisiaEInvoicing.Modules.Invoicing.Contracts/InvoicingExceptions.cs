@@ -221,3 +221,16 @@ public sealed class InvoiceNotSubmittedException : Exception
         CurrentStatus = currentStatus;
     }
 }
+
+public sealed class InvoiceNotRegisteredException : Exception
+{
+    public const string ErrorCode = "invoice.not_registered";
+
+    public string CurrentStatus { get; }
+
+    public InvoiceNotRegisteredException(string currentStatus)
+        : base($"Registration receipt is unavailable because the invoice is in '{currentStatus}' state.")
+    {
+        CurrentStatus = currentStatus;
+    }
+}

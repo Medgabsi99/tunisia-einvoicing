@@ -235,6 +235,10 @@ internal sealed class InvoiceApplicationService : IInvoiceApplicationService
                 i.IssueDate,
                 i.IssuedAt,
                 i.SignedAt,
+                i.SubmittedAt,
+                i.TtnRegisteredAt ?? i.RegisteredAt,
+                i.TtnRegistrationReference,
+                i.TtnRejectionCode,
                 i.SupplierMatriculeFiscal,
                 i.SupplierLegalName,
                 i.SupplierAddress,
@@ -349,6 +353,10 @@ internal sealed class InvoiceApplicationService : IInvoiceApplicationService
                 i.IssueDate,
                 i.IssuedAt,
                 i.SignedAt,
+                i.SubmittedAt,
+                i.TtnRegisteredAt ?? i.RegisteredAt,
+                i.TtnRegistrationReference,
+                i.TtnRejectionCode,
                 i.SupplierMatriculeFiscal,
                 i.SupplierLegalName,
                 i.SupplierAddress,
@@ -393,7 +401,11 @@ internal sealed class InvoiceApplicationService : IInvoiceApplicationService
                 r.ConcurrencyToken,
                 r.SupplierLegalName,
                 r.SupplierAddress,
-                r.SignedAt);
+                r.SignedAt,
+                r.SubmittedAt,
+                r.RegisteredAt,
+                r.RegistrationReference,
+                r.RejectionCode);
         }).ToList();
 
         return new InvoicePageContractDto(items, query.Page, query.PageSize, total);
@@ -839,7 +851,11 @@ internal sealed class InvoiceApplicationService : IInvoiceApplicationService
             concurrencyToken,
             invoice.SupplierLegalName,
             invoice.SupplierAddress,
-            invoice.SignedAt);
+            invoice.SignedAt,
+            invoice.SubmittedAt,
+            invoice.TtnRegisteredAt ?? invoice.RegisteredAt,
+            invoice.TtnRegistrationReference,
+            invoice.TtnRejectionCode);
     }
 
     private static InvoiceDetailContractDto MapProjectedDetail(
@@ -890,7 +906,11 @@ internal sealed class InvoiceApplicationService : IInvoiceApplicationService
             row.ConcurrencyToken,
             row.SupplierLegalName,
             row.SupplierAddress,
-            row.SignedAt);
+            row.SignedAt,
+            row.SubmittedAt,
+            row.RegisteredAt,
+            row.RegistrationReference,
+            row.RejectionCode);
     }
 
     private static InvoiceTotalsContractDto MapSealedTotals(InvoiceTotals totals)
@@ -933,6 +953,10 @@ internal sealed class InvoiceApplicationService : IInvoiceApplicationService
         DateOnly IssueDate,
         DateTimeOffset? IssuedAt,
         DateTimeOffset? SignedAt,
+        DateTimeOffset? SubmittedAt,
+        DateTimeOffset? RegisteredAt,
+        string? RegistrationReference,
+        string? RejectionCode,
         string SupplierMatriculeFiscal,
         string? SupplierLegalName,
         string? SupplierAddress,
@@ -950,6 +974,10 @@ internal sealed class InvoiceApplicationService : IInvoiceApplicationService
         DateOnly IssueDate,
         DateTimeOffset? IssuedAt,
         DateTimeOffset? SignedAt,
+        DateTimeOffset? SubmittedAt,
+        DateTimeOffset? RegisteredAt,
+        string? RegistrationReference,
+        string? RejectionCode,
         string SupplierMatriculeFiscal,
         string? SupplierLegalName,
         string? SupplierAddress,

@@ -83,10 +83,11 @@ public sealed class SubmissionOptionsAndRetryTests
     }
 
     [Fact]
-    public void WorkerOptions_DefaultsToDisabled_AndRequiresNpgsqlDataSourceWhenEnabled()
+    public void WorkerOptions_DefaultsToDisabled_BatchSize5_AndRequiresNpgsqlDataSourceWhenEnabled()
     {
         var defaults = new SubmissionWorkerOptions();
         Assert.False(defaults.Enabled);
+        Assert.Equal(5, defaults.BatchSize);
 
         var validatorWithoutDataSource = new SubmissionWorkerOptionsValidator(dataSource: null);
         Assert.True(validatorWithoutDataSource.Validate(null, new SubmissionWorkerOptions { Enabled = false }).Succeeded);
@@ -97,12 +98,13 @@ public sealed class SubmissionOptionsAndRetryTests
     }
 
     [Fact]
-    public void GatewayOptionsValidator_EnforcesSafetyMargin_ApiKeyResolution_AndPemKeyId()
+    public void GatewayOptionsValidator_EnforcesBatchCapacityWithinLeaseDuration_ApiKeyResolution_AndPemKeyId()
     {
         var workerOpts = Options.Create(new SubmissionWorkerOptions
         {
             Enabled = true,
-            LeaseDuration = TimeSpan.FromSeconds(20)
+            BatchSize = 5,
+            LeaseDuration = TimeSpan.FromSeconds(100) // 5 * (10 + 10) = 100 == LeaseDuration (not strictly <)
         });
 
         var missingVarValidator = new SubmissionGatewayOptionsValidator(
@@ -114,13 +116,61 @@ public sealed class SubmissionOptionsAndRetryTests
         {
             BaseUrl = "http://localhost:5100",
             ApiKeyEnvironmentVariable = "MY_MISSING_GATEWAY_KEY_VAR",
-            AttemptTimeout = TimeSpan.FromSeconds(10), // 10 + 10 == 20 (not strictly < 20)
+            AttemptTimeout = TimeSpan.FromSeconds(10),
             Receipt = new() { FetchKeysFromGatewayInDevelopment = true }
         });
 
         Assert.True(missingVarResult.Failed);
         Assert.Contains("MY_MISSING_GATEWAY_KEY_VAR", missingVarResult.FailureMessage, StringComparison.Ordinal);
-        Assert.Contains("strictly less than Submission:Worker:LeaseDuration", missingVarResult.FailureMessage, StringComparison.Ordinal);
+        Assert.Contains("Submission:Worker:BatchSize", missingVarResult.FailureMessage, StringComparison.Ordinal);
+        Assert.Contains("Submission:Gateway:AttemptTimeout", missingVarResult.FailureMessage, StringComparison.Ordinal);
+        Assert.Contains("Submission:Worker:LeaseDuration", missingVarResult.FailureMessage, StringComparison.Ordinal);
+        // Must name option names only — no numeric secrets or runtime env var values leaked here.
+        Assert.DoesNotContain("100", missingVarResult.FailureMessage, StringComparison.Ordinal);
+
+        // Large BatchSize * (AttemptTimeout + 10s) >= LeaseDuration even when AttemptTimeout + 10s < LeaseDuration
+        var oversizedBatchValidator = new SubmissionGatewayOptionsValidator(
+            new TestEnv("Development"),
+            Options.Create(new SubmissionWorkerOptions
+            {
+                Enabled = true,
+                BatchSize = 10,
+                LeaseDuration = TimeSpan.FromMinutes(2) // 10 * (10 + 10) = 200s >= 120s
+            }),
+            _ => "present-secret-value");
+
+        var oversizedBatchResult = oversizedBatchValidator.Validate(null, new SubmissionGatewayOptions
+        {
+            BaseUrl = "http://localhost:5100",
+            ApiKeyEnvironmentVariable = "MOCK_TTN_API_KEY",
+            AttemptTimeout = TimeSpan.FromSeconds(10),
+            Receipt = new() { FetchKeysFromGatewayInDevelopment = true }
+        });
+        Assert.True(oversizedBatchResult.Failed);
+        Assert.Contains("Submission:Worker:BatchSize", oversizedBatchResult.FailureMessage, StringComparison.Ordinal);
+        Assert.Contains("Submission:Gateway:AttemptTimeout", oversizedBatchResult.FailureMessage, StringComparison.Ordinal);
+        Assert.Contains("Submission:Worker:LeaseDuration", oversizedBatchResult.FailureMessage, StringComparison.Ordinal);
+        Assert.DoesNotContain("present-secret-value", oversizedBatchResult.FailureMessage, StringComparison.Ordinal);
+
+        // Valid strict inequality: BatchSize (5) * (AttemptTimeout (10s) + 10s) = 100s < LeaseDuration (120s)
+        var validBatchValidator = new SubmissionGatewayOptionsValidator(
+            new TestEnv("Development"),
+            Options.Create(new SubmissionWorkerOptions
+            {
+                Enabled = true,
+                BatchSize = 5,
+                LeaseDuration = TimeSpan.FromMinutes(2)
+            }),
+            _ => "present-secret-value");
+
+        var validBatchResult = validBatchValidator.Validate(null, new SubmissionGatewayOptions
+        {
+            BaseUrl = "http://localhost:5100",
+            ApiKeyEnvironmentVariable = "MOCK_TTN_API_KEY",
+            AttemptTimeout = TimeSpan.FromSeconds(10),
+            Receipt = new() { FetchKeysFromGatewayInDevelopment = true }
+        });
+        Assert.True(validBatchResult.Succeeded, validBatchResult.FailureMessage);
 
         var pemDir = Path.Combine(Path.GetTempPath(), $"sub-opts-{Guid.NewGuid():N}");
         Directory.CreateDirectory(pemDir);
@@ -132,7 +182,7 @@ public sealed class SubmissionOptionsAndRetryTests
 
             var okValidator = new SubmissionGatewayOptionsValidator(
                 new TestEnv("Production"),
-                Options.Create(new SubmissionWorkerOptions { Enabled = true, LeaseDuration = TimeSpan.FromMinutes(2) }),
+                Options.Create(new SubmissionWorkerOptions { Enabled = true, BatchSize = 5, LeaseDuration = TimeSpan.FromMinutes(2) }),
                 name => name == "MOCK_TTN_API_KEY" ? "top-secret-value-must-not-leak" : null);
 
             var missingKeyId = okValidator.Validate(null, new SubmissionGatewayOptions

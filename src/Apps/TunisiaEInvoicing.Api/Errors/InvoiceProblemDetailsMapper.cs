@@ -6,6 +6,7 @@ using System.Linq;
 using Microsoft.AspNetCore.Http;
 using TunisiaEInvoicing.Modules.Compliance.Teif.Contracts;
 using TunisiaEInvoicing.Modules.Invoicing.Contracts;
+using TunisiaEInvoicing.Modules.Submission.Contracts;
 using TunisiaEInvoicing.Modules.Taxation.Contracts;
 
 public sealed record MappedProblem(
@@ -136,6 +137,55 @@ public static class InvoiceProblemDetailsMapper
                 "Internal Server Error",
                 "Invoice business content integrity check failed.",
                 InvoiceIntegrityException.ErrorCode),
+
+            SubmissionInvoiceNotFoundException => new MappedProblem(
+                StatusCodes.Status404NotFound,
+                "https://tools.ietf.org/html/rfc9110#section-15.5.5",
+                "Not Found",
+                "Invoice was not found.",
+                SubmissionInvoiceNotFoundException.ErrorCode),
+
+            SubmissionNotFoundException => new MappedProblem(
+                StatusCodes.Status404NotFound,
+                "https://tools.ietf.org/html/rfc9110#section-15.5.5",
+                "Not Found",
+                "Submission record was not found.",
+                SubmissionNotFoundException.ErrorCode),
+
+            SubmissionNotSignedException => new MappedProblem(
+                StatusCodes.Status409Conflict,
+                "https://tools.ietf.org/html/rfc9110#section-15.5.10",
+                "Conflict",
+                "Invoice cannot be queued for submission because it is not in Signed state.",
+                SubmissionNotSignedException.ErrorCode),
+
+            SubmissionAlreadySubmittedException => new MappedProblem(
+                StatusCodes.Status409Conflict,
+                "https://tools.ietf.org/html/rfc9110#section-15.5.10",
+                "Conflict",
+                "Invoice has already been queued or submitted.",
+                SubmissionAlreadySubmittedException.ErrorCode),
+
+            SubmissionSignerIdentityMissingException => new MappedProblem(
+                StatusCodes.Status409Conflict,
+                "https://tools.ietf.org/html/rfc9110#section-15.5.10",
+                "Conflict",
+                "Signed invoice is missing persisted signer certificate identity.",
+                SubmissionSignerIdentityMissingException.ErrorCode),
+
+            SubmissionGatewayUnavailableException => new MappedProblem(
+                StatusCodes.Status503ServiceUnavailable,
+                "https://tools.ietf.org/html/rfc9110#section-15.6.4",
+                "Service Unavailable",
+                "Submission gateway service is currently unavailable.",
+                SubmissionGatewayUnavailableException.ErrorCode),
+
+            InvoiceNotRegisteredException => new MappedProblem(
+                StatusCodes.Status409Conflict,
+                "https://tools.ietf.org/html/rfc9110#section-15.5.10",
+                "Conflict",
+                "Registration receipt is unavailable because the invoice is not in Registered state.",
+                InvoiceNotRegisteredException.ErrorCode),
 
             NumberSequenceOverflowException overflowEx => new MappedProblem(
                 StatusCodes.Status422UnprocessableEntity,

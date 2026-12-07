@@ -56,11 +56,22 @@ try {
         Write-Output 'Backed up existing docker/.env'
     }
 
+    $smokeMockTtnKeyBytes = New-Object byte[] 24
+    $rng = [System.Security.Cryptography.RandomNumberGenerator]::Create()
+    try { $rng.GetBytes($smokeMockTtnKeyBytes) } finally { $rng.Dispose() }
+    $smokeMockTtnKey = [BitConverter]::ToString($smokeMockTtnKeyBytes).Replace('-', '').ToLowerInvariant()
+
     $envContent = (Get-Content -LiteralPath $envExamplePath -Raw) -replace "`r`n", "`n"
     $envContent = $envContent -replace '(?m)^POSTGRES_PASSWORD=.*', "POSTGRES_PASSWORD=$smokeDbPassword"
     $envContent = $envContent -replace '(?m)^APPLY_MIGRATIONS=.*', 'APPLY_MIGRATIONS=true'
     $envContent = $envContent -replace '(?m)^SEED_DEV_USERS=.*', 'SEED_DEV_USERS=true'
     $envContent = $envContent -replace '(?m)^DEV_SEED_PASSWORD=.*', "DEV_SEED_PASSWORD=$smokeSeedPassword"
+    if ($envContent -match '(?m)^MOCK_TTN_API_KEY=.*') {
+        $envContent = $envContent -replace '(?m)^MOCK_TTN_API_KEY=.*', "MOCK_TTN_API_KEY=$smokeMockTtnKey"
+    }
+    else {
+        $envContent = $envContent.TrimEnd("`n") + "`nMOCK_TTN_API_KEY=$smokeMockTtnKey`n"
+    }
 
     [System.IO.File]::WriteAllText($envPath, $envContent, [System.Text.UTF8Encoding]::new($false))
     $tempEnvWritten = $true
@@ -589,11 +600,235 @@ try {
         Write-CheckResult -Passed ($unauthPostCode -eq 401) -Message "Unauthenticated POST /api/v1/invoices returned $unauthPostCode (expected 401)"
         Write-CheckResult -Passed ($unauthDocCode -eq 401) -Message "Unauthenticated GET /api/v1/invoices/$draftId/signed-document returned $unauthDocCode (expected 401)"
 
+        # 18. Phase 7 Part B: Submission queue, worker poll, receipt, double-submit, audit & RBAC (normal scenario; gapless numbers, suffix tests live in Submission.IntegrationTests)
+        if ($loginOk -and -not [string]::IsNullOrWhiteSpace($draftId)) {
+            $auditorSubmitCode = 0
+            $unauthSubmitCode = 0
+            $unauthSubCode = 0
+            $unauthReceiptCode = 0
+            try {
+                if ($auditorLoginOk) {
+                    $reqAudSub = [System.Net.Http.HttpRequestMessage]::new([System.Net.Http.HttpMethod]::Post, "$baseUrl/api/v1/invoices/$draftId/submit")
+                    $reqAudSub.Headers.Authorization = [System.Net.Http.Headers.AuthenticationHeaderValue]::new('Bearer', $auditorToken)
+                    $audSubResp = $httpClient.SendAsync($reqAudSub).GetAwaiter().GetResult()
+                    $auditorSubmitCode = [int]$audSubResp.StatusCode
+                    $audSubResp.Dispose()
+                    $reqAudSub.Dispose()
+                }
+                $unauthSubPostResp = $httpClient.PostAsync("$baseUrl/api/v1/invoices/$draftId/submit", $null).GetAwaiter().GetResult()
+                $unauthSubmitCode = [int]$unauthSubPostResp.StatusCode
+                $unauthSubPostResp.Dispose()
+
+                $unauthSubGetResp = $httpClient.GetAsync("$baseUrl/api/v1/invoices/$draftId/submission").GetAwaiter().GetResult()
+                $unauthSubCode = [int]$unauthSubGetResp.StatusCode
+                $unauthSubGetResp.Dispose()
+
+                $unauthRecGetResp = $httpClient.GetAsync("$baseUrl/api/v1/invoices/$draftId/registration-receipt").GetAwaiter().GetResult()
+                $unauthReceiptCode = [int]$unauthRecGetResp.StatusCode
+                $unauthRecGetResp.Dispose()
+            }
+            catch {
+                $auditorSubmitCode = -1
+            }
+            Write-CheckResult -Passed ($auditorSubmitCode -eq 403) -Message "Auditor POST /api/v1/invoices/$draftId/submit returned $auditorSubmitCode (expected 403)"
+            Write-CheckResult -Passed ($unauthSubmitCode -eq 401 -and $unauthSubCode -eq 401 -and $unauthReceiptCode -eq 401) -Message "Unauthenticated submission endpoints returned $unauthSubmitCode/$unauthSubCode/$unauthReceiptCode (expected 401/401/401)"
+
+            $submitCode = 0
+            $submitLocation = $null
+            $submitId = $null
+            $submitStatus = $null
+            $submitState = $null
+            try {
+                $reqSubmit = [System.Net.Http.HttpRequestMessage]::new([System.Net.Http.HttpMethod]::Post, "$baseUrl/api/v1/invoices/$draftId/submit")
+                $reqSubmit.Headers.Authorization = [System.Net.Http.Headers.AuthenticationHeaderValue]::new('Bearer', $token)
+                $submitResp = $httpClient.SendAsync($reqSubmit).GetAwaiter().GetResult()
+                $submitCode = [int]$submitResp.StatusCode
+                if ($null -ne $submitResp.Headers.Location) {
+                    $submitLocation = $submitResp.Headers.Location.ToString()
+                }
+                $submitBody = $submitResp.Content.ReadAsStringAsync().GetAwaiter().GetResult()
+                $submitResp.Dispose()
+                $reqSubmit.Dispose()
+
+                if ($submitCode -eq 202 -and -not [string]::IsNullOrWhiteSpace($submitBody)) {
+                    $parsedSub = $submitBody | ConvertFrom-Json
+                    $submitId = [string]$parsedSub.submissionId
+                    $submitStatus = [string]$parsedSub.status
+                    $submitState = [string]$parsedSub.submissionState
+                }
+            }
+            catch {
+                $submitCode = -1
+            }
+            $submitOk = ($submitCode -eq 202 -and $submitLocation -eq "/api/v1/invoices/$draftId/submission" -and $submitStatus -eq 'Submitted' -and $submitState -eq 'Pending' -and -not [string]::IsNullOrWhiteSpace($submitId))
+            Write-CheckResult -Passed $submitOk -Message "Admin POST /api/v1/invoices/$draftId/submit returned HTTP $submitCode (Location='$submitLocation', status='$submitStatus', submissionState='$submitState')"
+
+            # Double-submit must return 409 submission.already_submitted
+            $doubleSubmitCode = 0
+            $doubleSubmitErrCode = $null
+            try {
+                $reqDouble = [System.Net.Http.HttpRequestMessage]::new([System.Net.Http.HttpMethod]::Post, "$baseUrl/api/v1/invoices/$draftId/submit")
+                $reqDouble.Headers.Authorization = [System.Net.Http.Headers.AuthenticationHeaderValue]::new('Bearer', $token)
+                $doubleResp = $httpClient.SendAsync($reqDouble).GetAwaiter().GetResult()
+                $doubleSubmitCode = [int]$doubleResp.StatusCode
+                $doubleBody = $doubleResp.Content.ReadAsStringAsync().GetAwaiter().GetResult()
+                $doubleResp.Dispose()
+                $reqDouble.Dispose()
+                if (-not [string]::IsNullOrWhiteSpace($doubleBody)) {
+                    $doubleSubmitErrCode = [string]($doubleBody | ConvertFrom-Json).code
+                }
+            }
+            catch {
+                $doubleSubmitCode = -1
+            }
+            Write-CheckResult -Passed ($doubleSubmitCode -eq 409 -and $doubleSubmitErrCode -eq 'submission.already_submitted') -Message "Second POST /api/v1/invoices/$draftId/submit returned HTTP $doubleSubmitCode code='$doubleSubmitErrCode' (expected 409 submission.already_submitted)"
+
+            # Poll GET /submission every 1s up to 60s until Succeeded
+            $polledState = $null
+            $polledRegRef = $null
+            $polledNextAttempt = $null
+            $pollAttempts = 0
+            for ($p = 1; $p -le 60; $p++) {
+                $pollAttempts = $p
+                try {
+                    $reqPoll = [System.Net.Http.HttpRequestMessage]::new([System.Net.Http.HttpMethod]::Get, "$baseUrl/api/v1/invoices/$draftId/submission")
+                    $reqPoll.Headers.Authorization = [System.Net.Http.Headers.AuthenticationHeaderValue]::new('Bearer', $token)
+                    $pollResp = $httpClient.SendAsync($reqPoll).GetAwaiter().GetResult()
+                    $pollCode = [int]$pollResp.StatusCode
+                    $pollBody = $pollResp.Content.ReadAsStringAsync().GetAwaiter().GetResult()
+                    $pollResp.Dispose()
+                    $reqPoll.Dispose()
+                    if ($pollCode -eq 200 -and -not [string]::IsNullOrWhiteSpace($pollBody)) {
+                        $parsedPoll = $pollBody | ConvertFrom-Json
+                        $polledState = [string]$parsedPoll.state
+                        $polledRegRef = [string]$parsedPoll.registrationReference
+                        $polledNextAttempt = $parsedPoll.nextAttemptAt
+                        if ($polledState -eq 'Succeeded' -or $polledState -eq 'Rejected' -or $polledState -eq 'DeadLettered') {
+                            break
+                        }
+                    }
+                }
+                catch {
+                    # retry on transient poll error
+                }
+                Start-Sleep -Seconds 1
+            }
+            $pollOk = ($polledState -eq 'Succeeded' -and $polledRegRef -match '^MOCK-[0-9A-F]{16}$' -and $null -eq $polledNextAttempt)
+            Write-CheckResult -Passed $pollOk -Message "Poll GET /submission reached '$polledState' after $pollAttempts attempt(s) with registrationReference='$polledRegRef'"
+
+            # Verify GET /invoices/{id} is Registered with matching registrationReference and no receipt
+            $regGetCode = 0
+            $regInvStatus = $null
+            $regInvRef = $null
+            $hasReceiptField = $true
+            try {
+                $reqInv = [System.Net.Http.HttpRequestMessage]::new([System.Net.Http.HttpMethod]::Get, "$baseUrl/api/v1/invoices/$draftId")
+                $reqInv.Headers.Authorization = [System.Net.Http.Headers.AuthenticationHeaderValue]::new('Bearer', $token)
+                $invResp = $httpClient.SendAsync($reqInv).GetAwaiter().GetResult()
+                $regGetCode = [int]$invResp.StatusCode
+                $invBody = $invResp.Content.ReadAsStringAsync().GetAwaiter().GetResult()
+                $invResp.Dispose()
+                $reqInv.Dispose()
+                if ($regGetCode -eq 200) {
+                    $parsedInv = $invBody | ConvertFrom-Json
+                    $regInvStatus = [string]$parsedInv.status
+                    $regInvRef = [string]$parsedInv.registrationReference
+                    $hasReceiptField = ($null -ne $parsedInv.PSObject.Properties['receipt']) -or ($null -ne $parsedInv.PSObject.Properties['ttnReceipt'])
+                }
+            }
+            catch {
+                $regGetCode = -1
+            }
+            Write-CheckResult -Passed ($regGetCode -eq 200 -and $regInvStatus -eq 'Registered' -and $regInvRef -eq $polledRegRef -and -not $hasReceiptField) -Message "GET /api/v1/invoices/$draftId status='$regInvStatus' ref='$regInvRef' (receipt omitted=$(-not $hasReceiptField))"
+
+            # Verify GET /registration-receipt returns headers + receipt matching registrationReference
+            $recCode = 0
+            $recProfile = $null
+            $recNotice = $null
+            $recRef = $null
+            $recJws = $null
+            try {
+                $reqRec = [System.Net.Http.HttpRequestMessage]::new([System.Net.Http.HttpMethod]::Get, "$baseUrl/api/v1/invoices/$draftId/registration-receipt")
+                $reqRec.Headers.Authorization = [System.Net.Http.Headers.AuthenticationHeaderValue]::new('Bearer', $token)
+                $recResp = $httpClient.SendAsync($reqRec).GetAwaiter().GetResult()
+                $recCode = [int]$recResp.StatusCode
+                $hdrVals = $null
+                if ($recResp.Headers.TryGetValues('X-Mock-Ttn-Profile', [ref]$hdrVals)) {
+                    $recProfile = ($hdrVals -join ', ')
+                }
+                if ($recResp.Headers.TryGetValues('X-Mock-Ttn-Notice', [ref]$hdrVals)) {
+                    $recNotice = ($hdrVals -join ', ')
+                }
+                $recBody = $recResp.Content.ReadAsStringAsync().GetAwaiter().GetResult()
+                $recResp.Dispose()
+                $reqRec.Dispose()
+                if ($recCode -eq 200) {
+                    $parsedRec = $recBody | ConvertFrom-Json
+                    $recRef = [string]$parsedRec.registrationReference
+                    $recJws = [string]$parsedRec.receipt
+                }
+            }
+            catch {
+                $recCode = -1
+            }
+            $recOk = ($recCode -eq 200 -and $recProfile -eq 'mock-v0' -and $recNotice -eq 'MOCK receipt, not a TTN countersignature' -and $recRef -eq $polledRegRef -and -not [string]::IsNullOrWhiteSpace($recJws))
+            Write-CheckResult -Passed $recOk -Message "GET /registration-receipt returned HTTP $recCode (profile='$recProfile', ref='$recRef')"
+
+            # Auditor GET /submission and GET /registration-receipt -> 200
+            $audSubGetCode = 0
+            $audRecGetCode = 0
+            if ($auditorLoginOk) {
+                try {
+                    $reqAudStatus = [System.Net.Http.HttpRequestMessage]::new([System.Net.Http.HttpMethod]::Get, "$baseUrl/api/v1/invoices/$draftId/submission")
+                    $reqAudStatus.Headers.Authorization = [System.Net.Http.Headers.AuthenticationHeaderValue]::new('Bearer', $auditorToken)
+                    $r1 = $httpClient.SendAsync($reqAudStatus).GetAwaiter().GetResult()
+                    $audSubGetCode = [int]$r1.StatusCode
+                    $r1.Dispose()
+                    $reqAudStatus.Dispose()
+
+                    $reqAudRec = [System.Net.Http.HttpRequestMessage]::new([System.Net.Http.HttpMethod]::Get, "$baseUrl/api/v1/invoices/$draftId/registration-receipt")
+                    $reqAudRec.Headers.Authorization = [System.Net.Http.Headers.AuthenticationHeaderValue]::new('Bearer', $auditorToken)
+                    $r2 = $httpClient.SendAsync($reqAudRec).GetAwaiter().GetResult()
+                    $audRecGetCode = [int]$r2.StatusCode
+                    $r2.Dispose()
+                    $reqAudRec.Dispose()
+                }
+                catch {
+                    $audSubGetCode = -1
+                }
+            }
+            Write-CheckResult -Passed ($audSubGetCode -eq 200 -and $audRecGetCode -eq 200) -Message "Auditor GET /submission ($audSubGetCode) and GET /registration-receipt ($audRecGetCode) returned 200"
+
+            # Audit trail includes InvoiceSubmissionQueued and InvoiceRegistered
+            $subAuditCode = 0
+            $hasQueuedAudit = $false
+            $hasRegisteredAudit = $false
+            try {
+                $reqAudit2 = [System.Net.Http.HttpRequestMessage]::new([System.Net.Http.HttpMethod]::Get, "$baseUrl/api/v1/audit?entityType=Invoice&entityId=$draftId")
+                $reqAudit2.Headers.Authorization = [System.Net.Http.Headers.AuthenticationHeaderValue]::new('Bearer', $token)
+                $auditResp2 = $httpClient.SendAsync($reqAudit2).GetAwaiter().GetResult()
+                $subAuditCode = [int]$auditResp2.StatusCode
+                $auditBody2 = $auditResp2.Content.ReadAsStringAsync().GetAwaiter().GetResult()
+                $auditResp2.Dispose()
+                $reqAudit2.Dispose()
+                if ($subAuditCode -eq 200) {
+                    $parsedAudit2 = $auditBody2 | ConvertFrom-Json
+                    $actions2 = @($parsedAudit2.items | ForEach-Object { [string]$_.action })
+                    $hasQueuedAudit = $actions2 -contains 'InvoiceSubmissionQueued'
+                    $hasRegisteredAudit = $actions2 -contains 'InvoiceRegistered'
+                }
+            }
+            catch {
+                $subAuditCode = -1
+            }
+            Write-CheckResult -Passed ($subAuditCode -eq 200 -and $hasQueuedAudit -and $hasRegisteredAudit) -Message "GET /api/v1/audit includes InvoiceSubmissionQueued=$hasQueuedAudit, InvoiceRegistered=$hasRegisteredAudit"
+        }
+
         if ($script:hasFailure) {
-            Write-Output '--- Recent API logs (tail 50) ---'
+            Write-Output '--- Recent API and Mock TTN logs (tail 50) ---'
             $prevEap = $ErrorActionPreference
             $ErrorActionPreference = 'Continue'
-            & docker compose -f $composeFile logs --tail 50 api
+            & docker compose -f $composeFile logs --tail 50 api mock-ttn
             $ErrorActionPreference = $prevEap
         }
     }

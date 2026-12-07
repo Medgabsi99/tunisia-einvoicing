@@ -77,10 +77,16 @@ jobs:
           CI_DEV_SEED_PASSWORD: CiOnly-Throwaway-Password-2026!
         run: |
           cp .env.example docker/.env
+          CI_MOCK_TTN_API_KEY=$(openssl rand -hex 24)
           sed -i "s/^POSTGRES_PASSWORD=.*/POSTGRES_PASSWORD=${CI_DB_PASSWORD}/" docker/.env
           sed -i "s/^APPLY_MIGRATIONS=.*/APPLY_MIGRATIONS=true/" docker/.env
           sed -i "s/^SEED_DEV_USERS=.*/SEED_DEV_USERS=true/" docker/.env
           sed -i "s/^DEV_SEED_PASSWORD=.*/DEV_SEED_PASSWORD=${CI_DEV_SEED_PASSWORD}/" docker/.env
+          if grep -q "^MOCK_TTN_API_KEY=" docker/.env; then
+            sed -i "s/^MOCK_TTN_API_KEY=.*/MOCK_TTN_API_KEY=${CI_MOCK_TTN_API_KEY}/" docker/.env
+          else
+            echo "MOCK_TTN_API_KEY=${CI_MOCK_TTN_API_KEY}" >> docker/.env
+          fi
           grep -E "^(POSTGRES_PASSWORD|APPLY_MIGRATIONS|SEED_DEV_USERS|DEV_SEED_PASSWORD)=" docker/.env | sed 's/PASSWORD=.*/PASSWORD=***/'
 
           docker compose -f docker/docker-compose.yml up --build -d
@@ -221,8 +227,72 @@ jobs:
             "http://localhost:8080/api/v1/invoices/${draft_id}/signed-document")
           echo "Auditor GET=${auditor_get_code} DOC=${auditor_doc_code} POST=${auditor_post_code} SIGN=${auditor_sign_code}; Unauth POST=${unauth_post_code} DOC=${unauth_doc_code}"
 
-          docker compose -f docker/docker-compose.yml logs api | tail -50
+          # Phase 7 Part B: Submission queue, worker poll, receipt, double-submit, audit & RBAC (normal scenario)
+          auditor_submit_code=$(curl -s -o /dev/null -w "%{http_code}" -X POST "http://localhost:8080/api/v1/invoices/${draft_id}/submit" -H "Authorization: Bearer ${auditor_token}")
+          unauth_submit_code=$(curl -s -o /dev/null -w "%{http_code}" -X POST "http://localhost:8080/api/v1/invoices/${draft_id}/submit")
+          unauth_sub_status_code=$(curl -s -o /dev/null -w "%{http_code}" "http://localhost:8080/api/v1/invoices/${draft_id}/submission")
+          unauth_receipt_code=$(curl -s -o /dev/null -w "%{http_code}" "http://localhost:8080/api/v1/invoices/${draft_id}/registration-receipt")
+
+          submit_headers=$(mktemp)
+          submit_body=$(mktemp)
+          submit_code=$(curl -s -D "${submit_headers}" -o "${submit_body}" -w "%{http_code}" \
+            -X POST "http://localhost:8080/api/v1/invoices/${draft_id}/submit" \
+            -H "Authorization: Bearer ${token}")
+          submit_ok=$(python3 -c "import sys, json; hdrs=[l.strip() for l in open(sys.argv[1],'r',errors='replace').read().splitlines()]; loc=next((l.split(':',1)[1].strip() for l in hdrs if l.lower().startswith('location:')), ''); d=json.load(open(sys.argv[2])); print('1' if (loc == f'/api/v1/invoices/{sys.argv[3]}/submission' and d.get('status') == 'Submitted' and d.get('submissionState') == 'Pending' and d.get('submissionId')) else '0')" "${submit_headers}" "${submit_body}" "${draft_id}") || submit_ok="0"
+          rm -f "${submit_headers}" "${submit_body}"
+          echo "Admin POST /api/v1/invoices/{id}/submit HTTP status: ${submit_code} (ok=${submit_ok})"
+
+          double_submit_code=$(curl -s -o /dev/null -w "%{http_code}" -X POST "http://localhost:8080/api/v1/invoices/${draft_id}/submit" -H "Authorization: Bearer ${token}")
+          echo "Second POST /api/v1/invoices/{id}/submit HTTP status: ${double_submit_code}"
+
+          poll_ok="0"
+          polled_reg_ref=""
+          for p in $(seq 1 60); do
+            poll_body=$(mktemp)
+            poll_http=$(curl -s -o "${poll_body}" -w "%{http_code}" -H "Authorization: Bearer ${token}" "http://localhost:8080/api/v1/invoices/${draft_id}/submission")
+            if [ "${poll_http}" = "200" ]; then
+              poll_res=$(python3 -c "import sys, json, re; d=json.load(open(sys.argv[1])); st=d.get('state',''); ref=d.get('registrationReference') or ''; nxt=d.get('nextAttemptAt'); print('OK:' + ref if st == 'Succeeded' and re.match(r'^MOCK-[0-9A-F]{16}$', ref) and nxt is None else 'FAIL' if st in ('Rejected','DeadLettered') else 'WAIT')" "${poll_body}") || poll_res="WAIT"
+              rm -f "${poll_body}"
+              if [[ "${poll_res}" == OK:* ]]; then
+                poll_ok="1"
+                polled_reg_ref="${poll_res#OK:}"
+                echo "Submission succeeded after ${p} poll(s): ref=${polled_reg_ref}"
+                break
+              elif [ "${poll_res}" = "FAIL" ]; then
+                echo "Submission entered terminal non-Succeeded state during poll"
+                break
+              fi
+            else
+              rm -f "${poll_body}"
+            fi
+            sleep 1
+          done
+
+          reg_inv_body=$(mktemp)
+          reg_inv_code=$(curl -s -o "${reg_inv_body}" -w "%{http_code}" -H "Authorization: Bearer ${token}" "http://localhost:8080/api/v1/invoices/${draft_id}")
+          reg_inv_ok=$(python3 -c "import sys, json; d=json.load(open(sys.argv[1])); print('1' if d.get('status')=='Registered' and d.get('registrationReference')==sys.argv[2] and 'receipt' not in d and 'ttnReceipt' not in d else '0')" "${reg_inv_body}" "${polled_reg_ref}") || reg_inv_ok="0"
+          rm -f "${reg_inv_body}"
+          echo "Registered GET /api/v1/invoices/{id} HTTP status: ${reg_inv_code} (ok=${reg_inv_ok})"
+
+          rec_headers=$(mktemp)
+          rec_body=$(mktemp)
+          rec_code=$(curl -s -D "${rec_headers}" -o "${rec_body}" -w "%{http_code}" -H "Authorization: Bearer ${token}" "http://localhost:8080/api/v1/invoices/${draft_id}/registration-receipt")
+          rec_ok=$(python3 -c "import sys, json; lines=[l.lower() for l in open(sys.argv[1],'r',errors='replace').read().splitlines()]; prof=any(l.startswith('x-mock-ttn-profile:') and 'mock-v0' in l for l in lines); note=any(l.startswith('x-mock-ttn-notice:') and 'mock receipt, not a ttn countersignature' in l for l in lines); d=json.load(open(sys.argv[2])); print('1' if (prof and note and d.get('registrationReference')==sys.argv[3] and d.get('receipt')) else '0')" "${rec_headers}" "${rec_body}" "${polled_reg_ref}") || rec_ok="0"
+          rm -f "${rec_headers}" "${rec_body}"
+          echo "Admin GET /registration-receipt HTTP status: ${rec_code} (ok=${rec_ok})"
+
+          auditor_sub_get_code=$(curl -s -o /dev/null -w "%{http_code}" -H "Authorization: Bearer ${auditor_token}" "http://localhost:8080/api/v1/invoices/${draft_id}/submission")
+          auditor_rec_get_code=$(curl -s -o /dev/null -w "%{http_code}" -H "Authorization: Bearer ${auditor_token}" "http://localhost:8080/api/v1/invoices/${draft_id}/registration-receipt")
+
+          sub_audit_body=$(mktemp)
+          sub_audit_code=$(curl -s -o "${sub_audit_body}" -w "%{http_code}" -H "Authorization: Bearer ${token}" "http://localhost:8080/api/v1/audit?entityType=Invoice&entityId=${draft_id}")
+          sub_audit_ok=$(python3 -c "import sys, json; d=json.load(open(sys.argv[1])); a={i.get('action') for i in d.get('items',[])}; print('1' if 'InvoiceSubmissionQueued' in a and 'InvoiceRegistered' in a else '0')" "${sub_audit_body}") || sub_audit_ok="0"
+          rm -f "${sub_audit_body}"
+          echo "Submission audit HTTP status: ${sub_audit_code} (ok=${sub_audit_ok}); Auditor SUB=${auditor_sub_get_code} REC=${auditor_rec_get_code}"
+
+          docker compose -f docker/docker-compose.yml logs --tail 50 api mock-ttn
           docker compose -f docker/docker-compose.yml down -v
+          rm -f docker/.env
 
           [ "${healthy}" = "1" ] || { echo "::error::API never became healthy"; exit 1; }
           [ "${tables}" = "t" ] || { echo "::error::Migrations did not create the expected tables"; exit 1; }
@@ -246,3 +316,12 @@ jobs:
           [ "${auditor_sign_code}" = "403" ] || { echo "::error::Auditor POST /api/v1/invoices/{id}/sign expected 403 but got ${auditor_sign_code}"; exit 1; }
           [ "${unauth_post_code}" = "401" ] || { echo "::error::Unauthenticated POST /api/v1/invoices expected 401 but got ${unauth_post_code}"; exit 1; }
           [ "${unauth_doc_code}" = "401" ] || { echo "::error::Unauthenticated GET /api/v1/invoices/{id}/signed-document expected 401 but got ${unauth_doc_code}"; exit 1; }
+          [ "${auditor_submit_code}" = "403" ] || { echo "::error::Auditor POST /submit expected 403 but got ${auditor_submit_code}"; exit 1; }
+          [ "${unauth_submit_code}" = "401" ] && [ "${unauth_sub_status_code}" = "401" ] && [ "${unauth_receipt_code}" = "401" ] || { echo "::error::Unauth submission routes expected 401/401/401 but got ${unauth_submit_code}/${unauth_sub_status_code}/${unauth_receipt_code}"; exit 1; }
+          [ "${submit_code}" = "202" ] && [ "${submit_ok}" = "1" ] || { echo "::error::POST /submit expected 202 + Location + Submitted/Pending but got ${submit_code} (ok=${submit_ok})"; exit 1; }
+          [ "${double_submit_code}" = "409" ] || { echo "::error::Second POST /submit expected 409 but got ${double_submit_code}"; exit 1; }
+          [ "${poll_ok}" = "1" ] || { echo "::error::Submission polling did not succeed within 60s"; exit 1; }
+          [ "${reg_inv_code}" = "200" ] && [ "${reg_inv_ok}" = "1" ] || { echo "::error::Registered invoice verification failed: code=${reg_inv_code}, ok=${reg_inv_ok}"; exit 1; }
+          [ "${rec_code}" = "200" ] && [ "${rec_ok}" = "1" ] || { echo "::error::GET /registration-receipt verification failed: code=${rec_code}, ok=${rec_ok}"; exit 1; }
+          [ "${auditor_sub_get_code}" = "200" ] && [ "${auditor_rec_get_code}" = "200" ] || { echo "::error::Auditor GET /submission or /registration-receipt expected 200/200 but got ${auditor_sub_get_code}/${auditor_rec_get_code}"; exit 1; }
+          [ "${sub_audit_code}" = "200" ] && [ "${sub_audit_ok}" = "1" ] || { echo "::error::Audit trail missing InvoiceSubmissionQueued or InvoiceRegistered (code=${sub_audit_code}, ok=${sub_audit_ok})"; exit 1; }

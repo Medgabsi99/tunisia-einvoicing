@@ -13,7 +13,7 @@ internal sealed class SubmissionWorkerOptions
 
     public bool Enabled { get; set; }
     public TimeSpan PollInterval { get; set; } = TimeSpan.FromSeconds(5);
-    public int BatchSize { get; set; } = 10;
+    public int BatchSize { get; set; } = 5;
     public TimeSpan LeaseDuration { get; set; } = TimeSpan.FromMinutes(2);
     public int MaxAttempts { get; set; } = 6;
     public TimeSpan BackoffBase { get; set; } = TimeSpan.FromSeconds(5);
@@ -133,9 +133,12 @@ internal sealed class SubmissionGatewayOptionsValidator : IValidateOptions<Submi
             failures.Add("Submission:Gateway:AttemptTimeout must be between 50 ms and 2 minutes.");
         }
 
-        if (options.AttemptTimeout + LeaseSafetyMargin >= workerOptions.LeaseDuration)
+        if (workerOptions.BatchSize >= 1 &&
+            options.AttemptTimeout > TimeSpan.Zero &&
+            workerOptions.LeaseDuration > TimeSpan.Zero &&
+            (double)workerOptions.BatchSize * (options.AttemptTimeout + LeaseSafetyMargin).TotalSeconds >= workerOptions.LeaseDuration.TotalSeconds)
         {
-            failures.Add("Submission:Gateway:AttemptTimeout + 10 seconds must be strictly less than Submission:Worker:LeaseDuration.");
+            failures.Add("Submission:Worker:BatchSize * (Submission:Gateway:AttemptTimeout + 10s) must be strictly less than Submission:Worker:LeaseDuration.");
         }
 
         if (options.MaxResponseBytes < 1024 || options.MaxResponseBytes > 1_048_576)

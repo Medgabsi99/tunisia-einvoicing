@@ -18,6 +18,7 @@ using TunisiaEInvoicing.Api.Security;
 using TunisiaEInvoicing.Api.Validation;
 using TunisiaEInvoicing.Infrastructure.Shared;
 using TunisiaEInvoicing.Modules.Invoicing.Contracts;
+using TunisiaEInvoicing.Modules.Submission.Contracts;
 
 public static partial class InvoiceEndpoints
 {
@@ -79,6 +80,30 @@ public static partial class InvoiceEndpoints
 
     private static readonly Action<ILogger, Guid, Guid, Exception?> LogSignEtagReadNull =
         LoggerMessage.Define<Guid, Guid>(LogLevel.Warning, new EventId(318, "SignEtagReadNull"), "Post-sign ETag lookup returned null for invoice {InvoiceId} tenant {TenantId}; omitting ETag header");
+
+    private static readonly Action<ILogger, Guid, Guid, Guid, Exception?> LogSubmitSucceeded =
+        LoggerMessage.Define<Guid, Guid, Guid>(LogLevel.Information, new EventId(319, "SubmitSucceeded"), "Queued submission {SubmissionId} for invoice {InvoiceId} tenant {TenantId}");
+
+    private static readonly Action<ILogger, Guid, Guid, int, string, Exception?> LogSubmitRejected =
+        LoggerMessage.Define<Guid, Guid, int, string>(LogLevel.Warning, new EventId(320, "SubmitRejected"), "Submission enqueue rejected for invoice {InvoiceId} tenant {TenantId} with status {StatusCode} code {Code}");
+
+    private static readonly Action<ILogger, Guid, Guid, int, string, Exception?> LogSubmitFailed =
+        LoggerMessage.Define<Guid, Guid, int, string>(LogLevel.Error, new EventId(321, "SubmitFailed"), "Submission enqueue failed for invoice {InvoiceId} tenant {TenantId} with status {StatusCode} code {Code}");
+
+    private static readonly Action<ILogger, Guid, Guid, string, Exception?> LogSubmitEtagReadFailed =
+        LoggerMessage.Define<Guid, Guid, string>(LogLevel.Warning, new EventId(322, "SubmitEtagReadFailed"), "Post-submit ETag lookup failed for invoice {InvoiceId} tenant {TenantId} with {ExceptionType}; omitting ETag header");
+
+    private static readonly Action<ILogger, Guid, Guid, Exception?> LogSubmitEtagReadNull =
+        LoggerMessage.Define<Guid, Guid>(LogLevel.Warning, new EventId(323, "SubmitEtagReadNull"), "Post-submit ETag lookup returned null for invoice {InvoiceId} tenant {TenantId}; omitting ETag header");
+
+    private static readonly Action<ILogger, Guid, Guid, int, string, Exception?> LogSubmissionStatusFailed =
+        LoggerMessage.Define<Guid, Guid, int, string>(LogLevel.Error, new EventId(324, "SubmissionStatusFailed"), "Submission status query failed for invoice {InvoiceId} tenant {TenantId} with status {StatusCode} code {Code}");
+
+    private static readonly Action<ILogger, Guid, Guid, int, string, Exception?> LogRegistrationReceiptRejected =
+        LoggerMessage.Define<Guid, Guid, int, string>(LogLevel.Warning, new EventId(325, "RegistrationReceiptRejected"), "Registration receipt request rejected for invoice {InvoiceId} tenant {TenantId} with status {StatusCode} code {Code}");
+
+    private static readonly Action<ILogger, Guid, Guid, int, string, Exception?> LogRegistrationReceiptFailed =
+        LoggerMessage.Define<Guid, Guid, int, string>(LogLevel.Error, new EventId(326, "RegistrationReceiptFailed"), "Registration receipt lookup failed for invoice {InvoiceId} tenant {TenantId} with status {StatusCode} code {Code}");
 
     public static IEndpointRouteBuilder MapInvoiceEndpoints(this IEndpointRouteBuilder endpoints)
     {
@@ -744,6 +769,246 @@ public static partial class InvoiceEndpoints
                 [500] = ("Unexpected failure while retrieving the signed document.", ["server.internal_error"])
             }));
 
+        // 9. POST /api/v1/invoices/{id}/submit
+        group.MapPost("/{id}/submit", async (
+            string id,
+            HttpContext httpContext,
+            ITenantContext tenantContext,
+            ISubmissionService submissionService,
+            IInvoiceApplicationService invoiceService,
+            ILoggerFactory loggerFactory,
+            CancellationToken cancellationToken) =>
+        {
+            if (!Guid.TryParse(id, out var invoiceId) || invoiceId == Guid.Empty)
+            {
+                return InvalidIdProblem(httpContext.Request.Path);
+            }
+
+            var bodyCheck = await StrictJsonBodyParser.ParseOptionalEmptyObjectAsync(
+                httpContext.Request,
+                cancellationToken);
+
+            if (!bodyCheck.IsSuccess)
+            {
+                return BuildParseError(bodyCheck, httpContext.Request.Path);
+            }
+
+            var tenantId = tenantContext.CurrentTenantId.Value;
+            var logger = loggerFactory.CreateLogger(LoggerCategory);
+
+            SubmissionEnqueueResultDto enqueueResult;
+            try
+            {
+                enqueueResult = await submissionService.EnqueueAsync(invoiceId, cancellationToken);
+            }
+            catch (Exception ex) when (ex is not OperationCanceledException)
+            {
+                var mapped = InvoiceProblemDetailsMapper.FromException(ex);
+                if (mapped.StatusCode >= StatusCodes.Status500InternalServerError)
+                {
+                    LogSubmitFailed(logger, invoiceId, tenantId, mapped.StatusCode, mapped.Code, null);
+                }
+                else
+                {
+                    LogSubmitRejected(logger, invoiceId, tenantId, mapped.StatusCode, mapped.Code, null);
+                }
+
+                return InvoiceProblemDetailsMapper.ToHttpResult(mapped, httpContext.Request.Path);
+            }
+
+            LogSubmitSucceeded(logger, enqueueResult.SubmissionId, enqueueResult.InvoiceId, tenantId, null);
+
+            // ETag is best-effort after EnqueueAsync has committed: never turn an enqueued submission into 404/500 on ETag read failure.
+            try
+            {
+                var submittedInvoice = await invoiceService.GetByIdAsync(invoiceId, cancellationToken);
+                if (submittedInvoice is not null)
+                {
+                    httpContext.Response.Headers.ETag = InvoiceEtag.Format(submittedInvoice.ConcurrencyToken);
+                }
+                else
+                {
+                    LogSubmitEtagReadNull(logger, enqueueResult.InvoiceId, tenantId, null);
+                }
+            }
+            catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+            {
+                throw;
+            }
+            catch (Exception ex)
+            {
+                LogSubmitEtagReadFailed(logger, enqueueResult.InvoiceId, tenantId, ex.GetType().FullName ?? ex.GetType().Name, null);
+            }
+
+            var response = new SubmitInvoiceResponse(
+                enqueueResult.InvoiceId,
+                enqueueResult.SubmissionId,
+                "Submitted",
+                enqueueResult.State,
+                enqueueResult.CreatedAt.ToUniversalTime());
+
+            return Results.Accepted($"/api/v1/invoices/{enqueueResult.InvoiceId}/submission", response);
+        })
+        .RequireAuthorization("invoice:issue")
+        .WithMetadata(new RequestSizeLimitAttribute(StrictJsonBodyParser.MaxInvoiceRequestBodyBytes))
+        .WithName("SubmitInvoice")
+        .WithSummary("Queues a Signed invoice for asynchronous submission to the MOCK TTN gateway (MOCK gateway, NOT real El Fatoora/TTN; no Idempotency-Key replay).")
+        .WithMetadata(new ApiEndpointOpenApiMetadata(
+            RequestBodyType: typeof(EmptyIssueHttpRequest),
+            RequestBodyOptional: true,
+            SuccessStatusCode: 202,
+            SuccessResponseType: typeof(SubmitInvoiceResponse),
+            ResponseHeaders: ["Location", "ETag"],
+            ProblemResponses: new Dictionary<int, (string, string[])>
+            {
+                [400] = ("Invalid id or non-empty request payload.", ["request.invalid_id", "request.unknown_property", "request.malformed_json"]),
+                [401] = ("Missing or invalid Bearer token.", []),
+                [403] = ("Authenticated role lacks invoice:issue policy.", []),
+                [404] = ("Invoice missing or belongs to another tenant.", ["invoice.not_found"]),
+                [409] = ("Invoice is not Signed, is missing persisted signer identity, or has already been submitted (no Idempotency-Key replay).", ["submission.not_signed", "submission.already_submitted", "submission.signer_identity_missing"]),
+                [413] = ("Payload exceeds 64 KiB.", ["request.payload_too_large"]),
+                [500] = ("Unexpected failure while queuing submission.", ["server.internal_error"]),
+                [503] = ("Submission gateway service is unavailable.", ["submission.gateway_unavailable"])
+            }));
+
+        // 10. GET /api/v1/invoices/{id}/submission
+        group.MapGet("/{id}/submission", async (
+            string id,
+            HttpContext httpContext,
+            ITenantContext tenantContext,
+            ISubmissionService submissionService,
+            IInvoiceSubmissionStateService invoiceStateService,
+            ILoggerFactory loggerFactory,
+            CancellationToken cancellationToken) =>
+        {
+            if (!Guid.TryParse(id, out var invoiceId) || invoiceId == Guid.Empty)
+            {
+                return InvalidIdProblem(httpContext.Request.Path);
+            }
+
+            var tenantId = tenantContext.CurrentTenantId.Value;
+            var logger = loggerFactory.CreateLogger(LoggerCategory);
+
+            try
+            {
+                var status = await submissionService.GetStatusAsync(invoiceId, cancellationToken);
+                if (status is null)
+                {
+                    return NotFoundSubmission(httpContext.Request.Path);
+                }
+
+                var projection = await invoiceStateService.GetSubmissionProjectionAsync(invoiceId, cancellationToken);
+                var nextAttemptAt = string.Equals(status.State, nameof(SubmissionState.Pending), StringComparison.Ordinal)
+                    ? status.NextAttemptAt?.ToUniversalTime()
+                    : null;
+
+                httpContext.Response.Headers.CacheControl = "no-store";
+
+                return Results.Ok(new SubmissionStatusResponse(
+                    status.InvoiceId,
+                    status.SubmissionId,
+                    status.State,
+                    status.AttemptCount,
+                    nextAttemptAt,
+                    status.LastErrorCode,
+                    status.CreatedAt.ToUniversalTime(),
+                    status.UpdatedAt.ToUniversalTime(),
+                    projection?.RegistrationReference,
+                    projection?.RegisteredAt?.ToUniversalTime(),
+                    projection?.RejectionCode));
+            }
+            catch (Exception ex) when (ex is not OperationCanceledException)
+            {
+                var mapped = InvoiceProblemDetailsMapper.FromException(ex);
+                LogSubmissionStatusFailed(logger, invoiceId, tenantId, mapped.StatusCode, mapped.Code, null);
+                return InvoiceProblemDetailsMapper.ToHttpResult(mapped, httpContext.Request.Path);
+            }
+        })
+        .RequireAuthorization("invoice:read")
+        .WithName("GetInvoiceSubmissionStatus")
+        .WithSummary("Gets asynchronous MOCK TTN submission status and invoice registration/rejection details (MOCK gateway, NOT real El Fatoora/TTN).")
+        .WithMetadata(new ApiEndpointOpenApiMetadata(
+            SuccessStatusCode: 200,
+            SuccessResponseType: typeof(SubmissionStatusResponse),
+            ResponseHeaders: ["Cache-Control"],
+            ProblemResponses: new Dictionary<int, (string, string[])>
+            {
+                [400] = ("Invalid invoice identifier format.", ["request.invalid_id"]),
+                [401] = ("Missing or invalid Bearer token.", []),
+                [403] = ("Authenticated role lacks invoice:read policy.", []),
+                [404] = ("Submission record missing or belongs to another tenant.", ["submission.not_found"]),
+                [500] = ("Unexpected failure while retrieving submission status.", ["server.internal_error"])
+            }));
+
+        // 11. GET /api/v1/invoices/{id}/registration-receipt
+        group.MapGet("/{id}/registration-receipt", async (
+            string id,
+            HttpContext httpContext,
+            ITenantContext tenantContext,
+            IInvoiceSubmissionStateService invoiceStateService,
+            ILoggerFactory loggerFactory,
+            CancellationToken cancellationToken) =>
+        {
+            if (!Guid.TryParse(id, out var invoiceId) || invoiceId == Guid.Empty)
+            {
+                return InvalidIdProblem(httpContext.Request.Path);
+            }
+
+            var tenantId = tenantContext.CurrentTenantId.Value;
+            var logger = loggerFactory.CreateLogger(LoggerCategory);
+
+            try
+            {
+                var receipt = await invoiceStateService.GetRegistrationReceiptAsync(invoiceId, cancellationToken);
+                if (receipt is null)
+                {
+                    return NotFoundInvoice(httpContext.Request.Path);
+                }
+
+                httpContext.Response.Headers["X-Mock-Ttn-Profile"] = "mock-v0";
+                httpContext.Response.Headers["X-Mock-Ttn-Notice"] = "MOCK receipt, not a TTN countersignature";
+                httpContext.Response.Headers.CacheControl = "no-store";
+                httpContext.Response.Headers.XContentTypeOptions = "nosniff";
+
+                return Results.Ok(new RegistrationReceiptResponse(
+                    receipt.RegistrationReference,
+                    receipt.RegisteredAt.ToUniversalTime(),
+                    receipt.DocumentSha256,
+                    receipt.GatewayKeyId,
+                    receipt.Receipt));
+            }
+            catch (Exception ex) when (ex is not OperationCanceledException)
+            {
+                var mapped = InvoiceProblemDetailsMapper.FromException(ex);
+                if (mapped.StatusCode >= StatusCodes.Status500InternalServerError)
+                {
+                    LogRegistrationReceiptFailed(logger, invoiceId, tenantId, mapped.StatusCode, mapped.Code, null);
+                }
+                else
+                {
+                    LogRegistrationReceiptRejected(logger, invoiceId, tenantId, mapped.StatusCode, mapped.Code, null);
+                }
+
+                return InvoiceProblemDetailsMapper.ToHttpResult(mapped, httpContext.Request.Path);
+            }
+        })
+        .RequireAuthorization("invoice:read")
+        .WithName("GetInvoiceRegistrationReceipt")
+        .WithSummary("Downloads the persisted MOCK TTN registration receipt JSON for a Registered invoice (MOCK receipt, NOT a real TTN countersignature; no verification on read).")
+        .WithMetadata(new ApiEndpointOpenApiMetadata(
+            SuccessStatusCode: 200,
+            SuccessResponseType: typeof(RegistrationReceiptResponse),
+            ResponseHeaders: ["X-Mock-Ttn-Profile", "X-Mock-Ttn-Notice", "Cache-Control", "X-Content-Type-Options"],
+            ProblemResponses: new Dictionary<int, (string, string[])>
+            {
+                [400] = ("Invalid invoice identifier format.", ["request.invalid_id"]),
+                [401] = ("Missing or invalid Bearer token.", []),
+                [403] = ("Authenticated role lacks invoice:read policy.", []),
+                [404] = ("Invoice missing or belongs to another tenant.", ["invoice.not_found"]),
+                [409] = ("Invoice is not in Registered state.", ["invoice.not_registered"]),
+                [500] = ("Unexpected failure while retrieving registration receipt.", ["server.internal_error"])
+            }));
+
         return endpoints;
     }
 
@@ -795,6 +1060,18 @@ public static partial class InvoiceEndpoints
             instance);
     }
 
+    private static IResult NotFoundSubmission(string? instance)
+    {
+        return InvoiceProblemDetailsMapper.ToHttpResult(
+            new MappedProblem(
+                StatusCodes.Status404NotFound,
+                "https://tools.ietf.org/html/rfc9110#section-15.5.5",
+                "Not Found",
+                "Submission record was not found.",
+                SubmissionNotFoundException.ErrorCode),
+            instance);
+    }
+
     private static InvoiceDetailResponse MapToDetailResponse(InvoiceDetailContractDto dto)
     {
         return new InvoiceDetailResponse(
@@ -819,7 +1096,11 @@ public static partial class InvoiceEndpoints
             dto.ContentHash,
             dto.SupplierLegalName,
             dto.SupplierAddress,
-            dto.SignedAt);
+            dto.SignedAt,
+            dto.SubmittedAt,
+            dto.RegisteredAt,
+            dto.RegistrationReference,
+            dto.RejectionCode);
     }
 
     private static InvoiceSummaryResponse MapToSummaryResponse(InvoiceSummaryContractDto dto)
@@ -837,7 +1118,11 @@ public static partial class InvoiceEndpoints
             MapTotalsResponse(dto.Totals),
             dto.SupplierLegalName,
             dto.SupplierAddress,
-            dto.SignedAt);
+            dto.SignedAt,
+            dto.SubmittedAt,
+            dto.RegisteredAt,
+            dto.RegistrationReference,
+            dto.RejectionCode);
     }
 
     private sealed class SignedXmlDocumentResult(string invoiceNumber, byte[] signedXmlBytes) : IResult

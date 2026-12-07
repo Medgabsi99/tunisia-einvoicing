@@ -14,9 +14,17 @@ ASP.NET Core (.NET 10) Modular Monolith prototype targeting Tunisian e-invoicing
    ```bash
    cp .env.example docker/.env
    ```
-2. Open `docker/.env` and set a strong password for `POSTGRES_PASSWORD`:
+2. Open `docker/.env` and set a strong password for `POSTGRES_PASSWORD` and a random Dev-only API key for `MOCK_TTN_API_KEY` (required by `docker/docker-compose.yml`, which sets `Submission__Worker__Enabled=true` to wire `api` to `mock-ttn` and aborts via `:?` if unset):
    ```env
    POSTGRES_PASSWORD=your_secure_password_here
+   MOCK_TTN_API_KEY=<paste-generated-hex-key>
+   ```
+   Generate a random key in PowerShell or bash:
+   ```powershell
+   $b = New-Object byte[] 24; [System.Security.Cryptography.RandomNumberGenerator]::Create().GetBytes($b); [BitConverter]::ToString($b).Replace('-','').ToLowerInvariant()
+   ```
+   ```bash
+   openssl rand -hex 24
    ```
 3. To apply initial database migrations in Development, set `APPLY_MIGRATIONS=true` once in `docker/.env`:
    ```env
@@ -108,7 +116,7 @@ Invoke-RestMethod -Method Get -Uri "http://localhost:8080/api/v1/auth/me" -Heade
 
 ## Invoice API
 
-Phase 5 (Parts A + B) exposes tenant supplier profile management (`GET`/`PUT /api/v1/tenant/profile`), idempotent draft creation (`Idempotency-Key`), future-date validation (`+1 day` UTC tolerance), atomic issuance (`FAC-{YYYY}-{NNNNNN}` / `AV-{YYYY}-{NNNNNN}`), linked credit notes, invoice querying/paging (`pageSize <= 100`), audit log querying, and non-production OpenAPI (`/openapi/v1.json`) per [ADR 0006](docs/adr/0006-invoice-api-design.md). Phase 6 (Parts A + B) adds placeholder XML serialization, interim XMLDSig signing, signing-key custody (`ISignInvoiceService`), and the HTTP signing and signed-document download endpoints (`POST /api/v1/invoices/{id}/sign`, `GET /api/v1/invoices/{id}/signed-document`); TTN submission/countersignature (Phase 7) is not exposed yet.
+Phase 5 (Parts A + B) exposes tenant supplier profile management (`GET`/`PUT /api/v1/tenant/profile`), idempotent draft creation (`Idempotency-Key`), future-date validation (`+1 day` UTC tolerance), atomic issuance (`FAC-{YYYY}-{NNNNNN}` / `AV-{YYYY}-{NNNNNN}`), linked credit notes, invoice querying/paging (`pageSize <= 100`), audit log querying, and non-production OpenAPI (`/openapi/v1.json`) per [ADR 0006](docs/adr/0006-invoice-api-design.md). Phase 6 (Parts A + B) adds placeholder XML serialization, interim XMLDSig signing, signing-key custody (`ISignInvoiceService`), and the HTTP signing and signed-document download endpoints (`POST /api/v1/invoices/{id}/sign`, `GET /api/v1/invoices/{id}/signed-document`). Phase 7 (Parts A + B) adds the asynchronous **MOCK** TTN submission pipeline (`Submission` module + standalone `TunisiaEInvoicing.MockTtnGateway` host + Docker Compose `mock-ttn` service + `POST /api/v1/invoices/{id}/submit`, `GET /api/v1/invoices/{id}/submission`, `GET /api/v1/invoices/{id}/registration-receipt`) per [ADR 0008](docs/adr/0008-ttn-submission-architecture.md).
 
 - **Tenant Supplier Profile (`A08` / `A42` / `A46`)**: Draft creation and replacement **no longer accept `supplierMatriculeFiscal`** from the client (sending it fails with `400 request.unknown_property`). Supplier details (`matriculeFiscal`, `legalName`, `address`) are snapshotted from the tenant's server-side profile (`invoicing.tenant_profiles`, pre-seeded for `DevTenantContext.DefaultTenantId` in `Development` when `SEED_DEV_USERS=true`, or managed via `PUT /api/v1/tenant/profile` with the `Admin` role) and **re-snapshotted inside the issue transaction** for non-credit-note drafts (`422 tenant.supplier_profile_missing` if absent). Once the tenant has issued at least one invoice/credit note, `matriculeFiscal` is locked (`409 tenant.matricule_locked`).
 - **Idempotent Creation (`A44` / `A47` / `A48`)**: `POST /api/v1/invoices` and `POST /api/v1/invoices/{id}/credit-notes` accept an optional `Idempotency-Key` header (`16–64` `[A-Za-z0-9_-]` characters). Replaying the same key + payload/route within 24 hours returns the stored `201 Created`, `Location`, current resource JSON + `ETag`, and `Idempotent-Replayed: true`. Reusing a key with a different payload/route returns `422 idempotency.key_reuse_mismatch`; concurrent lock contention exceeding `Invoicing:Idempotency:LockTimeout` (default `5s`) returns `409 idempotency.in_progress` with `Retry-After: 1`. Failed/unauthorized requests leave no stored keys.
@@ -290,7 +298,41 @@ $download | Select-Object -ExpandProperty Headers
 
 ## Submission (mock TTN)
 
-> **Important honesty notice:** `TunisiaEInvoicing.MockTtnGateway` and the Phase 7 Part A `Submission` module implement a **MOCK** submission gateway and **MOCK** compact `RS256` receipt verifier for local development and automated testing. It is **NOT** the real El Fatoora / Tunisie Tradenet (`TTN`) protocol, **NOT** XAdES, and **NOT** a real TTN trust chain (`OPEN questions 1–3, 21–23`; see [ADR 0008](docs/adr/0008-ttn-submission-architecture.md)). Phase 7 Part A delivers the mock host, `submission.submissions` queue, worker, and verifier core only; HTTP submit/status endpoints and Docker Compose wiring come in Part B.
+> **Important honesty notice:** `TunisiaEInvoicing.MockTtnGateway` and the Phase 7 `Submission` module implement a **MOCK** submission gateway and **MOCK** compact `RS256` receipt verifier for local development and automated testing. It is **NOT** the real El Fatoora / Tunisie Tradenet (`TTN`) protocol, **NOT** XAdES, and **NOT** a real TTN trust chain (`OPEN questions 1–3, 21–26`; see [ADR 0008](docs/adr/0008-ttn-submission-architecture.md)). The API host (`TunisiaEInvoicing.Api`) never references or bundles the mock gateway binary (`TunisiaEInvoicing.MockTtnGateway` lives in its own multi-stage `mock-ttn` Docker target).
+
+### Submission HTTP Endpoints (Phase 7 Part B)
+
+- `POST /api/v1/invoices/{id}/submit` (`invoice:issue`; `Admin` and `Accountant` allowed, `Auditor` -> `403`): Atomically transitions `Signed -> Submitted`, inserts a `Pending` row into `submission.submissions`, and appends an `InvoiceSubmissionQueued` audit entry. Returns `202 Accepted` with `Location: /api/v1/invoices/{id}/submission`, best-effort `ETag`, and `SubmitInvoiceResponse`. No `Idempotency-Key` replay (`409 submission.already_submitted` on repeat).
+- `GET /api/v1/invoices/{id}/submission` (`invoice:read`; `Auditor` allowed): Returns tenant-scoped submission queue state (`nextAttemptAt` populated only while `Pending`) enriched with invoice `registrationReference`, `registeredAt`, and `rejectionCode` (`404 submission.not_found` if missing or cross-tenant; `Cache-Control: no-store`).
+- `GET /api/v1/invoices/{id}/registration-receipt` (`invoice:read`; `Auditor` allowed): Returns persisted MOCK receipt JSON (`registrationReference`, `registeredAt`, `documentSha256`, `gatewayKeyId`, `receipt`) **only** when the invoice is `Registered` (`409 invoice.not_registered` otherwise; `404 invoice.not_found` if missing or cross-tenant), with headers `X-Mock-Ttn-Profile: mock-v0`, `X-Mock-Ttn-Notice: MOCK receipt, not a TTN countersignature`, `Cache-Control: no-store`, `X-Content-Type-Options: nosniff`. Receipts are RS256-verified at accept time before persistence (no re-verification on read).
+- `GET /api/v1/invoices` and `GET /api/v1/invoices/{id}` expose additive nullable `submittedAt`, `registeredAt`, `registrationReference`, and `rejectionCode` fields (and never expose raw `receipt`).
+
+### Submit, Poll, and Retrieve Receipt Against Docker Compose (PowerShell)
+
+When running the Development Docker Compose stack (`docker/docker-compose.yml` after setting `MOCK_TTN_API_KEY` in `docker/.env`), `mock-ttn` starts on `127.0.0.1:5100` and `api` enables the worker automatically. Assuming an existing signed invoice `$invoiceId` and `$headers` containing the Admin Bearer token:
+
+```powershell
+# 1. Queue the Signed invoice for MOCK TTN submission (202 Accepted)
+$submit = Invoke-RestMethod -Method Post `
+    -Uri "http://localhost:8080/api/v1/invoices/$invoiceId/submit" `
+    -Headers $headers
+$submit | ConvertTo-Json -Depth 4
+
+# 2. Poll submission status until Succeeded / Rejected / DeadLettered
+do {
+    Start-Sleep -Seconds 1
+    $submissionStatus = Invoke-RestMethod -Method Get `
+        -Uri "http://localhost:8080/api/v1/invoices/$invoiceId/submission" `
+        -Headers $headers
+} while ($submissionStatus.state -in @("Pending", "InFlight"))
+$submissionStatus | ConvertTo-Json -Depth 4
+
+# 3. Fetch the MOCK registration receipt (Registered invoices only)
+$receipt = Invoke-RestMethod -Method Get `
+    -Uri "http://localhost:8080/api/v1/invoices/$invoiceId/registration-receipt" `
+    -Headers $headers
+$receipt | ConvertTo-Json -Depth 4
+```
 
 ### Running the Mock TTN Gateway Locally (`Development`)
 
@@ -310,11 +352,11 @@ dotnet run --project src/Apps/TunisiaEInvoicing.MockTtnGateway --urls http://loc
 
 ### Submission Worker & Gateway Configuration Defaults
 
-`Submission:Worker:Enabled` defaults to **`false`** in **all environments** (`Development`, `Testing`, `Production`) with no secrets stored in any `appsettings*.json`, so `TunisiaEInvoicing.Api` starts cleanly in `Development` and Docker Compose with **zero gateway environment variables**.
+`Submission:Worker:Enabled` defaults to **`false`** in **all environments** (`Development`, `Testing`, `Production`) with no secrets stored in any `appsettings*.json`, so the standalone `TunisiaEInvoicing.Api` host starts cleanly with **zero gateway environment variables** required. The repository's Docker Compose Development stack (`docker/docker-compose.yml`) explicitly sets `Submission__Worker__Enabled=true` to wire `api` to `mock-ttn` and requires `MOCK_TTN_API_KEY` in `docker/.env` (Compose aborts via `:?` if unset).
 
 | Environment | `Submission:Worker:Enabled` default | Required when `Enabled = true` | Notes |
 |---|---|---|---|
-| `Development` | `false` | `NpgsqlDataSource`, `BaseUrl` (`http`/`https`), resolved `ApiKeyEnvironmentVariable`, `AttemptTimeout + 10s < LeaseDuration`, and pinned receipt key **or** `FetchKeysFromGatewayInDevelopment = true` | `Api` starts cleanly in Docker Compose with no gateway env vars |
+| `Development` | `false` | `NpgsqlDataSource`, `BaseUrl` (`http`/`https`), resolved `ApiKeyEnvironmentVariable`, `AttemptTimeout + 10s < LeaseDuration`, and pinned receipt key **or** `FetchKeysFromGatewayInDevelopment = true` | Standalone `Api` host default starts with no gateway env vars; `docker/docker-compose.yml` sets `Enabled=true` and requires `MOCK_TTN_API_KEY` |
 | `Testing` | `false` | Same as above **except** `FetchKeysFromGatewayInDevelopment` must be `false` (pinned key mandatory); PEM `PublicKeyPath` requires `KeyId` | Shared test factories keep worker disabled per Rule R7 |
 | `Production` | `false` | Same as `Testing`, **plus** `BaseUrl` must use `https://` and `FetchKeysFromGatewayInDevelopment` must be `false` | Fails closed on startup (`OptionsValidationException`) on any misconfiguration |
 

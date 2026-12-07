@@ -40,20 +40,46 @@ RUN dotnet restore TunisiaEInvoicing.sln
 # Copy the rest of the source code (filtered by root .dockerignore)
 COPY . .
 
-# Publish the API application
+# Publish the API application (default runtime image MUST NEVER contain MockTtnGateway)
+FROM build AS publish-api
 RUN dotnet publish src/Apps/TunisiaEInvoicing.Api/TunisiaEInvoicing.Api.csproj \
     -c Release \
     -o /app/publish \
     --no-restore
 
+# Publish the Dev-only MOCK TTN gateway host separately
+FROM build AS publish-mock
+RUN dotnet publish src/Apps/TunisiaEInvoicing.MockTtnGateway/TunisiaEInvoicing.MockTtnGateway.csproj \
+    -c Release \
+    -o /app/mock-publish \
+    --no-restore
+
 # ==========================================
-# Stage 2: Runtime (Multi-stage non-root)
+# Stage 2a: Mock TTN Gateway Runtime (Dev-only target: --target mock-ttn)
+# ==========================================
+FROM mcr.microsoft.com/dotnet/aspnet:10.0 AS mock-ttn
+WORKDIR /app
+
+COPY --from=publish-mock /app/mock-publish .
+
+USER $APP_UID
+
+ENV ASPNETCORE_HTTP_PORTS=5100
+EXPOSE 5100
+
+HEALTHCHECK --interval=10s --timeout=3s --start-period=5s --retries=3 \
+    CMD ["dotnet", "/app/TunisiaEInvoicing.MockTtnGateway.dll", "--healthcheck"]
+
+ENTRYPOINT ["dotnet", "TunisiaEInvoicing.MockTtnGateway.dll"]
+
+# ==========================================
+# Stage 2b: Production API Runtime (Default final stage, non-root, NO MockTtnGateway)
 # ==========================================
 FROM mcr.microsoft.com/dotnet/aspnet:10.0 AS runtime
 WORKDIR /app
 
 # Published files can stay root-owned: the app only needs to read them.
-COPY --from=build /app/publish .
+COPY --from=publish-api /app/publish .
 
 # The official .NET images ship a non-root user "app" and set APP_UID for it.
 # A numeric USER also lets Kubernetes verify "runAsNonRoot" later.

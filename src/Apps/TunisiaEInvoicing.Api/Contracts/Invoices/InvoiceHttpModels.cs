@@ -90,7 +90,11 @@ public sealed record InvoiceSummaryResponse(
     InvoiceTotalsResponse? Totals,
     string? SupplierLegalName = null,
     string? SupplierAddress = null,
-    DateTimeOffset? SignedAt = null);
+    DateTimeOffset? SignedAt = null,
+    DateTimeOffset? SubmittedAt = null,
+    DateTimeOffset? RegisteredAt = null,
+    string? RegistrationReference = null,
+    string? RejectionCode = null);
 
 public sealed record InvoiceDetailResponse(
     Guid Id,
@@ -107,7 +111,11 @@ public sealed record InvoiceDetailResponse(
     string? ContentHash,
     string? SupplierLegalName = null,
     string? SupplierAddress = null,
-    DateTimeOffset? SignedAt = null);
+    DateTimeOffset? SignedAt = null,
+    DateTimeOffset? SubmittedAt = null,
+    DateTimeOffset? RegisteredAt = null,
+    string? RegistrationReference = null,
+    string? RejectionCode = null);
 
 public sealed record SignInvoiceResponse(
     Guid InvoiceId,
@@ -115,6 +123,33 @@ public sealed record SignInvoiceResponse(
     DateTimeOffset SignedAt,
     string SignerKind,
     string SignerCertificateThumbprint);
+
+public sealed record SubmitInvoiceResponse(
+    Guid InvoiceId,
+    Guid SubmissionId,
+    string Status,
+    string SubmissionState,
+    DateTimeOffset QueuedAt);
+
+public sealed record SubmissionStatusResponse(
+    Guid InvoiceId,
+    Guid SubmissionId,
+    string State,
+    int AttemptCount,
+    DateTimeOffset? NextAttemptAt,
+    string? LastErrorCode,
+    DateTimeOffset QueuedAt,
+    DateTimeOffset UpdatedAt,
+    string? RegistrationReference,
+    DateTimeOffset? RegisteredAt,
+    string? RejectionCode);
+
+public sealed record RegistrationReceiptResponse(
+    string RegistrationReference,
+    DateTimeOffset RegisteredAt,
+    string DocumentSha256,
+    string GatewayKeyId,
+    string Receipt);
 
 public sealed record PagedResponse<T>(
     IReadOnlyList<T> Items,
