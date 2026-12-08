@@ -290,6 +290,16 @@ jobs:
           rm -f "${sub_audit_body}"
           echo "Submission audit HTTP status: ${sub_audit_code} (ok=${sub_audit_ok}); Auditor SUB=${auditor_sub_get_code} REC=${auditor_rec_get_code}"
 
+          # Phase 8 Part A: On-demand PDF + MOCK QR verification for Registered invoice
+          unauth_pdf_code=$(curl -s -o /dev/null -w "%{http_code}" "http://localhost:8080/api/v1/invoices/${draft_id}/pdf")
+          pdf_headers=$(mktemp)
+          pdf_body=$(mktemp)
+          pdf_code=$(curl -s -D "${pdf_headers}" -o "${pdf_body}" -w "%{http_code}" -H "Authorization: Bearer ${token}" "http://localhost:8080/api/v1/invoices/${draft_id}/pdf")
+          pdf_ok=$(python3 -c "import sys; hdrs=[l.lower() for l in open(sys.argv[1],'r',errors='replace').read().splitlines()]; ct=any(l.startswith('content-type:') and 'application/pdf' in l for l in hdrs); data=open(sys.argv[2],'rb').read(); print('1' if (ct and len(data) > 0 and data.startswith(b'%PDF-')) else '0')" "${pdf_headers}" "${pdf_body}") || pdf_ok="0"
+          rm -f "${pdf_headers}" "${pdf_body}"
+          auditor_pdf_code=$(curl -s -o /dev/null -w "%{http_code}" -H "Authorization: Bearer ${auditor_token}" "http://localhost:8080/api/v1/invoices/${draft_id}/pdf")
+          echo "Admin GET /api/v1/invoices/{id}/pdf HTTP status: ${pdf_code} (ok=${pdf_ok}); Auditor=${auditor_pdf_code}; Unauth=${unauth_pdf_code}"
+
           docker compose -f docker/docker-compose.yml logs --tail 50 api mock-ttn
           docker compose -f docker/docker-compose.yml down -v
           rm -f docker/.env
@@ -325,3 +335,6 @@ jobs:
           [ "${rec_code}" = "200" ] && [ "${rec_ok}" = "1" ] || { echo "::error::GET /registration-receipt verification failed: code=${rec_code}, ok=${rec_ok}"; exit 1; }
           [ "${auditor_sub_get_code}" = "200" ] && [ "${auditor_rec_get_code}" = "200" ] || { echo "::error::Auditor GET /submission or /registration-receipt expected 200/200 but got ${auditor_sub_get_code}/${auditor_rec_get_code}"; exit 1; }
           [ "${sub_audit_code}" = "200" ] && [ "${sub_audit_ok}" = "1" ] || { echo "::error::Audit trail missing InvoiceSubmissionQueued or InvoiceRegistered (code=${sub_audit_code}, ok=${sub_audit_ok})"; exit 1; }
+          [ "${unauth_pdf_code}" = "401" ] || { echo "::error::Unauthenticated GET /pdf expected 401 but got ${unauth_pdf_code}"; exit 1; }
+          [ "${pdf_code}" = "200" ] && [ "${pdf_ok}" = "1" ] || { echo "::error::Admin GET /pdf expected 200 + application/pdf + %PDF header (code=${pdf_code}, ok=${pdf_ok})"; exit 1; }
+          [ "${auditor_pdf_code}" = "200" ] || { echo "::error::Auditor GET /pdf expected 200 but got ${auditor_pdf_code}"; exit 1; }

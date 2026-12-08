@@ -159,6 +159,28 @@ public sealed class InvoiceValidationTests
         Assert.Contains(ex.MissingMentions, m => m.Contains("at least one commercial line", StringComparison.OrdinalIgnoreCase));
     }
 
+    [Fact]
+    public void AddLine_ExceedingDomainMaxLines_ThrowsInvoiceValidationException()
+    {
+        var invoice = Invoice.CreateDraft(
+            tenantId: TenantId.New(),
+            issueDate: new DateOnly(2026, 1, 1),
+            supplierMatriculeFiscal: "1234567/A/A/M/000",
+            customer: new Customer("Client", "Address"));
+
+        for (var i = 0; i < Invoice.MaxLines; i++)
+        {
+            invoice.AddLine(new InvoiceLine(Guid.NewGuid(), $"Line {i + 1}", 1m, 10.000m, 0.19m));
+        }
+
+        Assert.Equal(Invoice.MaxLines, invoice.Lines.Count);
+
+        var ex = Assert.Throws<InvoiceValidationException>(() =>
+            invoice.AddLine(new InvoiceLine(Guid.NewGuid(), "Line 501", 1m, 10.000m, 0.19m)));
+
+        Assert.Contains(ex.MissingMentions, m => m.Contains("500", StringComparison.Ordinal));
+    }
+
     private sealed class ThrowingTaxCalculator : ITaxCalculator
     {
         private readonly TaxCalculationException _exception;

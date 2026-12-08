@@ -17,6 +17,7 @@ using Serilog.Events;
 using TunisiaEInvoicing.Api.Endpoints;
 using TunisiaEInvoicing.Modules.Audit.Contracts;
 using TunisiaEInvoicing.Modules.Compliance.Teif.Contracts;
+using TunisiaEInvoicing.Modules.Documents.Contracts;
 using TunisiaEInvoicing.Modules.Identity.Contracts;
 using TunisiaEInvoicing.Modules.Invoicing.Contracts;
 using TunisiaEInvoicing.Modules.Submission.Contracts;
@@ -782,6 +783,75 @@ public sealed class LogHygieneTests
                 Assert.DoesNotContain(markerExceptionMessage, propStr, StringComparison.Ordinal);
                 Assert.DoesNotContain(adminToken, propStr, StringComparison.Ordinal);
             }
+        }
+    }
+
+    [Fact]
+    public async Task PdfEndpoint_DoesNotLogCustomerPiiPdfPayloadOrInternalExceptionDetails()
+    {
+        var sink = new InMemoryLogSink();
+        const string markerPdfBody = "%PDF-1.7-SENSITIVE-QR-AND-CUSTOMER-PII";
+        const string markerExceptionMessage = "INTERNAL_QUESTPDF_SECRET_DO_NOT_LOG_9876";
+        var okInvoiceId = Guid.NewGuid();
+        var failInvoiceId = Guid.NewGuid();
+
+        using var factory = ApiUnitTestFactory.Create(builder =>
+        {
+            builder.ConfigureServices(services =>
+            {
+                services.AddSingleton<ILogEventSink>(sink);
+                services.AddScoped<IInvoicePdfService>(_ => new StubPdfServiceForLogTest(okInvoiceId, markerPdfBody, markerExceptionMessage));
+            });
+        });
+
+        string adminToken;
+        using (var scope = factory.Services.CreateScope())
+        {
+            var tokenService = scope.ServiceProvider.GetRequiredService<ITokenService>();
+            var admin = new UserDto(Guid.NewGuid(), Guid.NewGuid(), "pdf-log@tenant.tn", UserRole.Admin, true, DateTimeOffset.UtcNow);
+            adminToken = tokenService.GenerateAccessToken(admin, Guid.NewGuid(), DateTimeOffset.UtcNow);
+        }
+
+        var client = factory.CreateClient();
+        client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", adminToken);
+
+        var okResp = await client.GetAsync($"/api/v1/invoices/{okInvoiceId}/pdf");
+        Assert.Equal(System.Net.HttpStatusCode.OK, okResp.StatusCode);
+
+        var errResp = await client.GetAsync($"/api/v1/invoices/{failInvoiceId}/pdf");
+        Assert.Equal(System.Net.HttpStatusCode.InternalServerError, errResp.StatusCode);
+
+        Assert.NotEmpty(sink.Events);
+        foreach (var logEvent in sink.Events)
+        {
+            var msg = logEvent.RenderMessage(CultureInfo.InvariantCulture);
+            Assert.DoesNotContain(markerPdfBody, msg, StringComparison.Ordinal);
+            Assert.DoesNotContain(markerExceptionMessage, msg, StringComparison.Ordinal);
+            Assert.DoesNotContain(adminToken, msg, StringComparison.Ordinal);
+
+            foreach (var prop in logEvent.Properties.Values)
+            {
+                var propStr = prop.ToString();
+                Assert.DoesNotContain(markerPdfBody, propStr, StringComparison.Ordinal);
+                Assert.DoesNotContain(markerExceptionMessage, propStr, StringComparison.Ordinal);
+                Assert.DoesNotContain(adminToken, propStr, StringComparison.Ordinal);
+            }
+        }
+    }
+
+    private sealed class StubPdfServiceForLogTest(Guid okInvoiceId, string markerPdfBody, string markerExceptionMessage) : IInvoicePdfService
+    {
+        public Task<GeneratedInvoicePdfDto?> GenerateInvoicePdfAsync(Guid invoiceId, CancellationToken cancellationToken = default)
+        {
+            if (invoiceId != okInvoiceId)
+            {
+                throw new InvoicePdfGenerationException(markerExceptionMessage);
+            }
+
+            return Task.FromResult<GeneratedInvoicePdfDto?>(new GeneratedInvoicePdfDto(
+                "FAC-2026-000001",
+                "FAC-2026-000001.pdf",
+                Encoding.UTF8.GetBytes(markerPdfBody)));
         }
     }
 

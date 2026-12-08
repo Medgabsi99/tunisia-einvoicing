@@ -21,6 +21,8 @@ internal sealed record ApiEndpointOpenApiMetadata(
     Type? SuccessResponseType = null,
     string SuccessContentType = "application/json",
     bool SuccessIsBinaryOrTextPayload = false,
+    string? SuccessSchemaFormat = null,
+    string? SuccessPayloadDescription = null,
     int[]? AdditionalSuccessStatusCodes = null,
     string[]? RequestHeaders = null,
     bool RequireIfMatch = false,
@@ -195,7 +197,9 @@ internal static class ApiOpenApiConfiguration
                         Schema = new OpenApiSchema
                         {
                             Type = JsonSchemaType.String,
-                            Description = "Stored UTF-8 placeholder XML bytes with an interim enveloped XMLDSig signature (NOT TEIF-compliant, NOT XAdES, NOT qualified, and NOT TTN-accepted)."
+                            Format = spec.SuccessSchemaFormat,
+                            Description = spec.SuccessPayloadDescription
+                                ?? "Stored UTF-8 placeholder XML bytes with an interim enveloped XMLDSig signature (NOT TEIF-compliant, NOT XAdES, NOT qualified, and NOT TTN-accepted)."
                         }
                     }
                 };
@@ -328,7 +332,7 @@ internal static class ApiOpenApiConfiguration
             },
             "Content-Disposition" => new OpenApiHeader
             {
-                Description = "Attachment filename derived from the allocated invoice number ('attachment; filename=\"<invoiceNumber>.xml\"').",
+                Description = "Attachment filename derived solely from the allocated invoice number ('attachment; filename=\"<invoiceNumber>.xml\"' or '.pdf').",
                 Schema = new OpenApiSchema { Type = JsonSchemaType.String }
             },
             "Cache-Control" => new OpenApiHeader

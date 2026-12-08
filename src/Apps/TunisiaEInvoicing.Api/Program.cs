@@ -16,6 +16,7 @@ using TunisiaEInvoicing.Api.OpenApi;
 using TunisiaEInvoicing.Infrastructure.Shared;
 using TunisiaEInvoicing.Modules.Audit;
 using TunisiaEInvoicing.Modules.Compliance.Teif;
+using TunisiaEInvoicing.Modules.Documents;
 using TunisiaEInvoicing.Modules.Identity;
 using TunisiaEInvoicing.Modules.Identity.Contracts;
 using TunisiaEInvoicing.Modules.Invoicing;
@@ -98,6 +99,7 @@ try
     builder.Services.AddTaxationModule(builder.Configuration);
     builder.Services.AddComplianceTeifModule(builder.Configuration, builder.Environment);
     builder.Services.AddSubmissionModule(builder.Configuration);
+    builder.Services.AddDocumentsModule(builder.Configuration);
     builder.Services.AddAuditModule(builder.Configuration);
     builder.Services.AddIdentityModule(builder.Configuration);
 

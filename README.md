@@ -371,3 +371,27 @@ dotnet run --project src/Apps/TunisiaEInvoicing.MockTtnGateway --urls http://loc
 | `...9998` | `503` (first 2 calls per `Idempotency-Key`), then `200 OK` | `mock_ttn.temporarily_unavailable` then `200` receipt | Transient outage + exponential backoff recovery |
 | `...9997` | `200 OK` after configurable delay (`MockTtn:Delay:AmbiguousTimeoutMilliseconds`) | Persists `200` result before sleeping; replay returns `Idempotent-Replayed: true` | Ambiguous client timeout / post-200 crash recovery |
 | `...9996` | `429 Too Many Requests` (`Retry-After: 1`) | `mock_ttn.rate_limited` | Rate-limit throttle (`Retry-After` + `DeadLettered` at `MaxAttempts`) |
+
+## PDF & MOCK QR Rendering (Phase 8 Part A)
+
+> **Important honesty notice:** Generated PDFs are **informative documents only** and every page carries `"Document informatif – non validé par TTN / MOCK"` / `"Informative document – not validated by TTN / MOCK"`. The embedded QR uses a **MOCK** `mock-v0` JSON payload because TTN's official El Fatoora QR / visible seal specification remains **UNKNOWN** (`OPEN questions 19, 27`; see [ADR 0009](docs/adr/0009-pdf-qr-document-generation.md)).
+
+- **Endpoint:** `GET /api/v1/invoices/{id}/pdf` (`invoice:read`; `Admin`, `Accountant`, and `Auditor` allowed; unauthenticated -> `401`).
+- **Behavior & Limits:** Generated on demand exclusively from persisted data (nothing stored). Missing or cross-tenant IDs return `404 invoice.not_found`; `Draft` invoices return `409 invoice.draft_pdf_not_allowed` (no legal number allocated yet); invoices exceeding `Documents:MaxLines` (default `500`, matching the domain, API validation, and placeholder TEIF maximum) return `422 documents.pdf_line_limit_exceeded`; corrupt non-Draft rows missing `Totals` or failing `ContentHash` verification fail closed with `500 invoice.integrity_check_failed`. `Documents:MaxGenerationTime` (`10s`) bounds HTTP wait time via `Task.Run(...).WaitAsync(...)` (returning generic `500 server.internal_error` on timeout), though QuestPDF's synchronous `GeneratePdf()` cannot be cancelled mid-execution so abandoned work finishes in the background. Returns `Content-Type: application/pdf`, `Content-Disposition: attachment; filename="<invoiceNumber>.pdf"`, `Cache-Control: no-store`, and `X-Content-Type-Options: nosniff`.
+- **Libraries & Separate License Notice:** While this repository uses the MIT License model, pinned **`QuestPDF` (`2025.1.0`)** is governed by its bundled `PackageLicense.md` (also shown on [`nuget.org/packages/QuestPDF/2025.1.0/License`](https://www.nuget.org/packages/QuestPDF/2025.1.0/License)): free **QuestPDF Community MIT License** terms apply to open-source projects, charitable/educational uses, transitive dependency users, and companies with less than **USD 1,000,000** in annual gross revenue, while companies exceeding **USD 1,000,000** require a paid **Professional** (`<= 10` developers) or **Enterprise** (`> 10` developers) license for production use. By contrast, newer QuestPDF releases on `questpdf.com` use **Community License v3.0** (`Effective Date: 6 July 2026`), a non-MIT source-available commercial license that excludes public-sector entities and publicly traded companies, adds a 90-day eligibility transition and compiled-only redistribution restriction, and prohibits ML training on QuestPDF source/software while permitting ordinary developer use of code assistants; see both versions quoted in [ADR 0009](docs/adr/0009-pdf-qr-document-generation.md). QR generation uses `QRCoder` (`1.6.0`, MIT); test verification uses `PdfPig` (Apache-2.0) and `ZXing.Net` (Apache-2.0).
+- **Limitations:** Supports Latin/French text only (`Lato` bundled font). Arabic RTL shaping/BiDi layout is out of scope (`OPEN question 28`).
+
+### Download a Registered Invoice PDF (PowerShell)
+
+Assuming `$invoiceId` is a non-Draft invoice (e.g. `Registered`) and `$headers` holds your Bearer token:
+
+```powershell
+$pdfResp = Invoke-WebRequest -Method Get `
+    -Uri "http://localhost:8080/api/v1/invoices/$invoiceId/pdf" `
+    -Headers $headers `
+    -UseBasicParsing `
+    -OutFile "$invoiceId.pdf" `
+    -PassThru
+
+$pdfResp | Select-Object StatusCode, @{ Name = 'ContentType'; Expression = { $_.Headers['Content-Type'] } }
+```

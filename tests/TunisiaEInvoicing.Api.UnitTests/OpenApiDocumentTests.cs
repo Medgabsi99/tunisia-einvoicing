@@ -242,6 +242,24 @@ public sealed class OpenApiDocumentTests
         }
         Assert.Contains("invoice.not_registered", receiptResponses.GetProperty("409").GetProperty("description").GetString()!, StringComparison.Ordinal);
 
+        var getPdfOp = pathsElement.GetProperty("/api/v1/invoices/{id}/pdf").GetProperty("get");
+        Assert.Contains("MOCK", getPdfOp.GetProperty("summary").GetString()!, StringComparison.OrdinalIgnoreCase);
+        var pdfResponses = getPdfOp.GetProperty("responses");
+        var pdf200 = pdfResponses.GetProperty("200");
+        Assert.True(pdf200.GetProperty("content").TryGetProperty("application/pdf", out var pdfMedia));
+        Assert.Equal("binary", pdfMedia.GetProperty("schema").GetProperty("format").GetString());
+        foreach (var expectedHeader in new[] { "Content-Disposition", "Cache-Control", "X-Content-Type-Options" })
+        {
+            Assert.True(pdf200.GetProperty("headers").TryGetProperty(expectedHeader, out _), $"Expected header '{expectedHeader}' in 200 response of /pdf.");
+        }
+        foreach (var status in new[] { "400", "401", "403", "404", "409", "422", "500" })
+        {
+            Assert.True(pdfResponses.TryGetProperty(status, out var respObj), $"Expected status '{status}' on GET /api/v1/invoices/{{id}}/pdf.");
+            Assert.True(respObj.GetProperty("content").TryGetProperty("application/problem+json", out _));
+        }
+        Assert.Contains("invoice.draft_pdf_not_allowed", pdfResponses.GetProperty("409").GetProperty("description").GetString()!, StringComparison.Ordinal);
+        Assert.Contains("documents.pdf_line_limit_exceeded", pdfResponses.GetProperty("422").GetProperty("description").GetString()!, StringComparison.Ordinal);
+
         // 6. Honesty assertion across all OpenAPI string fields: banned compliance terms may appear ONLY when explicitly negated
         var unnegatedViolations = FindUnnegatedComplianceClaimsInOpenApiJson(root);
         Assert.Empty(unnegatedViolations);

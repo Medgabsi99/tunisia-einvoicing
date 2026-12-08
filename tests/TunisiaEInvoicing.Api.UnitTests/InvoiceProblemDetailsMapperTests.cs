@@ -11,6 +11,7 @@ using Microsoft.AspNetCore.Http;
 using Microsoft.Extensions.DependencyInjection;
 using TunisiaEInvoicing.Api.Errors;
 using TunisiaEInvoicing.Modules.Compliance.Teif.Contracts;
+using TunisiaEInvoicing.Modules.Documents.Contracts;
 using TunisiaEInvoicing.Modules.Identity.Contracts;
 using TunisiaEInvoicing.Modules.Invoicing.Contracts;
 using TunisiaEInvoicing.Modules.Submission.Contracts;
@@ -236,6 +237,24 @@ public sealed class InvoiceProblemDetailsMapperTests
         Assert.Equal("invoice.not_registered", notRegistered.Code);
         Assert.DoesNotContain("Submitted", notRegistered.Detail, StringComparison.Ordinal);
 
+        var draftPdf = InvoiceProblemDetailsMapper.FromException(new InvoiceDraftPdfNotAllowedException());
+        Assert.Equal(StatusCodes.Status409Conflict, draftPdf.StatusCode);
+        Assert.Equal("invoice.draft_pdf_not_allowed", draftPdf.Code);
+
+        var pdfLineLimit = InvoiceProblemDetailsMapper.FromException(new InvoicePdfLineLimitExceededException(500));
+        Assert.Equal(StatusCodes.Status422UnprocessableEntity, pdfLineLimit.StatusCode);
+        Assert.Equal("documents.pdf_line_limit_exceeded", pdfLineLimit.Code);
+
+        var integrityProblem = InvoiceProblemDetailsMapper.FromException(new InvoiceIntegrityException());
+        Assert.Equal(StatusCodes.Status500InternalServerError, integrityProblem.StatusCode);
+        Assert.Equal("invoice.integrity_check_failed", integrityProblem.Code);
+
+        var pdfGenFailed = InvoiceProblemDetailsMapper.FromException(new InvoicePdfGenerationException("INTERNAL_PDF_STACK_SECRET"));
+        Assert.Equal(StatusCodes.Status500InternalServerError, pdfGenFailed.StatusCode);
+        Assert.Equal("server.internal_error", pdfGenFailed.Code);
+        Assert.Equal("An unexpected error occurred.", pdfGenFailed.Detail);
+        Assert.DoesNotContain("INTERNAL_PDF_STACK_SECRET", pdfGenFailed.Detail, StringComparison.Ordinal);
+
         var unexpected = InvoiceProblemDetailsMapper.FromException(new InvalidOperationException("SECRET_STACK_DETAIL_DO_NOT_LEAK"));
         Assert.Equal(StatusCodes.Status500InternalServerError, unexpected.StatusCode);
         Assert.Equal("server.internal_error", unexpected.Code);
@@ -292,6 +311,7 @@ public sealed class InvoiceProblemDetailsMapperTests
             {
                 services.AddScoped<ISubmissionService>(_ => new ThrowingSubmissionService(secretMarker));
                 services.AddScoped<IInvoiceSubmissionStateService>(_ => new ThrowingReceiptReader(secretMarker));
+                services.AddScoped<IInvoicePdfService>(_ => new ThrowingPdfService(secretMarker));
             });
         });
 
@@ -329,6 +349,22 @@ public sealed class InvoiceProblemDetailsMapperTests
         Assert.Equal(HttpStatusCode.InternalServerError, receiptResp.StatusCode);
         var receiptBody = await receiptResp.Content.ReadAsStringAsync();
         Assert.DoesNotContain(secretMarker, receiptBody, StringComparison.Ordinal);
+
+        // GET /pdf -> 500 generic without leaking exception details
+        var pdfResp = await client.GetAsync($"/api/v1/invoices/{id}/pdf");
+        Assert.Equal(HttpStatusCode.InternalServerError, pdfResp.StatusCode);
+        Assert.Equal("application/problem+json", pdfResp.Content.Headers.ContentType?.MediaType);
+        var pdfErrBody = await pdfResp.Content.ReadAsStringAsync();
+        Assert.DoesNotContain(secretMarker, pdfErrBody, StringComparison.Ordinal);
+        using var pdfErrDoc = JsonDocument.Parse(pdfErrBody);
+        Assert.Equal("server.internal_error", pdfErrDoc.RootElement.GetProperty("code").GetString());
+        Assert.Equal("An unexpected error occurred.", pdfErrDoc.RootElement.GetProperty("detail").GetString());
+    }
+
+    private sealed class ThrowingPdfService(string marker) : IInvoicePdfService
+    {
+        public Task<GeneratedInvoicePdfDto?> GenerateInvoicePdfAsync(Guid invoiceId, CancellationToken cancellationToken = default)
+            => throw new InvoicePdfGenerationException(marker);
     }
 
     private sealed class ThrowingSubmissionService(string marker) : ISubmissionService

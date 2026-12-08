@@ -822,6 +822,62 @@ try {
                 $subAuditCode = -1
             }
             Write-CheckResult -Passed ($subAuditCode -eq 200 -and $hasQueuedAudit -and $hasRegisteredAudit) -Message "GET /api/v1/audit includes InvoiceSubmissionQueued=$hasQueuedAudit, InvoiceRegistered=$hasRegisteredAudit"
+
+            # Phase 8 Part A: Download on-demand PDF for Registered invoice and verify headers + %PDF magic header
+            $unauthPdfCode = 0
+            try {
+                $reqUnauthPdf = [System.Net.Http.HttpRequestMessage]::new([System.Net.Http.HttpMethod]::Get, "$baseUrl/api/v1/invoices/$draftId/pdf")
+                $unauthPdfResp = $httpClient.SendAsync($reqUnauthPdf).GetAwaiter().GetResult()
+                $unauthPdfCode = [int]$unauthPdfResp.StatusCode
+                $unauthPdfResp.Dispose()
+                $reqUnauthPdf.Dispose()
+            }
+            catch {
+                $unauthPdfCode = -1
+            }
+            Write-CheckResult -Passed ($unauthPdfCode -eq 401) -Message "Unauthenticated GET /api/v1/invoices/{id}/pdf returned $unauthPdfCode (expected 401)"
+
+            $pdfCode = 0
+            $pdfCt = ''
+            $pdfBytesLen = 0
+            $pdfHeader = ''
+            $pdfDisp = ''
+            try {
+                $reqPdf = [System.Net.Http.HttpRequestMessage]::new([System.Net.Http.HttpMethod]::Get, "$baseUrl/api/v1/invoices/$draftId/pdf")
+                $reqPdf.Headers.Authorization = [System.Net.Http.Headers.AuthenticationHeaderValue]::new('Bearer', $token)
+                $pdfResp = $httpClient.SendAsync($reqPdf).GetAwaiter().GetResult()
+                $pdfCode = [int]$pdfResp.StatusCode
+                $pdfCt = [string]($pdfResp.Content.Headers.ContentType)
+                $pdfDisp = [string]($pdfResp.Content.Headers.ContentDisposition)
+                $pdfBytes = $pdfResp.Content.ReadAsByteArrayAsync().GetAwaiter().GetResult()
+                $pdfBytesLen = $pdfBytes.Length
+                if ($pdfBytesLen -ge 5) {
+                    $pdfHeader = [System.Text.Encoding]::ASCII.GetString($pdfBytes, 0, 5)
+                }
+                $pdfResp.Dispose()
+                $reqPdf.Dispose()
+            }
+            catch {
+                $pdfCode = -1
+            }
+            $pdfOk = ($pdfCode -eq 200 -and $pdfCt -eq 'application/pdf' -and $pdfBytesLen -gt 0 -and $pdfHeader -eq '%PDF-' -and $pdfDisp -like "*$issuedNumber.pdf*")
+            Write-CheckResult -Passed $pdfOk -Message "Admin GET /api/v1/invoices/{id}/pdf returned HTTP $pdfCode (ct='$pdfCt', bytes=$pdfBytesLen, header='$pdfHeader')"
+
+            $audPdfCode = 0
+            if ($auditorLoginOk) {
+                try {
+                    $reqAudPdf = [System.Net.Http.HttpRequestMessage]::new([System.Net.Http.HttpMethod]::Get, "$baseUrl/api/v1/invoices/$draftId/pdf")
+                    $reqAudPdf.Headers.Authorization = [System.Net.Http.Headers.AuthenticationHeaderValue]::new('Bearer', $auditorToken)
+                    $audPdfResp = $httpClient.SendAsync($reqAudPdf).GetAwaiter().GetResult()
+                    $audPdfCode = [int]$audPdfResp.StatusCode
+                    $audPdfResp.Dispose()
+                    $reqAudPdf.Dispose()
+                }
+                catch {
+                    $audPdfCode = -1
+                }
+            }
+            Write-CheckResult -Passed ($audPdfCode -eq 200) -Message "Auditor GET /api/v1/invoices/{id}/pdf returned HTTP $audPdfCode (expected 200)"
         }
 
         if ($script:hasFailure) {

@@ -5,6 +5,7 @@ using System.Collections.Generic;
 using System.Linq;
 using Microsoft.AspNetCore.Http;
 using TunisiaEInvoicing.Modules.Compliance.Teif.Contracts;
+using TunisiaEInvoicing.Modules.Documents.Contracts;
 using TunisiaEInvoicing.Modules.Invoicing.Contracts;
 using TunisiaEInvoicing.Modules.Submission.Contracts;
 using TunisiaEInvoicing.Modules.Taxation.Contracts;
@@ -186,6 +187,27 @@ public static class InvoiceProblemDetailsMapper
                 "Conflict",
                 "Registration receipt is unavailable because the invoice is not in Registered state.",
                 InvoiceNotRegisteredException.ErrorCode),
+
+            InvoiceDraftPdfNotAllowedException => new MappedProblem(
+                StatusCodes.Status409Conflict,
+                "https://tools.ietf.org/html/rfc9110#section-15.5.10",
+                "Conflict",
+                "PDF generation is unavailable while the invoice is in Draft status because no legal invoice number has been allocated.",
+                InvoiceDraftPdfNotAllowedException.ErrorCode),
+
+            InvoicePdfLineLimitExceededException limitEx => new MappedProblem(
+                StatusCodes.Status422UnprocessableEntity,
+                "https://tools.ietf.org/html/rfc4918#section-11.2",
+                "Unprocessable Entity",
+                $"PDF generation cannot render more than {limitEx.MaxLines} invoice lines.",
+                InvoicePdfLineLimitExceededException.ErrorCode),
+
+            InvoicePdfGenerationException => new MappedProblem(
+                StatusCodes.Status500InternalServerError,
+                "https://tools.ietf.org/html/rfc9110#section-15.6.1",
+                "Internal Server Error",
+                "An unexpected error occurred.",
+                InvoicePdfGenerationException.ErrorCode),
 
             NumberSequenceOverflowException overflowEx => new MappedProblem(
                 StatusCodes.Status422UnprocessableEntity,

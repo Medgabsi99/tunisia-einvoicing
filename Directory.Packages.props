@@ -51,6 +51,8 @@
          set QuestPDF.Settings.License in code. -->
     <PackageVersion Include="QuestPDF" Version="2025.1.0" />
     <PackageVersion Include="QRCoder" Version="1.6.0" />
+    <PackageVersion Include="PdfPig" Version="0.1.16" />
+    <PackageVersion Include="ZXing.Net" Version="0.16.11" />
 
     <!-- Testing & tooling -->
     <PackageVersion Include="Microsoft.NET.Test.Sdk" Version="17.13.0" />

@@ -97,6 +97,12 @@ public sealed class EndpointAuthorizationPolicyTests
             e => NormalizeRoute(e.RoutePattern.RawText).Equals("/api/v1/invoices/{id}/registration-receipt", StringComparison.OrdinalIgnoreCase)
                  && (e.Metadata.GetMetadata<HttpMethodMetadata>()?.HttpMethods.Contains("GET", StringComparer.OrdinalIgnoreCase) ?? false));
         Assert.Contains(receiptEndpoint.Metadata.GetOrderedMetadata<IAuthorizeData>(), a => a.Policy == "invoice:read");
+
+        var pdfEndpoint = Assert.Single(
+            protectedAppEndpoints,
+            e => NormalizeRoute(e.RoutePattern.RawText).Equals("/api/v1/invoices/{id}/pdf", StringComparison.OrdinalIgnoreCase)
+                 && (e.Metadata.GetMetadata<HttpMethodMetadata>()?.HttpMethods.Contains("GET", StringComparer.OrdinalIgnoreCase) ?? false));
+        Assert.Contains(pdfEndpoint.Metadata.GetOrderedMetadata<IAuthorizeData>(), a => a.Policy == "invoice:read");
     }
 
     [Fact]

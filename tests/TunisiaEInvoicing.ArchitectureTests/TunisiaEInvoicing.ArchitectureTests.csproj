@@ -23,6 +23,8 @@
     <ProjectReference Include="..\..\src\Modules\Compliance.Teif\TunisiaEInvoicing.Modules.Compliance.Teif\TunisiaEInvoicing.Modules.Compliance.Teif.csproj" />
     <ProjectReference Include="..\..\src\Modules\Submission\TunisiaEInvoicing.Modules.Submission.Contracts\TunisiaEInvoicing.Modules.Submission.Contracts.csproj" />
     <ProjectReference Include="..\..\src\Modules\Submission\TunisiaEInvoicing.Modules.Submission\TunisiaEInvoicing.Modules.Submission.csproj" />
+    <ProjectReference Include="..\..\src\Modules\Documents\TunisiaEInvoicing.Modules.Documents.Contracts\TunisiaEInvoicing.Modules.Documents.Contracts.csproj" />
+    <ProjectReference Include="..\..\src\Modules\Documents\TunisiaEInvoicing.Modules.Documents\TunisiaEInvoicing.Modules.Documents.csproj" />
     <ProjectReference Include="..\..\src\Modules\Audit\TunisiaEInvoicing.Modules.Audit.Contracts\TunisiaEInvoicing.Modules.Audit.Contracts.csproj" />
     <ProjectReference Include="..\..\src\Modules\Audit\TunisiaEInvoicing.Modules.Audit\TunisiaEInvoicing.Modules.Audit.csproj" />
     <ProjectReference Include="..\..\src\Modules\Identity\TunisiaEInvoicing.Modules.Identity.Contracts\TunisiaEInvoicing.Modules.Identity.Contracts.csproj" />

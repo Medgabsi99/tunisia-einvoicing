@@ -10,6 +10,7 @@ public sealed class ModuleBoundaryTests
     private static readonly Assembly TaxationAssembly = typeof(Modules.Taxation.TaxationModuleExtensions).Assembly;
     private static readonly Assembly ComplianceTeifAssembly = typeof(Modules.Compliance.Teif.ComplianceTeifModuleExtensions).Assembly;
     private static readonly Assembly SubmissionAssembly = typeof(Modules.Submission.SubmissionModuleExtensions).Assembly;
+    private static readonly Assembly DocumentsAssembly = typeof(Modules.Documents.DocumentsModuleExtensions).Assembly;
     private static readonly Assembly AuditAssembly = typeof(Modules.Audit.AuditModuleExtensions).Assembly;
     private static readonly Assembly IdentityAssembly = typeof(Modules.Identity.IdentityModuleExtensions).Assembly;
 
@@ -19,6 +20,7 @@ public sealed class ModuleBoundaryTests
         TaxationAssembly,
         ComplianceTeifAssembly,
         SubmissionAssembly,
+        DocumentsAssembly,
         AuditAssembly,
         IdentityAssembly
     ];
@@ -29,6 +31,7 @@ public sealed class ModuleBoundaryTests
         typeof(Modules.Taxation.Contracts.ITaxationModule).Assembly,
         typeof(Modules.Compliance.Teif.Contracts.IComplianceTeifModule).Assembly,
         typeof(Modules.Submission.Contracts.ISubmissionModule).Assembly,
+        typeof(Modules.Documents.Contracts.IDocumentsModule).Assembly,
         typeof(Modules.Audit.Contracts.IAuditModule).Assembly,
         typeof(Modules.Identity.Contracts.IIdentityModule).Assembly
     ];

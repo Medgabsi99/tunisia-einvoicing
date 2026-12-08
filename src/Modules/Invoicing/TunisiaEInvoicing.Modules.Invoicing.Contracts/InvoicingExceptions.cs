@@ -234,3 +234,13 @@ public sealed class InvoiceNotRegisteredException : Exception
         CurrentStatus = currentStatus;
     }
 }
+
+public sealed class InvoiceDraftPdfNotAllowedException : Exception
+{
+    public const string ErrorCode = "invoice.draft_pdf_not_allowed";
+
+    public InvoiceDraftPdfNotAllowedException()
+        : base("PDF generation is unavailable while the invoice is in Draft status because no legal invoice number has been allocated.")
+    {
+    }
+}

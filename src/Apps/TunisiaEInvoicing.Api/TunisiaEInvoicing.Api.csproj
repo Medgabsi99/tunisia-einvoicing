@@ -18,6 +18,7 @@
     <ProjectReference Include="..\..\Modules\Taxation\TunisiaEInvoicing.Modules.Taxation\TunisiaEInvoicing.Modules.Taxation.csproj" />
     <ProjectReference Include="..\..\Modules\Compliance.Teif\TunisiaEInvoicing.Modules.Compliance.Teif\TunisiaEInvoicing.Modules.Compliance.Teif.csproj" />
     <ProjectReference Include="..\..\Modules\Submission\TunisiaEInvoicing.Modules.Submission\TunisiaEInvoicing.Modules.Submission.csproj" />
+    <ProjectReference Include="..\..\Modules\Documents\TunisiaEInvoicing.Modules.Documents\TunisiaEInvoicing.Modules.Documents.csproj" />
     <ProjectReference Include="..\..\Modules\Audit\TunisiaEInvoicing.Modules.Audit\TunisiaEInvoicing.Modules.Audit.csproj" />
     <ProjectReference Include="..\..\Modules\Identity\TunisiaEInvoicing.Modules.Identity\TunisiaEInvoicing.Modules.Identity.csproj" />
   </ItemGroup>

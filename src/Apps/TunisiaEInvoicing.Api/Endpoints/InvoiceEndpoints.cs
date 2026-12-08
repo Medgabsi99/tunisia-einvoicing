@@ -17,6 +17,7 @@ using TunisiaEInvoicing.Api.OpenApi;
 using TunisiaEInvoicing.Api.Security;
 using TunisiaEInvoicing.Api.Validation;
 using TunisiaEInvoicing.Infrastructure.Shared;
+using TunisiaEInvoicing.Modules.Documents.Contracts;
 using TunisiaEInvoicing.Modules.Invoicing.Contracts;
 using TunisiaEInvoicing.Modules.Submission.Contracts;
 
@@ -104,6 +105,12 @@ public static partial class InvoiceEndpoints
 
     private static readonly Action<ILogger, Guid, Guid, int, string, Exception?> LogRegistrationReceiptFailed =
         LoggerMessage.Define<Guid, Guid, int, string>(LogLevel.Error, new EventId(326, "RegistrationReceiptFailed"), "Registration receipt lookup failed for invoice {InvoiceId} tenant {TenantId} with status {StatusCode} code {Code}");
+
+    private static readonly Action<ILogger, Guid, Guid, int, string, Exception?> LogPdfDownloadRejected =
+        LoggerMessage.Define<Guid, Guid, int, string>(LogLevel.Warning, new EventId(327, "PdfDownloadRejected"), "PDF download rejected for invoice {InvoiceId} tenant {TenantId} with status {StatusCode} code {Code}");
+
+    private static readonly Action<ILogger, Guid, Guid, int, string, Exception?> LogPdfDownloadFailed =
+        LoggerMessage.Define<Guid, Guid, int, string>(LogLevel.Error, new EventId(328, "PdfDownloadFailed"), "PDF download failed for invoice {InvoiceId} tenant {TenantId} with status {StatusCode} code {Code}");
 
     public static IEndpointRouteBuilder MapInvoiceEndpoints(this IEndpointRouteBuilder endpoints)
     {
@@ -1009,6 +1016,89 @@ public static partial class InvoiceEndpoints
                 [500] = ("Unexpected failure while retrieving registration receipt.", ["server.internal_error"])
             }));
 
+        // 12. GET /api/v1/invoices/{id}/pdf
+        group.MapGet("/{id}/pdf", async (
+            string id,
+            HttpContext httpContext,
+            ITenantContext tenantContext,
+            IInvoicePdfService pdfService,
+            ILoggerFactory loggerFactory,
+            CancellationToken cancellationToken) =>
+        {
+            if (!Guid.TryParse(id, out var invoiceId) || invoiceId == Guid.Empty)
+            {
+                return InvalidIdProblem(httpContext.Request.Path);
+            }
+
+            var tenantId = tenantContext.CurrentTenantId.Value;
+            var logger = loggerFactory.CreateLogger(LoggerCategory);
+
+            try
+            {
+                var pdf = await pdfService.GenerateInvoicePdfAsync(invoiceId, cancellationToken);
+                if (pdf is null)
+                {
+                    return NotFoundInvoice(httpContext.Request.Path);
+                }
+
+                if (!SafeInvoiceNumberRegex().IsMatch(pdf.InvoiceNumber))
+                {
+                    LogPdfDownloadFailed(
+                        logger,
+                        invoiceId,
+                        tenantId,
+                        StatusCodes.Status500InternalServerError,
+                        "server.internal_error",
+                        null);
+
+                    return InvoiceProblemDetailsMapper.ToHttpResult(
+                        new MappedProblem(
+                            StatusCodes.Status500InternalServerError,
+                            "https://tools.ietf.org/html/rfc9110#section-15.6.1",
+                            "Internal Server Error",
+                            "An unexpected error occurred.",
+                            "server.internal_error"),
+                        httpContext.Request.Path);
+                }
+
+                return new PdfDocumentResult(pdf.InvoiceNumber, pdf.PdfBytes);
+            }
+            catch (Exception ex) when (ex is not OperationCanceledException)
+            {
+                var mapped = InvoiceProblemDetailsMapper.FromException(ex);
+                if (mapped.StatusCode >= StatusCodes.Status500InternalServerError)
+                {
+                    LogPdfDownloadFailed(logger, invoiceId, tenantId, mapped.StatusCode, mapped.Code, null);
+                }
+                else
+                {
+                    LogPdfDownloadRejected(logger, invoiceId, tenantId, mapped.StatusCode, mapped.Code, null);
+                }
+
+                return InvoiceProblemDetailsMapper.ToHttpResult(mapped, httpContext.Request.Path);
+            }
+        })
+        .RequireAuthorization("invoice:read")
+        .WithName("GetInvoicePdf")
+        .WithSummary("Generates an on-demand informative PDF with a MOCK QR code (mock-v0) from persisted invoice data (NOT validated by TTN, NOT TEIF-compliant).")
+        .WithMetadata(new ApiEndpointOpenApiMetadata(
+            SuccessStatusCode: 200,
+            SuccessContentType: "application/pdf",
+            SuccessIsBinaryOrTextPayload: true,
+            SuccessSchemaFormat: "binary",
+            SuccessPayloadDescription: "On-demand PDF informative copy with a clearly labelled MOCK QR payload (mock-v0) and visible notice 'Document informatif – non validé par TTN / MOCK' (NOT TEIF-compliant and NOT validated by TTN).",
+            ResponseHeaders: ["Content-Disposition", "Cache-Control", "X-Content-Type-Options"],
+            ProblemResponses: new Dictionary<int, (string, string[])>
+            {
+                [400] = ("Invalid invoice identifier format.", ["request.invalid_id"]),
+                [401] = ("Missing or invalid Bearer token.", []),
+                [403] = ("Authenticated role lacks invoice:read policy.", []),
+                [404] = ("Invoice missing or belongs to another tenant.", ["invoice.not_found"]),
+                [409] = ("Invoice is still in Draft status and has no legal number allocated.", ["invoice.draft_pdf_not_allowed"]),
+                [422] = ("Invoice line count exceeds configured PDF line limit.", ["documents.pdf_line_limit_exceeded"]),
+                [500] = ("Unexpected failure or integrity mismatch while generating the PDF document.", ["server.internal_error", "invoice.integrity_check_failed"])
+            }));
+
         return endpoints;
     }
 
@@ -1138,6 +1228,21 @@ public static partial class InvoiceEndpoints
             httpContext.Response.ContentLength = signedXmlBytes.Length;
 
             await httpContext.Response.Body.WriteAsync(signedXmlBytes, httpContext.RequestAborted);
+        }
+    }
+
+    private sealed class PdfDocumentResult(string invoiceNumber, byte[] pdfBytes) : IResult
+    {
+        public async Task ExecuteAsync(HttpContext httpContext)
+        {
+            httpContext.Response.StatusCode = StatusCodes.Status200OK;
+            httpContext.Response.ContentType = "application/pdf";
+            httpContext.Response.Headers.ContentDisposition = $"attachment; filename=\"{invoiceNumber}.pdf\"";
+            httpContext.Response.Headers.CacheControl = "no-store";
+            httpContext.Response.Headers.XContentTypeOptions = "nosniff";
+            httpContext.Response.ContentLength = pdfBytes.Length;
+
+            await httpContext.Response.Body.WriteAsync(pdfBytes, httpContext.RequestAborted);
         }
     }
 

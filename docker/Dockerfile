@@ -15,6 +15,8 @@ COPY src/Modules/Compliance.Teif/TunisiaEInvoicing.Modules.Compliance.Teif.Contr
 COPY src/Modules/Compliance.Teif/TunisiaEInvoicing.Modules.Compliance.Teif/*.csproj src/Modules/Compliance.Teif/TunisiaEInvoicing.Modules.Compliance.Teif/
 COPY src/Modules/Submission/TunisiaEInvoicing.Modules.Submission.Contracts/*.csproj src/Modules/Submission/TunisiaEInvoicing.Modules.Submission.Contracts/
 COPY src/Modules/Submission/TunisiaEInvoicing.Modules.Submission/*.csproj src/Modules/Submission/TunisiaEInvoicing.Modules.Submission/
+COPY src/Modules/Documents/TunisiaEInvoicing.Modules.Documents.Contracts/*.csproj src/Modules/Documents/TunisiaEInvoicing.Modules.Documents.Contracts/
+COPY src/Modules/Documents/TunisiaEInvoicing.Modules.Documents/*.csproj src/Modules/Documents/TunisiaEInvoicing.Modules.Documents/
 COPY src/Modules/Audit/TunisiaEInvoicing.Modules.Audit.Contracts/*.csproj src/Modules/Audit/TunisiaEInvoicing.Modules.Audit.Contracts/
 COPY src/Modules/Audit/TunisiaEInvoicing.Modules.Audit/*.csproj src/Modules/Audit/TunisiaEInvoicing.Modules.Audit/
 COPY src/Modules/Identity/TunisiaEInvoicing.Modules.Identity.Contracts/*.csproj src/Modules/Identity/TunisiaEInvoicing.Modules.Identity.Contracts/
@@ -33,6 +35,7 @@ COPY tests/TunisiaEInvoicing.Identity.IntegrationTests/*.csproj tests/TunisiaEIn
 COPY tests/TunisiaEInvoicing.MockTtnGateway.IntegrationTests/*.csproj tests/TunisiaEInvoicing.MockTtnGateway.IntegrationTests/
 COPY tests/TunisiaEInvoicing.Submission.UnitTests/*.csproj tests/TunisiaEInvoicing.Submission.UnitTests/
 COPY tests/TunisiaEInvoicing.Submission.IntegrationTests/*.csproj tests/TunisiaEInvoicing.Submission.IntegrationTests/
+COPY tests/TunisiaEInvoicing.Documents.UnitTests/*.csproj tests/TunisiaEInvoicing.Documents.UnitTests/
 
 # Restore dependencies
 RUN dotnet restore TunisiaEInvoicing.sln

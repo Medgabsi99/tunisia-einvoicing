@@ -13,6 +13,8 @@ using TunisiaEInvoicing.Modules.Taxation.Contracts;
 /// </summary>
 internal sealed class Invoice
 {
+    public const int MaxLines = 500;
+
     private static readonly HashSet<InvoiceStatus> CreditableStatuses =
     [
         InvoiceStatus.Issued,
@@ -216,6 +218,11 @@ internal sealed class Invoice
     {
         EnsureDraftState();
         ArgumentNullException.ThrowIfNull(line);
+        if (_lines.Count >= MaxLines)
+        {
+            throw new InvoiceValidationException([$"An invoice cannot contain more than {MaxLines} lines."]);
+        }
+
         _lines.Add(line);
     }
 
@@ -611,6 +618,10 @@ internal sealed class Invoice
         if (_lines.Count == 0)
         {
             errors.Add("Invoice must contain at least one commercial line item.");
+        }
+        else if (_lines.Count > MaxLines)
+        {
+            errors.Add($"An invoice cannot contain more than {MaxLines} lines.");
         }
 
         for (var i = 0; i < _lines.Count; i++)
