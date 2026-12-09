@@ -80,6 +80,7 @@ internal static class ApiOpenApiConfiguration
             typeof(RegistrationReceiptResponse),
             typeof(PagedResponse<InvoiceSummaryResponse>),
             typeof(PagedResponse<AuditLogItemResponse>),
+            typeof(AuditChainVerificationResponse),
             typeof(TenantProfileResponse),
             typeof(LoginRequest),
             typeof(LoginResponse)

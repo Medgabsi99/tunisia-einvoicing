@@ -839,6 +839,83 @@ public sealed class LogHygieneTests
         }
     }
 
+    [Fact]
+    public async Task AuditVerifyEndpoint_DoesNotLogTokensOrHeadHashesOrExceptionDetails()
+    {
+        var sink = new InMemoryLogSink();
+        const string markerHeadHash = "9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08";
+        const string markerExceptionMessage = "INTERNAL_AUDIT_VERIFY_SECRET_7766";
+        var throwMode = false;
+
+        using var factory = ApiUnitTestFactory.Create(builder =>
+        {
+            builder.ConfigureServices(services =>
+            {
+                services.AddSingleton<ILogEventSink>(sink);
+                services.AddScoped<IAuditChainVerificationService>(_ => new StubAuditVerifyForLogTest(
+                    () => throwMode,
+                    markerHeadHash,
+                    markerExceptionMessage));
+            });
+        });
+
+        string auditorToken;
+        using (var scope = factory.Services.CreateScope())
+        {
+            var tokenService = scope.ServiceProvider.GetRequiredService<ITokenService>();
+            var auditor = new UserDto(Guid.NewGuid(), Guid.NewGuid(), "audit-verify@tenant.tn", UserRole.Auditor, true, DateTimeOffset.UtcNow);
+            auditorToken = tokenService.GenerateAccessToken(auditor, Guid.NewGuid(), DateTimeOffset.UtcNow);
+        }
+
+        var client = factory.CreateClient();
+        client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", auditorToken);
+
+        var okResp = await client.GetAsync("/api/v1/audit/verify");
+        Assert.Equal(System.Net.HttpStatusCode.OK, okResp.StatusCode);
+
+        throwMode = true;
+        var errResp = await client.GetAsync("/api/v1/audit/verify");
+        Assert.Equal(System.Net.HttpStatusCode.InternalServerError, errResp.StatusCode);
+
+        Assert.NotEmpty(sink.Events);
+        foreach (var logEvent in sink.Events)
+        {
+            var msg = logEvent.RenderMessage(CultureInfo.InvariantCulture);
+            Assert.DoesNotContain(markerHeadHash, msg, StringComparison.Ordinal);
+            Assert.DoesNotContain(markerExceptionMessage, msg, StringComparison.Ordinal);
+            Assert.DoesNotContain(auditorToken, msg, StringComparison.Ordinal);
+
+            foreach (var prop in logEvent.Properties.Values)
+            {
+                var propStr = prop.ToString();
+                Assert.DoesNotContain(markerHeadHash, propStr, StringComparison.Ordinal);
+                Assert.DoesNotContain(markerExceptionMessage, propStr, StringComparison.Ordinal);
+                Assert.DoesNotContain(auditorToken, propStr, StringComparison.Ordinal);
+            }
+        }
+    }
+
+    private sealed class StubAuditVerifyForLogTest(Func<bool> shouldThrow, string headHash, string errorMarker) : IAuditChainVerificationService
+    {
+        public Task<AuditChainVerificationResult> VerifyCurrentTenantAsync(CancellationToken cancellationToken = default)
+        {
+            if (shouldThrow())
+            {
+                throw new InvalidOperationException(errorMarker);
+            }
+
+            return Task.FromResult(new AuditChainVerificationResult(
+                Guid.NewGuid(),
+                true,
+                2,
+                1,
+                2,
+                headHash,
+                null,
+                null));
+        }
+    }
+
     private sealed class StubPdfServiceForLogTest(Guid okInvoiceId, string markerPdfBody, string markerExceptionMessage) : IInvoicePdfService
     {
         public Task<GeneratedInvoicePdfDto?> GenerateInvoicePdfAsync(Guid invoiceId, CancellationToken cancellationToken = default)

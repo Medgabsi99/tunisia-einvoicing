@@ -1,7 +1,12 @@
 namespace TunisiaEInvoicing.Invoicing.IntegrationTests;
 
 using System.Data;
+using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.Infrastructure;
+using Microsoft.EntityFrameworkCore.Migrations;
 using Npgsql;
+using TunisiaEInvoicing.Infrastructure.Shared;
+using TunisiaEInvoicing.Modules.Audit.Persistence;
 using Xunit;
 
 [Collection(PostgresDatabaseTestDefinition.Name)]
@@ -893,5 +898,175 @@ WHERE id = @id;";
             cmd.Parameters.AddWithValue("@id", missingTimestampId);
             Assert.Equal(1, await cmd.ExecuteNonQueryAsync());
         }
+    }
+
+    [Fact]
+    public async Task AuditHashChain_TriggerAndHeadNoDelete_MatchCSharpCalculatorAcrossEdgeInputs()
+    {
+        await using var conn = new NpgsqlConnection(_fixture.ConnectionString);
+        await conn.OpenAsync();
+
+        var tenantId = Guid.NewGuid();
+        var baseTime = new DateTimeOffset(2026, 12, 8, 10, 20, 30, 123, TimeSpan.Zero).AddTicks(4560);
+        var entries = new (Guid Id, string EntityType, string EntityId, string Action, string? Details, DateTimeOffset CreatedAt)[]
+        {
+            (Guid.NewGuid(), "Invoice", "INV-1", "DraftCreated", null, baseTime),
+            (Guid.NewGuid(), "Invoice", "INV-2", "DraftUpdated", string.Empty, baseTime.AddMilliseconds(1)),
+            (Guid.NewGuid(), "TenantProfile", tenantId.ToString("D"), "TenantProfileUpdated", "Facture éèçà | ligne:1\nOK", baseTime.AddMilliseconds(2))
+        };
+
+        foreach (var e in entries)
+        {
+            await using var insCmd = conn.CreateCommand();
+            insCmd.CommandText = @"
+INSERT INTO audit.audit_logs (id, tenant_id, entity_type, entity_id, action, details, created_at)
+VALUES (@id, @tenantId, @et, @ei, @act, @det, @ts);";
+            insCmd.Parameters.AddWithValue("@id", e.Id);
+            insCmd.Parameters.AddWithValue("@tenantId", tenantId);
+            insCmd.Parameters.AddWithValue("@et", e.EntityType);
+            insCmd.Parameters.AddWithValue("@ei", e.EntityId);
+            insCmd.Parameters.AddWithValue("@act", e.Action);
+            insCmd.Parameters.AddWithValue("@det", (object?)e.Details ?? DBNull.Value);
+            insCmd.Parameters.AddWithValue("@ts", e.CreatedAt);
+            await insCmd.ExecuteNonQueryAsync();
+        }
+
+        // Deleting from audit_chain_heads must fail via trigger.
+        await using (var delHeadCmd = conn.CreateCommand())
+        {
+            delHeadCmd.CommandText = "DELETE FROM audit.audit_chain_heads WHERE tenant_id = @tenantId;";
+            delHeadCmd.Parameters.AddWithValue("@tenantId", tenantId);
+            var ex = await Assert.ThrowsAsync<PostgresException>(() => delHeadCmd.ExecuteNonQueryAsync());
+            Assert.Contains("audit_chain_heads table rows cannot be deleted", ex.Message);
+        }
+
+        var verifierOptions = new DbContextOptionsBuilder<AuditDbContext>()
+            .UseNpgsql(_fixture.ConnectionString, n => n.MigrationsHistoryTable("__EFMigrationsHistory", "audit"))
+            .Options;
+        await using var auditDb = new AuditDbContext(verifierOptions, tenantContext: new SimpleTenantContext(new TenantId(tenantId)));
+
+        var service = new AuditChainVerificationService(auditDb, new SimpleTenantContext(new TenantId(tenantId)));
+        var verification = await service.VerifyCurrentTenantAsync();
+        Assert.True(verification.IsValid);
+        Assert.Equal(3, verification.EntryCount);
+        Assert.Equal(1, verification.FirstSequenceNumber);
+        Assert.Equal(3, verification.LastSequenceNumber);
+
+        var rows = await auditDb.AuditLogs
+            .OrderBy(r => r.SequenceNumber)
+            .ToListAsync();
+
+        var expectedPrev = AuditHashCalculator.GenesisHash;
+        for (var i = 0; i < rows.Count; i++)
+        {
+            var r = rows[i];
+            Assert.Equal(i + 1, r.SequenceNumber);
+            Assert.Equal(expectedPrev, r.PreviousHash);
+            var csHash = AuditHashCalculator.ComputeEntryHash(
+                r.TenantId,
+                r.SequenceNumber,
+                r.Id,
+                r.CreatedAt,
+                r.EntityType,
+                r.EntityId,
+                r.Action,
+                r.Details,
+                r.PreviousHash);
+            Assert.Equal(csHash, r.EntryHash);
+            expectedPrev = r.EntryHash;
+        }
+    }
+
+    [Fact]
+    public async Task AuditMigration_BackfillExistingPreHashRows_ProducesVerifiablePerTenantChains()
+    {
+        var dbName = $"audit_backfill_{Guid.NewGuid():N}";
+        var adminCsb = new NpgsqlConnectionStringBuilder(_fixture.ConnectionString);
+        var testCsb = new NpgsqlConnectionStringBuilder(_fixture.ConnectionString) { Database = dbName };
+
+        await using (var adminConn = new NpgsqlConnection(adminCsb.ConnectionString))
+        {
+            await adminConn.OpenAsync();
+            await using var createDbCmd = adminConn.CreateCommand();
+            createDbCmd.CommandText = $"CREATE DATABASE \"{dbName}\";";
+            await createDbCmd.ExecuteNonQueryAsync();
+        }
+
+        try
+        {
+            var opts = new DbContextOptionsBuilder<AuditDbContext>()
+                .UseNpgsql(testCsb.ConnectionString, n => n.MigrationsHistoryTable("__EFMigrationsHistory", "audit"))
+                .Options;
+
+            var tenant1 = Guid.NewGuid();
+            var tenant2 = Guid.NewGuid();
+            var t0 = new DateTimeOffset(2026, 12, 1, 8, 0, 0, TimeSpan.Zero);
+
+            await using (var initialCtx = new AuditDbContext(opts))
+            {
+                var migrator = initialCtx.GetInfrastructure().GetService(typeof(IMigrator)) as IMigrator
+                    ?? throw new InvalidOperationException("IMigrator service unavailable.");
+                await migrator.MigrateAsync("20261124183635_InitialAuditSchema");
+
+                await using var conn = new NpgsqlConnection(testCsb.ConnectionString);
+                await conn.OpenAsync();
+                var seedRows = new (Guid Tenant, Guid Id, string Action, string? Details, DateTimeOffset Ts)[]
+                {
+                    (tenant1, Guid.Parse("ffffffff-0000-0000-0000-000000000001"), "DraftCreated", null, t0),
+                    (tenant1, Guid.Parse("11111111-0000-0000-0000-000000000002"), "Issued", "FAC-2026-000001", t0),
+                    (tenant1, Guid.Parse("22222222-0000-0000-0000-000000000003"), "InvoiceSigned", "thumb=abcd", t0.AddSeconds(5)),
+                    (tenant2, Guid.Parse("33333333-0000-0000-0000-000000000004"), "TenantProfileCreated", "", t0)
+                };
+
+                foreach (var s in seedRows)
+                {
+                    await using var ins = conn.CreateCommand();
+                    ins.CommandText = @"
+INSERT INTO audit.audit_logs (id, tenant_id, entity_type, entity_id, action, details, created_at)
+VALUES (@id, @t, 'Invoice', @id::text, @act, @det, @ts);";
+                    ins.Parameters.AddWithValue("@id", s.Id);
+                    ins.Parameters.AddWithValue("@t", s.Tenant);
+                    ins.Parameters.AddWithValue("@act", s.Action);
+                    ins.Parameters.AddWithValue("@det", (object?)s.Details ?? DBNull.Value);
+                    ins.Parameters.AddWithValue("@ts", s.Ts);
+                    await ins.ExecuteNonQueryAsync();
+                }
+            }
+
+            await using (var upgradedCtx = new AuditDbContext(opts))
+            {
+                await upgradedCtx.Database.MigrateAsync();
+            }
+
+            await using (var t1Ctx = new AuditDbContext(opts, tenantContext: new SimpleTenantContext(new TenantId(tenant1))))
+            {
+                var res1 = await new AuditChainVerificationService(t1Ctx, new SimpleTenantContext(new TenantId(tenant1))).VerifyCurrentTenantAsync();
+                Assert.True(res1.IsValid, res1.FailureReason);
+                Assert.Equal(3, res1.EntryCount);
+                Assert.Equal(1, res1.FirstSequenceNumber);
+                Assert.Equal(3, res1.LastSequenceNumber);
+            }
+
+            await using (var t2Ctx = new AuditDbContext(opts, tenantContext: new SimpleTenantContext(new TenantId(tenant2))))
+            {
+                var res2 = await new AuditChainVerificationService(t2Ctx, new SimpleTenantContext(new TenantId(tenant2))).VerifyCurrentTenantAsync();
+                Assert.True(res2.IsValid, res2.FailureReason);
+                Assert.Equal(1, res2.EntryCount);
+            }
+        }
+        finally
+        {
+            NpgsqlConnection.ClearPool(new NpgsqlConnection(testCsb.ConnectionString));
+            await using var adminConn = new NpgsqlConnection(adminCsb.ConnectionString);
+            await adminConn.OpenAsync();
+            await using var dropCmd = adminConn.CreateCommand();
+            dropCmd.CommandText = $"DROP DATABASE IF EXISTS \"{dbName}\" WITH (FORCE);";
+            await dropCmd.ExecuteNonQueryAsync();
+        }
+    }
+
+    private sealed class SimpleTenantContext(TenantId tenantId) : ITenantContext
+    {
+        public TenantId CurrentTenantId { get; } = tenantId;
     }
 }

@@ -878,6 +878,63 @@ try {
                 }
             }
             Write-CheckResult -Passed ($audPdfCode -eq 200) -Message "Auditor GET /api/v1/invoices/{id}/pdf returned HTTP $audPdfCode (expected 200)"
+
+            # Phase 8 Part B: Verify per-tenant SHA-256 audit hash chain via GET /api/v1/audit/verify
+            $unauthVerifyCode = 0
+            try {
+                $reqUnauthVerify = [System.Net.Http.HttpRequestMessage]::new([System.Net.Http.HttpMethod]::Get, "$baseUrl/api/v1/audit/verify")
+                $unauthVerifyResp = $httpClient.SendAsync($reqUnauthVerify).GetAwaiter().GetResult()
+                $unauthVerifyCode = [int]$unauthVerifyResp.StatusCode
+                $unauthVerifyResp.Dispose()
+                $reqUnauthVerify.Dispose()
+            }
+            catch {
+                $unauthVerifyCode = -1
+            }
+            Write-CheckResult -Passed ($unauthVerifyCode -eq 401) -Message "Unauthenticated GET /api/v1/audit/verify returned $unauthVerifyCode (expected 401)"
+
+            $verifyCode = 0
+            $verifyValid = $false
+            $verifyCount = 0
+            try {
+                $reqVerify = [System.Net.Http.HttpRequestMessage]::new([System.Net.Http.HttpMethod]::Get, "$baseUrl/api/v1/audit/verify")
+                $reqVerify.Headers.Authorization = [System.Net.Http.Headers.AuthenticationHeaderValue]::new('Bearer', $token)
+                $verifyResp = $httpClient.SendAsync($reqVerify).GetAwaiter().GetResult()
+                $verifyCode = [int]$verifyResp.StatusCode
+                $verifyBody = $verifyResp.Content.ReadAsStringAsync().GetAwaiter().GetResult()
+                $verifyResp.Dispose()
+                $reqVerify.Dispose()
+                if ($verifyCode -eq 200) {
+                    $parsedVerify = $verifyBody | ConvertFrom-Json
+                    $verifyValid = [bool]$parsedVerify.isValid
+                    $verifyCount = [int64]$parsedVerify.entryCount
+                }
+            }
+            catch {
+                $verifyCode = -1
+            }
+            Write-CheckResult -Passed ($verifyCode -eq 200 -and $verifyValid -and $verifyCount -ge 5) -Message "Admin GET /api/v1/audit/verify returned HTTP $verifyCode (isValid=$verifyValid, entryCount=$verifyCount)"
+
+            $audVerifyCode = 0
+            $audVerifyValid = $false
+            if ($auditorLoginOk) {
+                try {
+                    $reqAudVerify = [System.Net.Http.HttpRequestMessage]::new([System.Net.Http.HttpMethod]::Get, "$baseUrl/api/v1/audit/verify")
+                    $reqAudVerify.Headers.Authorization = [System.Net.Http.Headers.AuthenticationHeaderValue]::new('Bearer', $auditorToken)
+                    $audVerifyResp = $httpClient.SendAsync($reqAudVerify).GetAwaiter().GetResult()
+                    $audVerifyCode = [int]$audVerifyResp.StatusCode
+                    $audVerifyBody = $audVerifyResp.Content.ReadAsStringAsync().GetAwaiter().GetResult()
+                    $audVerifyResp.Dispose()
+                    $reqAudVerify.Dispose()
+                    if ($audVerifyCode -eq 200) {
+                        $audVerifyValid = [bool](($audVerifyBody | ConvertFrom-Json).isValid)
+                    }
+                }
+                catch {
+                    $audVerifyCode = -1
+                }
+            }
+            Write-CheckResult -Passed ($audVerifyCode -eq 200 -and $audVerifyValid) -Message "Auditor GET /api/v1/audit/verify returned HTTP $audVerifyCode (isValid=$audVerifyValid)"
         }
 
         if ($script:hasFailure) {

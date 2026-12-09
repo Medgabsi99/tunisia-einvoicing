@@ -33,6 +33,7 @@ internal sealed class AuthenticationService : IAuthenticationService
         LoggerMessage.Define<Guid, DateTimeOffset?>(LogLevel.Warning, new EventId(103, "LockedOutUser"), "Login attempt for locked out user '{UserId}'. Lockout end: {LockoutEnd}.");
 
     private readonly IdentityDbContext _dbContext;
+    private readonly IUnitOfWork _unitOfWork;
     private readonly IPasswordHasher<User> _passwordHasher;
     private readonly ITokenService _tokenService;
     private readonly IAuditLogWriter _auditLogWriter;
@@ -41,18 +42,20 @@ internal sealed class AuthenticationService : IAuthenticationService
 
     public AuthenticationService(
         IdentityDbContext dbContext,
+        IUnitOfWork unitOfWork,
         IPasswordHasher<User> passwordHasher,
         ITokenService tokenService,
         IAuditLogWriter auditLogWriter,
         ISystemClock clock,
         ILogger<AuthenticationService> logger)
     {
-        _dbContext = dbContext;
-        _passwordHasher = passwordHasher;
-        _tokenService = tokenService;
-        _auditLogWriter = auditLogWriter;
-        _clock = clock;
-        _logger = logger;
+        _dbContext = dbContext ?? throw new ArgumentNullException(nameof(dbContext));
+        _unitOfWork = unitOfWork ?? throw new ArgumentNullException(nameof(unitOfWork));
+        _passwordHasher = passwordHasher ?? throw new ArgumentNullException(nameof(passwordHasher));
+        _tokenService = tokenService ?? throw new ArgumentNullException(nameof(tokenService));
+        _auditLogWriter = auditLogWriter ?? throw new ArgumentNullException(nameof(auditLogWriter));
+        _clock = clock ?? throw new ArgumentNullException(nameof(clock));
+        _logger = logger ?? throw new ArgumentNullException(nameof(logger));
     }
 
     public async Task<LoginResult> LoginAsync(LoginCommand command, CancellationToken cancellationToken = default)
@@ -107,48 +110,70 @@ internal sealed class AuthenticationService : IAuthenticationService
 
         if (verificationResult == PasswordVerificationResult.Failed)
         {
-            // Requirement 2: Atomic lockout SQL statement
-            var (failedCount, lockoutEnd) = await RecordFailedLoginAtomicAsync(user.Id, now, cancellationToken);
+            // Persist failed-attempt increment + audit records atomically in one UnitOfWork transaction.
+            await _unitOfWork.BeginTransactionAsync(cancellationToken);
+            try
+            {
+                var (failedCount, lockoutEnd) = await RecordFailedLoginAtomicAsync(user.Id, now, cancellationToken);
+
+                await _auditLogWriter.WriteAsync(new AuditEntry(
+                    Guid.NewGuid(),
+                    user.TenantId.Value,
+                    "User",
+                    user.Id.ToString(),
+                    "UserLoginFailed",
+                    $"Failed password attempt for user '{user.Id}'. Failed count: {failedCount}.",
+                    now), cancellationToken);
+
+                if (lockoutEnd.HasValue && lockoutEnd.Value > now)
+                {
+                    await _auditLogWriter.WriteAsync(new AuditEntry(
+                        Guid.NewGuid(),
+                        user.TenantId.Value,
+                        "User",
+                        user.Id.ToString(),
+                        "UserAccountLocked",
+                        $"User account locked out until {lockoutEnd.Value} after repeated failed attempts.",
+                        now), cancellationToken);
+                }
+
+                await _unitOfWork.CommitAsync(cancellationToken);
+            }
+            catch
+            {
+                await _unitOfWork.RollbackAsync(CancellationToken.None);
+                throw;
+            }
+
+            return new LoginResult(false, null, null, null, GenericErrorMessage);
+        }
+
+        // 5. Successful login (atomic lockout reset + audit entry in one UnitOfWork transaction)
+        var jti = Guid.NewGuid();
+        var userDto = user.ToDto();
+        var token = _tokenService.GenerateAccessToken(userDto, jti, now);
+
+        await _unitOfWork.BeginTransactionAsync(cancellationToken);
+        try
+        {
+            await RecordSuccessfulLoginAtomicAsync(user.Id, cancellationToken);
 
             await _auditLogWriter.WriteAsync(new AuditEntry(
                 Guid.NewGuid(),
                 user.TenantId.Value,
                 "User",
                 user.Id.ToString(),
-                "UserLoginFailed",
-                $"Failed password attempt for user '{user.Id}'. Failed count: {failedCount}.",
+                "UserLoginSuccess",
+                $"User '{user.Id}' logged in successfully.",
                 now), cancellationToken);
 
-            if (lockoutEnd.HasValue && lockoutEnd.Value > now)
-            {
-                await _auditLogWriter.WriteAsync(new AuditEntry(
-                    Guid.NewGuid(),
-                    user.TenantId.Value,
-                    "User",
-                    user.Id.ToString(),
-                    "UserAccountLocked",
-                    $"User account locked out until {lockoutEnd.Value} after repeated failed attempts.",
-                    now), cancellationToken);
-            }
-
-            return new LoginResult(false, null, null, null, GenericErrorMessage);
+            await _unitOfWork.CommitAsync(cancellationToken);
         }
-
-        // 5. Successful login (Requirement 2: Atomic reset statement)
-        await RecordSuccessfulLoginAtomicAsync(user.Id, cancellationToken);
-
-        var jti = Guid.NewGuid();
-        var userDto = user.ToDto();
-        var token = _tokenService.GenerateAccessToken(userDto, jti, now);
-
-        await _auditLogWriter.WriteAsync(new AuditEntry(
-            Guid.NewGuid(),
-            user.TenantId.Value,
-            "User",
-            user.Id.ToString(),
-            "UserLoginSuccess",
-            $"User '{user.Id}' logged in successfully.",
-            now), cancellationToken);
+        catch
+        {
+            await _unitOfWork.RollbackAsync(CancellationToken.None);
+            throw;
+        }
 
         return new LoginResult(true, token, _tokenService.ExpirationSeconds, userDto, null);
     }

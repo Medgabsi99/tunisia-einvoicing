@@ -23,7 +23,7 @@ internal sealed class AuditLogWriter : IAuditLogWriter
             EntityId = entry.EntityId,
             Action = entry.Action,
             Details = entry.Details,
-            CreatedAt = entry.Timestamp
+            CreatedAt = AuditHashCalculator.TruncateToMicroseconds(entry.Timestamp)
         };
 
         _dbContext.AuditLogs.Add(log);

@@ -260,6 +260,17 @@ public sealed class OpenApiDocumentTests
         Assert.Contains("invoice.draft_pdf_not_allowed", pdfResponses.GetProperty("409").GetProperty("description").GetString()!, StringComparison.Ordinal);
         Assert.Contains("documents.pdf_line_limit_exceeded", pdfResponses.GetProperty("422").GetProperty("description").GetString()!, StringComparison.Ordinal);
 
+        var verifyAuditOp = pathsElement.GetProperty("/api/v1/audit/verify").GetProperty("get");
+        var verifyResponses = verifyAuditOp.GetProperty("responses");
+        var verify200 = verifyResponses.GetProperty("200");
+        Assert.True(verify200.GetProperty("content").TryGetProperty("application/json", out _));
+        Assert.True(verify200.GetProperty("headers").TryGetProperty("Cache-Control", out _));
+        foreach (var status in new[] { "401", "403", "500" })
+        {
+            Assert.True(verifyResponses.TryGetProperty(status, out var respObj), $"Expected status '{status}' on GET /api/v1/audit/verify.");
+            Assert.True(respObj.GetProperty("content").TryGetProperty("application/problem+json", out _));
+        }
+
         // 6. Honesty assertion across all OpenAPI string fields: banned compliance terms may appear ONLY when explicitly negated
         var unnegatedViolations = FindUnnegatedComplianceClaimsInOpenApiJson(root);
         Assert.Empty(unnegatedViolations);

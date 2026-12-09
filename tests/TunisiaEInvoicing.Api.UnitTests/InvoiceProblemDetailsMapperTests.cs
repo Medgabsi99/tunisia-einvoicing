@@ -10,6 +10,7 @@ using System.Threading.Tasks;
 using Microsoft.AspNetCore.Http;
 using Microsoft.Extensions.DependencyInjection;
 using TunisiaEInvoicing.Api.Errors;
+using TunisiaEInvoicing.Modules.Audit.Contracts;
 using TunisiaEInvoicing.Modules.Compliance.Teif.Contracts;
 using TunisiaEInvoicing.Modules.Documents.Contracts;
 using TunisiaEInvoicing.Modules.Identity.Contracts;
@@ -312,6 +313,7 @@ public sealed class InvoiceProblemDetailsMapperTests
                 services.AddScoped<ISubmissionService>(_ => new ThrowingSubmissionService(secretMarker));
                 services.AddScoped<IInvoiceSubmissionStateService>(_ => new ThrowingReceiptReader(secretMarker));
                 services.AddScoped<IInvoicePdfService>(_ => new ThrowingPdfService(secretMarker));
+                services.AddScoped<IAuditChainVerificationService>(_ => new ThrowingAuditChainVerifier(secretMarker));
             });
         });
 
@@ -359,6 +361,22 @@ public sealed class InvoiceProblemDetailsMapperTests
         using var pdfErrDoc = JsonDocument.Parse(pdfErrBody);
         Assert.Equal("server.internal_error", pdfErrDoc.RootElement.GetProperty("code").GetString());
         Assert.Equal("An unexpected error occurred.", pdfErrDoc.RootElement.GetProperty("detail").GetString());
+
+        // GET /audit/verify -> 500 generic without leaking exception details
+        var auditVerifyResp = await client.GetAsync("/api/v1/audit/verify");
+        Assert.Equal(HttpStatusCode.InternalServerError, auditVerifyResp.StatusCode);
+        Assert.Equal("application/problem+json", auditVerifyResp.Content.Headers.ContentType?.MediaType);
+        var auditVerifyBody = await auditVerifyResp.Content.ReadAsStringAsync();
+        Assert.DoesNotContain(secretMarker, auditVerifyBody, StringComparison.Ordinal);
+        using var auditVerifyDoc = JsonDocument.Parse(auditVerifyBody);
+        Assert.Equal("server.internal_error", auditVerifyDoc.RootElement.GetProperty("code").GetString());
+        Assert.Equal("An unexpected error occurred.", auditVerifyDoc.RootElement.GetProperty("detail").GetString());
+    }
+
+    private sealed class ThrowingAuditChainVerifier(string marker) : IAuditChainVerificationService
+    {
+        public Task<AuditChainVerificationResult> VerifyCurrentTenantAsync(CancellationToken cancellationToken = default)
+            => throw new InvalidOperationException(marker);
     }
 
     private sealed class ThrowingPdfService(string marker) : IInvoicePdfService

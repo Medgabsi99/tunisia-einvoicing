@@ -14,6 +14,7 @@ public static class AuditModuleExtensions
         services.AddScoped<IAuditModule, AuditModule>();
         services.AddScoped<IAuditLogWriter, AuditLogWriter>();
         services.AddScoped<IAuditLogQueryService, AuditLogQueryService>();
+        services.AddScoped<IAuditChainVerificationService, AuditChainVerificationService>();
 
         services.AddDbContext<AuditDbContext>((sp, options) =>
         {

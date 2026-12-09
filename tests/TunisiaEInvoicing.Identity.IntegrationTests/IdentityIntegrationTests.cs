@@ -9,12 +9,14 @@ using Microsoft.AspNetCore.Identity;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.DependencyInjection.Extensions;
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
 using Npgsql;
 using TunisiaEInvoicing.Infrastructure.Shared;
 using TunisiaEInvoicing.Modules.Audit;
+using TunisiaEInvoicing.Modules.Audit.Contracts;
 using TunisiaEInvoicing.Modules.Audit.Persistence;
 using TunisiaEInvoicing.Modules.Identity;
 using TunisiaEInvoicing.Modules.Identity.Contracts;
@@ -421,6 +423,120 @@ public sealed class IdentityIntegrationTests
         Assert.Null(unknownEmailResult.User);
         Assert.Equal("Invalid email or password.", wrongPassResult.Error);
         Assert.Equal("Invalid email or password.", unknownEmailResult.Error);
+    }
+
+    [Fact]
+    public async Task Login_WhenAuditWriteFails_RollsBackFailedCountLockoutAndSuccessResetAtomically()
+    {
+        var clock = new TestClock(DateTimeOffset.UtcNow);
+        var tenantId = TenantId.New();
+        var setupSp = BuildServiceProvider(clock, tenantId);
+
+        var hasher = new PasswordHasher<User>();
+        const string password = "StrongAtomicPassword#2026!";
+        var email = $"atomic_audit_{Guid.NewGuid():N}@enterprise.tn";
+        var userId = Guid.NewGuid();
+
+        using (var scope = setupSp.CreateScope())
+        {
+            var db = scope.ServiceProvider.GetRequiredService<IdentityDbContext>();
+            var u = new User(userId, tenantId, email, hasher.HashPassword(null!, password), UserRole.Admin, clock.UtcNow, isActive: true);
+            for (var i = 0; i < 4; i++)
+            {
+                u.RecordFailedLogin(clock.UtcNow, maxAttempts: 5);
+            }
+            db.Users.Add(u);
+            await db.SaveChangesAsync();
+        }
+
+        var services = new ServiceCollection();
+        services.AddLogging(b => b.AddProvider(NullLoggerProvider.Instance));
+        services.AddSingleton<ISystemClock>(clock);
+        services.AddSingleton<IHostEnvironment>(new TestHostEnv());
+        services.AddSingleton<IConfiguration>(new ConfigurationBuilder().AddInMemoryCollection().Build());
+        services.AddScoped<ITenantContext>(_ => new SimpleTenantContext(tenantId));
+        services.AddScoped<IUnitOfWork>(_ => new UnitOfWork(_fixture.ConnectionString));
+        services.AddIdentityModule();
+        services.AddAuditModule();
+        services.RemoveAll<IAuditLogWriter>();
+        services.AddScoped<IAuditLogWriter>(_ => new ThrowingAuditLogWriter());
+
+        await using var failingSp = services.BuildServiceProvider();
+
+        // 1. 5th failed login throws when audit fails and rolls back failed_attempt_count (stays 4) & lockout_end (stays null)
+        using (var scope = failingSp.CreateScope())
+        {
+            var auth = scope.ServiceProvider.GetRequiredService<IAuthenticationService>();
+            await Assert.ThrowsAsync<InvalidOperationException>(() =>
+                auth.LoginAsync(new LoginCommand(email, "WrongPassword#123!")));
+        }
+
+        // 2. Valid login throws when audit fails and rolls back failed_attempt_count reset (stays 4)
+        using (var scope = failingSp.CreateScope())
+        {
+            var auth = scope.ServiceProvider.GetRequiredService<IAuthenticationService>();
+            await Assert.ThrowsAsync<InvalidOperationException>(() =>
+                auth.LoginAsync(new LoginCommand(email, password)));
+        }
+
+        using (var scope = setupSp.CreateScope())
+        {
+            var db = scope.ServiceProvider.GetRequiredService<IdentityDbContext>();
+            var user = await db.Users.IgnoreQueryFilters().AsNoTracking().FirstAsync(u => u.Id == userId);
+            Assert.Equal(4, user.FailedAttemptCount);
+            Assert.Null(user.LockoutEnd);
+
+            var auditDb = scope.ServiceProvider.GetRequiredService<AuditDbContext>();
+            Assert.Equal(0, await auditDb.AuditLogs.CountAsync(a => a.TenantId == tenantId.Value && a.EntityId == userId.ToString()));
+        }
+    }
+
+    [Fact]
+    public async Task DeactivateUser_WritesUserDeactivatedAuditAtomically_AndSkipsAuditWhenAlreadyInactive()
+    {
+        var clock = new TestClock(DateTimeOffset.UtcNow);
+        var tenantId = TenantId.New();
+        var sp = BuildServiceProvider(clock, tenantId);
+
+        var hasher = new PasswordHasher<User>();
+        var userId = Guid.NewGuid();
+        var email = $"deactivate_audit_{Guid.NewGuid():N}@enterprise.tn";
+
+        using (var scope = sp.CreateScope())
+        {
+            var db = scope.ServiceProvider.GetRequiredService<IdentityDbContext>();
+            db.Users.Add(new User(userId, tenantId, email, hasher.HashPassword(null!, "Pass#2026!"), UserRole.Accountant, clock.UtcNow, isActive: true));
+            await db.SaveChangesAsync();
+        }
+
+        using (var scope = sp.CreateScope())
+        {
+            var verification = scope.ServiceProvider.GetRequiredService<ITenantUserVerificationService>();
+            Assert.True(await verification.DeactivateUserInCurrentTenantAsync(userId));
+            // Second call when already inactive is idempotent without writing duplicate audit entry.
+            Assert.True(await verification.DeactivateUserInCurrentTenantAsync(userId));
+        }
+
+        using (var scope = sp.CreateScope())
+        {
+            var db = scope.ServiceProvider.GetRequiredService<IdentityDbContext>();
+            var user = await db.Users.IgnoreQueryFilters().AsNoTracking().FirstAsync(u => u.Id == userId);
+            Assert.False(user.IsActive);
+
+            var auditDb = scope.ServiceProvider.GetRequiredService<AuditDbContext>();
+            var events = await auditDb.AuditLogs
+                .Where(a => a.TenantId == tenantId.Value && a.EntityId == userId.ToString() && a.Action == "UserDeactivated")
+                .ToListAsync();
+            var entry = Assert.Single(events);
+            Assert.Equal("User", entry.EntityType);
+            Assert.DoesNotContain(email, entry.Details ?? string.Empty, StringComparison.OrdinalIgnoreCase);
+        }
+    }
+
+    private sealed class ThrowingAuditLogWriter : IAuditLogWriter
+    {
+        public Task WriteAsync(AuditEntry entry, System.Threading.CancellationToken cancellationToken = default)
+            => throw new InvalidOperationException("Simulated audit failure.");
     }
 
     private sealed class SimpleTenantContext : ITenantContext

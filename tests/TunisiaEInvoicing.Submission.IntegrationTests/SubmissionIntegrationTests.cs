@@ -1290,6 +1290,206 @@ WHERE id = @id AND tenant_id = @tenantId;";
         }
     }
 
+    [Fact]
+    public async Task Worker_TransientRetry_WhenAuditWriteFails_RollsBackPendingRetryUpdate()
+    {
+        await DeferPendingRowsAsync();
+        var clock = new MutableTestTimeProvider(DateTimeOffset.UtcNow);
+        await using var spSetup = _fixture.BuildServiceProvider(clock);
+        var tenantId = TenantId.New();
+        var invoiceId = await CreateSignedInvoiceAsync(spSetup, tenantId);
+        var queued = await EnqueueAsync(spSetup, tenantId, invoiceId);
+
+        await using var spFailingAudit = _fixture.BuildServiceProvider(
+            clock,
+            configureOverrides: services =>
+            {
+                services.RemoveAll<IAuditLogWriter>();
+                services.AddScoped<IAuditLogWriter>(_ => new FailOnAttemptFailedAuditWriter());
+            },
+            gatewayHandlerFactory: () => new ClassificationScenarioHandler("503_UNAVAILABLE"));
+
+        var worker = spFailingAudit.GetRequiredService<SubmissionWorker>();
+        await worker.ProcessSingleBatchAsync(CancellationToken.None);
+
+        // Because Transaction rolled back when SubmissionAttemptFailed audit write threw,
+        // the submission row remains InFlight with ClaimToken intact and zero SubmissionAttemptFailed audit rows.
+        await using var conn = new NpgsqlConnection(_fixture.ConnectionString);
+        await conn.OpenAsync();
+        await using (var cmd = conn.CreateCommand())
+        {
+            cmd.CommandText = "SELECT state, last_error_code FROM submission.submissions WHERE id = @id;";
+            cmd.Parameters.AddWithValue("@id", queued.SubmissionId);
+            await using var r = await cmd.ExecuteReaderAsync();
+            Assert.True(await r.ReadAsync());
+            Assert.Equal((short)SubmissionState.InFlight, r.GetInt16(0));
+            Assert.True(r.IsDBNull(1));
+        }
+
+        await using (var cmd = conn.CreateCommand())
+        {
+            cmd.CommandText = "SELECT COUNT(*) FROM audit.audit_logs WHERE tenant_id = @t AND entity_id = @id AND action = 'SubmissionAttemptFailed';";
+            cmd.Parameters.AddWithValue("@t", tenantId.Value);
+            cmd.Parameters.AddWithValue("@id", invoiceId.ToString());
+            Assert.Equal(0L, Convert.ToInt64(await cmd.ExecuteScalarAsync(), CultureInfo.InvariantCulture));
+        }
+
+        await DeferPendingRowsAsync(invoiceId);
+    }
+
+    [Fact]
+    public async Task Worker_TransientRetry_WhenAuditWriteFails_StaysInFlightWithUnchangedAccountingAndRecoversAfterLeaseExpiry()
+    {
+        await DeferPendingRowsAsync();
+        var clock = new MutableTestTimeProvider(DateTimeOffset.UtcNow);
+        await using var spSetup = _fixture.BuildServiceProvider(clock);
+        var tenantId = TenantId.New();
+        var invoiceId = await CreateSignedInvoiceAsync(spSetup, tenantId);
+        var queued = await EnqueueAsync(spSetup, tenantId, invoiceId);
+
+        DateTimeOffset initialNextAttemptAt;
+        await using (var initConn = new NpgsqlConnection(_fixture.ConnectionString))
+        {
+            await initConn.OpenAsync();
+            await using var cmd = initConn.CreateCommand();
+            cmd.CommandText = "SELECT next_attempt_at FROM submission.submissions WHERE id = @id;";
+            cmd.Parameters.AddWithValue("@id", queued.SubmissionId);
+            await using var r = await cmd.ExecuteReaderAsync();
+            Assert.True(await r.ReadAsync());
+            initialNextAttemptAt = r.GetFieldValue<DateTimeOffset>(0);
+        }
+
+        // 1. Run worker with IAuditLogWriter failing inside the Transient-retry branch.
+        await using (var spFailingAudit = _fixture.BuildServiceProvider(
+            clock,
+            configureOverrides: services =>
+            {
+                services.RemoveAll<IAuditLogWriter>();
+                services.AddScoped<IAuditLogWriter>(_ => new FailOnAttemptFailedAuditWriter());
+            },
+            gatewayHandlerFactory: () => new ClassificationScenarioHandler("503_UNAVAILABLE")))
+        {
+            var failingWorker = spFailingAudit.GetRequiredService<SubmissionWorker>();
+            var processed = await failingWorker.ProcessSingleBatchAsync(CancellationToken.None);
+            Assert.Equal(0, processed);
+        }
+
+        // Verify rollback preserved InFlight state, attempt_count=1, original next_attempt_at, active lease/claim, zero partial audit rows, and Submitted invoice status.
+        await using (var conn = new NpgsqlConnection(_fixture.ConnectionString))
+        {
+            await conn.OpenAsync();
+            await using (var cmd = conn.CreateCommand())
+            {
+                cmd.CommandText = @"
+SELECT state, attempt_count, last_error_code, claim_token, lease_expires_at, next_attempt_at
+FROM submission.submissions
+WHERE id = @id;";
+                cmd.Parameters.AddWithValue("@id", queued.SubmissionId);
+                await using var r = await cmd.ExecuteReaderAsync();
+                Assert.True(await r.ReadAsync());
+                Assert.Equal((short)SubmissionState.InFlight, r.GetInt16(0));
+                Assert.Equal(1, r.GetInt32(1));
+                Assert.True(r.IsDBNull(2));
+                Assert.False(r.IsDBNull(3));
+                Assert.False(r.IsDBNull(4));
+                var leaseExpiresAt = r.GetFieldValue<DateTimeOffset>(4);
+                Assert.True(leaseExpiresAt > clock.GetUtcNow());
+                Assert.Equal(initialNextAttemptAt, r.GetFieldValue<DateTimeOffset>(5));
+            }
+
+            await using (var cmd = conn.CreateCommand())
+            {
+                cmd.CommandText = "SELECT status FROM invoicing.invoices WHERE id = @id;";
+                cmd.Parameters.AddWithValue("@id", invoiceId);
+                Assert.Equal((short)4, Convert.ToInt16(await cmd.ExecuteScalarAsync(), CultureInfo.InvariantCulture));
+            }
+
+            await using (var cmd = conn.CreateCommand())
+            {
+                cmd.CommandText = @"
+SELECT
+    COUNT(*) FILTER (WHERE action = 'InvoiceSubmissionQueued'),
+    COUNT(*) FILTER (WHERE action = 'SubmissionAttemptFailed')
+FROM audit.audit_logs
+WHERE tenant_id = @t AND entity_id = @id;";
+                cmd.Parameters.AddWithValue("@t", tenantId.Value);
+                cmd.Parameters.AddWithValue("@id", invoiceId.ToString());
+                await using var r = await cmd.ExecuteReaderAsync();
+                Assert.True(await r.ReadAsync());
+                Assert.Equal(1L, r.GetInt64(0));
+                Assert.Equal(0L, r.GetInt64(1));
+            }
+        }
+
+        // 2. Advance clock past the 2-minute LeaseDuration; healthy worker reclaims the expired InFlight row and completes registration.
+        clock.AdvanceBy(TimeSpan.FromMinutes(3));
+        await using var spHealthy = _fixture.BuildServiceProvider(clock);
+        var healthyWorker = spHealthy.GetRequiredService<SubmissionWorker>();
+        var recovered = await healthyWorker.ProcessSingleBatchAsync(CancellationToken.None);
+        Assert.Equal(1, recovered);
+
+        var finalStatus = await GetStatusAsync(spHealthy, tenantId, invoiceId);
+        Assert.NotNull(finalStatus);
+        Assert.Equal("Succeeded", finalStatus!.State);
+        Assert.Equal(2, finalStatus.AttemptCount);
+        Assert.Null(finalStatus.LastErrorCode);
+
+        await using (var conn = new NpgsqlConnection(_fixture.ConnectionString))
+        {
+            await conn.OpenAsync();
+            await using (var cmd = conn.CreateCommand())
+            {
+                cmd.CommandText = "SELECT claim_token, lease_expires_at FROM submission.submissions WHERE id = @id;";
+                cmd.Parameters.AddWithValue("@id", queued.SubmissionId);
+                await using var r = await cmd.ExecuteReaderAsync();
+                Assert.True(await r.ReadAsync());
+                Assert.True(r.IsDBNull(0));
+                Assert.True(r.IsDBNull(1));
+            }
+
+            await using (var cmd = conn.CreateCommand())
+            {
+                cmd.CommandText = "SELECT status FROM invoicing.invoices WHERE id = @id;";
+                cmd.Parameters.AddWithValue("@id", invoiceId);
+                Assert.Equal((short)5, Convert.ToInt16(await cmd.ExecuteScalarAsync(), CultureInfo.InvariantCulture));
+            }
+
+            await using (var cmd = conn.CreateCommand())
+            {
+                cmd.CommandText = @"
+SELECT
+    COUNT(*) FILTER (WHERE action = 'InvoiceRegistered'),
+    COUNT(*) FILTER (WHERE action = 'SubmissionAttemptFailed')
+FROM audit.audit_logs
+WHERE tenant_id = @t AND entity_id = @id;";
+                cmd.Parameters.AddWithValue("@t", tenantId.Value);
+                cmd.Parameters.AddWithValue("@id", invoiceId.ToString());
+                await using var r = await cmd.ExecuteReaderAsync();
+                Assert.True(await r.ReadAsync());
+                Assert.Equal(1L, r.GetInt64(0));
+                Assert.Equal(0L, r.GetInt64(1));
+            }
+        }
+
+        await using var auditScope = spHealthy.CreateAsyncScope();
+        auditScope.ServiceProvider.GetRequiredService<BackgroundTenantContext>().SetTenant(tenantId);
+        var chainVerify = await auditScope.ServiceProvider.GetRequiredService<IAuditChainVerificationService>().VerifyCurrentTenantAsync();
+        Assert.True(chainVerify.IsValid, chainVerify.FailureReason);
+    }
+
+    private sealed class FailOnAttemptFailedAuditWriter : IAuditLogWriter
+    {
+        public Task WriteAsync(AuditEntry entry, CancellationToken cancellationToken = default)
+        {
+            if (string.Equals(entry.Action, "SubmissionAttemptFailed", StringComparison.Ordinal))
+            {
+                throw new InvalidOperationException("Simulated SubmissionAttemptFailed audit failure.");
+            }
+
+            return Task.CompletedTask;
+        }
+    }
+
     private sealed class RecordingLoggerProvider : ILoggerProvider
     {
         public ConcurrentQueue<string> Messages { get; } = new();

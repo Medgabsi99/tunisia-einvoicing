@@ -250,8 +250,9 @@ internal sealed class SubmissionWorker : BackgroundService
             var dbTx = submissionDb.Database.CurrentTransaction!.GetDbTransaction();
 
             // 1. Reaper: dead-letter expired/due rows that have already consumed MaxAttempts claims.
+            // Order by TenantId deterministically before acquiring per-tenant audit hash-chain head locks.
             var reaped = await ReapPoisonRowsAsync(conn, dbTx, options, now, cancellationToken);
-            foreach (var poison in reaped)
+            foreach (var poison in reaped.OrderBy(p => p.TenantId))
             {
                 bgTenant.SetTenant(new TenantId(poison.TenantId));
                 try
@@ -671,19 +672,15 @@ WHERE id = @id AND state = @inFlightState AND claim_token = @claimToken;";
                         var errorCode = outcome.ErrorCode ?? "submission.transient_failure";
                         if (item.AttemptCount >= options.MaxAttempts)
                         {
-                            var committedDeadLetter = await TryFencedDeadLetterInTransactionAsync(
+                            await TryFencedDeadLetterInTransactionAsync(
                                 item,
                                 submissionDb,
                                 auditWriter,
                                 unitOfWork,
                                 errorCode,
                                 now,
-                                cancellationToken);
-
-                            if (committedDeadLetter)
-                            {
-                                await TryRecordAttemptFailedAuditAsync(item.TenantId, item.InvoiceId, errorCode, now);
-                            }
+                                cancellationToken,
+                                alsoAuditAttemptFailed: true);
                         }
                         else
                         {
@@ -694,7 +691,6 @@ WHERE id = @id AND state = @inFlightState AND claim_token = @claimToken;";
                                 _random.NextDouble);
                             var nextAttemptAt = now.Add(delay);
 
-                            bool retryCommitted;
                             await unitOfWork.BeginTransactionAsync(cancellationToken);
                             try
                             {
@@ -714,19 +710,22 @@ WHERE id = @id AND state = @inFlightState AND claim_token = @claimToken;";
                                     return;
                                 }
 
+                                await auditWriter.WriteAsync(new AuditEntry(
+                                    Id: Guid.NewGuid(),
+                                    TenantId: item.TenantId,
+                                    EntityType: "Invoice",
+                                    EntityId: item.InvoiceId.ToString(),
+                                    Action: "SubmissionAttemptFailed",
+                                    Details: TruncateCode(errorCode),
+                                    Timestamp: now), cancellationToken);
+
                                 await unitOfWork.CommitAsync(cancellationToken);
-                                retryCommitted = true;
+                                LogRetryScheduled(_logger, item.SubmissionId, item.InvoiceId, item.AttemptCount, errorCode, null);
                             }
                             catch
                             {
                                 await unitOfWork.RollbackAsync(CancellationToken.None);
                                 throw;
-                            }
-
-                            if (retryCommitted)
-                            {
-                                await TryRecordAttemptFailedAuditAsync(item.TenantId, item.InvoiceId, errorCode, now);
-                                LogRetryScheduled(_logger, item.SubmissionId, item.InvoiceId, item.AttemptCount, errorCode, null);
                             }
                         }
 
@@ -748,7 +747,8 @@ WHERE id = @id AND state = @inFlightState AND claim_token = @claimToken;";
         string errorCode,
         DateTimeOffset now,
         CancellationToken cancellationToken,
-        string? auditDetails = null)
+        string? auditDetails = null,
+        bool alsoAuditAttemptFailed = false)
     {
         await unitOfWork.BeginTransactionAsync(cancellationToken);
         try
@@ -767,6 +767,18 @@ WHERE id = @id AND state = @inFlightState AND claim_token = @claimToken;";
                 await unitOfWork.RollbackAsync(CancellationToken.None);
                 LogClaimLost(_logger, item.SubmissionId, item.InvoiceId, ClaimLostCode, null);
                 return false;
+            }
+
+            if (alsoAuditAttemptFailed)
+            {
+                await auditWriter.WriteAsync(new AuditEntry(
+                    Id: Guid.NewGuid(),
+                    TenantId: item.TenantId,
+                    EntityType: "Invoice",
+                    EntityId: item.InvoiceId.ToString(),
+                    Action: "SubmissionAttemptFailed",
+                    Details: TruncateCode(errorCode),
+                    Timestamp: now), cancellationToken);
             }
 
             await auditWriter.WriteAsync(new AuditEntry(
@@ -831,61 +843,6 @@ WHERE id = @id
 
         var affected = await cmd.ExecuteNonQueryAsync(cancellationToken);
         return affected == 1;
-    }
-
-    private async Task TryRecordAttemptFailedAuditAsync(
-        Guid tenantId,
-        Guid invoiceId,
-        string errorCode,
-        DateTimeOffset timestamp)
-    {
-        try
-        {
-            await using var scope = _scopeFactory.CreateAsyncScope();
-            var bgTenant = scope.ServiceProvider.GetRequiredService<BackgroundTenantContext>();
-            bgTenant.SetTenant(new TenantId(tenantId));
-
-            try
-            {
-                var auditUow = scope.ServiceProvider.GetService<IUnitOfWork>();
-                var auditWriter = scope.ServiceProvider.GetRequiredService<IAuditLogWriter>();
-                var entry = new AuditEntry(
-                    Id: Guid.NewGuid(),
-                    TenantId: tenantId,
-                    EntityType: "Invoice",
-                    EntityId: invoiceId.ToString(),
-                    Action: "SubmissionAttemptFailed",
-                    Details: errorCode,
-                    Timestamp: timestamp);
-
-                if (auditUow is not null)
-                {
-                    await auditUow.BeginTransactionAsync(CancellationToken.None);
-                    try
-                    {
-                        await auditWriter.WriteAsync(entry, CancellationToken.None);
-                        await auditUow.CommitAsync(CancellationToken.None);
-                    }
-                    catch
-                    {
-                        await auditUow.RollbackAsync(CancellationToken.None);
-                        throw;
-                    }
-                }
-                else
-                {
-                    await auditWriter.WriteAsync(entry, CancellationToken.None);
-                }
-            }
-            finally
-            {
-                bgTenant.Clear();
-            }
-        }
-        catch (Exception ex)
-        {
-            LogItemError(_logger, Guid.Empty, invoiceId, ex.GetType().Name, null);
-        }
     }
 
     private static string TruncateCode(string code)

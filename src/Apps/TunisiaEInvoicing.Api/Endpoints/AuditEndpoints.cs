@@ -56,6 +56,38 @@ public static class AuditEndpoints
                 [403] = ("Authenticated role lacks audit:read policy.", [])
             }));
 
+        group.MapGet("/verify", async (
+            HttpContext httpContext,
+            IAuditChainVerificationService chainVerifier,
+            CancellationToken cancellationToken) =>
+        {
+            httpContext.Response.Headers.CacheControl = "no-store";
+            var result = await chainVerifier.VerifyCurrentTenantAsync(cancellationToken);
+
+            return Results.Ok(new AuditChainVerificationResponse(
+                result.TenantId,
+                result.IsValid,
+                result.EntryCount,
+                result.FirstSequenceNumber,
+                result.LastSequenceNumber,
+                result.HeadHash,
+                result.BrokenSequenceNumber,
+                result.FailureReason));
+        })
+        .RequireAuthorization("audit:read")
+        .WithName("VerifyAuditChain")
+        .WithSummary("Verifies the authenticated tenant's per-tenant SHA-256 audit log hash chain.")
+        .WithMetadata(new ApiEndpointOpenApiMetadata(
+            SuccessStatusCode: 200,
+            SuccessResponseType: typeof(AuditChainVerificationResponse),
+            ResponseHeaders: ["Cache-Control"],
+            ProblemResponses: new Dictionary<int, (string, string[])>
+            {
+                [401] = ("Missing or invalid Bearer token.", []),
+                [403] = ("Authenticated role lacks audit:read policy.", []),
+                [500] = ("Unexpected failure while verifying audit hash chain.", ["server.internal_error"])
+            }));
+
         return endpoints;
     }
 }

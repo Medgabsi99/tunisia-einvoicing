@@ -33,6 +33,18 @@ public sealed class AuthenticationServiceInputLimitTests
         public Task WriteAsync(AuditEntry entry, System.Threading.CancellationToken cancellationToken = default) => Task.CompletedTask;
     }
 
+    private sealed class DummyUnitOfWork : IUnitOfWork
+    {
+        public System.Data.Common.DbConnection Connection => throw new NotImplementedException();
+        public Microsoft.EntityFrameworkCore.Storage.IDbContextTransaction? CurrentTransaction => null;
+        public Task<Microsoft.EntityFrameworkCore.Storage.IDbContextTransaction> BeginTransactionAsync(System.Threading.CancellationToken cancellationToken = default) => throw new NotImplementedException();
+        public void Enlist(DbContext dbContext) { }
+        public Task CommitAsync(System.Threading.CancellationToken cancellationToken = default) => Task.CompletedTask;
+        public Task RollbackAsync(System.Threading.CancellationToken cancellationToken = default) => Task.CompletedTask;
+        public ValueTask DisposeAsync() => ValueTask.CompletedTask;
+        public void Dispose() { }
+    }
+
     private sealed class DummyTokenService : ITokenService
     {
         public int ExpirationSeconds => 900;
@@ -52,6 +64,7 @@ public sealed class AuthenticationServiceInputLimitTests
         var options = new DbContextOptionsBuilder<IdentityDbContext>().Options;
         var service = new AuthenticationService(
             new IdentityDbContext(options),
+            new DummyUnitOfWork(),
             hasher,
             new DummyTokenService(),
             new DummyAuditLogWriter(),
@@ -73,6 +86,7 @@ public sealed class AuthenticationServiceInputLimitTests
         var options = new DbContextOptionsBuilder<IdentityDbContext>().Options;
         var service = new AuthenticationService(
             new IdentityDbContext(options),
+            new DummyUnitOfWork(),
             hasher,
             new DummyTokenService(),
             new DummyAuditLogWriter(),
@@ -97,6 +111,7 @@ public sealed class AuthenticationServiceInputLimitTests
         var options = new DbContextOptionsBuilder<IdentityDbContext>().Options;
         var service = new AuthenticationService(
             new IdentityDbContext(options),
+            new DummyUnitOfWork(),
             hasher,
             new DummyTokenService(),
             new DummyAuditLogWriter(),

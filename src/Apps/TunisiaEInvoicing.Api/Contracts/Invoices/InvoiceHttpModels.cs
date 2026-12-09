@@ -164,3 +164,13 @@ public sealed record AuditLogItemResponse(
     string Action,
     string? Details,
     DateTimeOffset Timestamp);
+
+public sealed record AuditChainVerificationResponse(
+    Guid TenantId,
+    bool IsValid,
+    long EntryCount,
+    long? FirstSequenceNumber,
+    long? LastSequenceNumber,
+    string? HeadHash,
+    long? BrokenSequenceNumber,
+    string? FailureReason);

@@ -395,3 +395,14 @@ $pdfResp = Invoke-WebRequest -Method Get `
 
 $pdfResp | Select-Object StatusCode, @{ Name = 'ContentType'; Expression = { $_.Headers['Content-Type'] } }
 ```
+
+## Audit Trail & Tamper-Evident Hash Chain (Phase 8 Part B)
+
+Phase 8 Part B hardens `audit.audit_logs` (append-only via `trg_audit_logs_append_only`) into an atomic, per-tenant hash-chained audit trail per [ADR 0010](docs/adr/0010-audit-trail-hardening.md):
+
+- **Atomic Coverage of State Changes (`A75`):** Every database state-changing operation across `Invoicing`, `Submission`, and `Identity` writes its audit entry atomically inside the same `IUnitOfWork` PostgreSQL transaction (`DraftCreated`, `DraftUpdated`, `CreditNoteDraftCreated`, `Issued`, `InvoiceSigned`, `TenantProfileCreated`, `TenantProfileUpdated`, `InvoiceSubmissionQueued`, `SubmissionAttemptFailed`, `InvoiceRegistered`, `InvoiceRejected`, `SubmissionDeadLettered`, `UserLoginSuccess`, `UserLoginFailed`, `UserAccountLocked`, `UserDeactivated`; only `InvoiceSigningFailed` intentionally commits in a separate short transaction after rolling back a failed sign attempt). Read queries/downloads (`GET /pdf`, `GET /signed-document`, `GET /registration-receipt`, `GET /audit*`, etc.) and unauthenticated/inactive/already-locked `POST /auth/login` rejections (which perform no state mutation) are not written to `audit.audit_logs`.
+- **Audit Details Privacy:** Payloads include internal IDs, statuses, counts, signer thumbprints, registration references, and error codes only — never passwords, JWTs, API keys, XML bodies, mock receipts, or customer/user email PII.
+- **Per-Tenant SHA-256 Hash Chain & Verification Endpoint (`A76`, `A77`):**
+  - `GET /api/v1/audit` (`audit:read`; `Admin` and `Auditor` allowed, `Accountant` -> `403`, unauthenticated -> `401`) queries tenant audit entries sorted deterministically (`CreatedAt DESC, SequenceNumber DESC, Id DESC`).
+  - `GET /api/v1/audit/verify` (`audit:read`; `Admin` and `Auditor` allowed; `Cache-Control: no-store`) independently recomputes every entry's canonical `audit-v1` SHA-256 digest (`sequence_number`, `previous_hash`, `entry_hash`, chained per tenant via `audit.audit_chain_heads`) in C# to detect missing entries, ordering anomalies, or SQL row modifications.
+- **Limitation (`OPEN question 30`):** Internal SHA-256 hash chaining detects row tampering when triggers are bypassed on individual entries, **not** a full-history chain rewrite by a compromised PostgreSQL superuser/table owner (non-owner runtime DB roles belong to Phase 11 hardening, and external WORM/KMS anchoring remains deferred).

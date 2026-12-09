@@ -300,6 +300,18 @@ jobs:
           auditor_pdf_code=$(curl -s -o /dev/null -w "%{http_code}" -H "Authorization: Bearer ${auditor_token}" "http://localhost:8080/api/v1/invoices/${draft_id}/pdf")
           echo "Admin GET /api/v1/invoices/{id}/pdf HTTP status: ${pdf_code} (ok=${pdf_ok}); Auditor=${auditor_pdf_code}; Unauth=${unauth_pdf_code}"
 
+          # Phase 8 Part B: Audit hash-chain verification endpoint
+          unauth_verify_code=$(curl -s -o /dev/null -w "%{http_code}" "http://localhost:8080/api/v1/audit/verify")
+          verify_body=$(mktemp)
+          verify_code=$(curl -s -o "${verify_body}" -w "%{http_code}" -H "Authorization: Bearer ${token}" "http://localhost:8080/api/v1/audit/verify")
+          verify_ok=$(python3 -c "import sys, json; d=json.load(open(sys.argv[1])); print('1' if d.get('isValid') is True and int(d.get('entryCount',0)) >= 5 and d.get('headHash') else '0')" "${verify_body}") || verify_ok="0"
+          rm -f "${verify_body}"
+          auditor_verify_body=$(mktemp)
+          auditor_verify_code=$(curl -s -o "${auditor_verify_body}" -w "%{http_code}" -H "Authorization: Bearer ${auditor_token}" "http://localhost:8080/api/v1/audit/verify")
+          auditor_verify_ok=$(python3 -c "import sys, json; d=json.load(open(sys.argv[1])); print('1' if d.get('isValid') is True else '0')" "${auditor_verify_body}") || auditor_verify_ok="0"
+          rm -f "${auditor_verify_body}"
+          echo "Audit chain verify HTTP status: ${verify_code} (ok=${verify_ok}); Auditor=${auditor_verify_code} (ok=${auditor_verify_ok}); Unauth=${unauth_verify_code}"
+
           docker compose -f docker/docker-compose.yml logs --tail 50 api mock-ttn
           docker compose -f docker/docker-compose.yml down -v
           rm -f docker/.env
@@ -338,3 +350,6 @@ jobs:
           [ "${unauth_pdf_code}" = "401" ] || { echo "::error::Unauthenticated GET /pdf expected 401 but got ${unauth_pdf_code}"; exit 1; }
           [ "${pdf_code}" = "200" ] && [ "${pdf_ok}" = "1" ] || { echo "::error::Admin GET /pdf expected 200 + application/pdf + %PDF header (code=${pdf_code}, ok=${pdf_ok})"; exit 1; }
           [ "${auditor_pdf_code}" = "200" ] || { echo "::error::Auditor GET /pdf expected 200 but got ${auditor_pdf_code}"; exit 1; }
+          [ "${unauth_verify_code}" = "401" ] || { echo "::error::Unauthenticated GET /audit/verify expected 401 but got ${unauth_verify_code}"; exit 1; }
+          [ "${verify_code}" = "200" ] && [ "${verify_ok}" = "1" ] || { echo "::error::Admin GET /audit/verify failed: code=${verify_code}, ok=${verify_ok}"; exit 1; }
+          [ "${auditor_verify_code}" = "200" ] && [ "${auditor_verify_ok}" = "1" ] || { echo "::error::Auditor GET /audit/verify failed: code=${auditor_verify_code}, ok=${auditor_verify_ok}"; exit 1; }

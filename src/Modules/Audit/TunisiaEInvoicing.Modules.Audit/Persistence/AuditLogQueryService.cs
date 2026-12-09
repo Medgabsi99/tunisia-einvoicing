@@ -54,6 +54,7 @@ internal sealed class AuditLogQueryService : IAuditLogQueryService
 
         var items = await filtered
             .OrderByDescending(x => x.CreatedAt)
+            .ThenByDescending(x => x.SequenceNumber)
             .ThenByDescending(x => x.Id)
             .Skip((query.Page - 1) * query.PageSize)
             .Take(query.PageSize)
