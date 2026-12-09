@@ -353,3 +353,43 @@ jobs:
           [ "${unauth_verify_code}" = "401" ] || { echo "::error::Unauthenticated GET /audit/verify expected 401 but got ${unauth_verify_code}"; exit 1; }
           [ "${verify_code}" = "200" ] && [ "${verify_ok}" = "1" ] || { echo "::error::Admin GET /audit/verify failed: code=${verify_code}, ok=${verify_ok}"; exit 1; }
           [ "${auditor_verify_code}" = "200" ] && [ "${auditor_verify_ok}" = "1" ] || { echo "::error::Auditor GET /audit/verify failed: code=${auditor_verify_code}, ok=${auditor_verify_ok}"; exit 1; }
+
+  web-build-and-test:
+    name: Web UI Lint, Test, Build & Audit
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    defaults:
+      run:
+        working-directory: src/Web/tunisia-einvoicing-web
+
+    steps:
+      - name: Checkout Code
+        uses: actions/checkout@v5
+
+      - name: Setup Node.js Active LTS
+        uses: actions/setup-node@v4
+        with:
+          node-version: '26'
+          cache: 'npm'
+          cache-dependency-path: src/Web/tunisia-einvoicing-web/package-lock.json
+
+      - name: Install Dependencies
+        run: npm ci
+
+      - name: Verify OpenAPI Type Generation Drift
+        run: npm run api:types:check
+
+      - name: Run OpenAPI Codegen Tests (node:test)
+        run: npm run test:codegen
+
+      - name: Lint Web UI
+        run: npm run lint
+
+      - name: Run Web Unit & Component Tests (Vitest)
+        run: npm test
+
+      - name: Build Web Production Bundle
+        run: npm run build
+
+      - name: Dependency Vulnerability Audit
+        run: npm audit --audit-level=high

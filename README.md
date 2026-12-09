@@ -406,3 +406,35 @@ Phase 8 Part B hardens `audit.audit_logs` (append-only via `trg_audit_logs_appen
   - `GET /api/v1/audit` (`audit:read`; `Admin` and `Auditor` allowed, `Accountant` -> `403`, unauthenticated -> `401`) queries tenant audit entries sorted deterministically (`CreatedAt DESC, SequenceNumber DESC, Id DESC`).
   - `GET /api/v1/audit/verify` (`audit:read`; `Admin` and `Auditor` allowed; `Cache-Control: no-store`) independently recomputes every entry's canonical `audit-v1` SHA-256 digest (`sequence_number`, `previous_hash`, `entry_hash`, chained per tenant via `audit.audit_chain_heads`) in C# to detect missing entries, ordering anomalies, or SQL row modifications.
 - **Limitation (`OPEN question 30`):** Internal SHA-256 hash chaining detects row tampering when triggers are bypassed on individual entries, **not** a full-history chain rewrite by a compromised PostgreSQL superuser/table owner (non-owner runtime DB roles belong to Phase 11 hardening, and external WORM/KMS anchoring remains deferred).
+
+## Web UI (Phase 9 Part A – Angular)
+
+Phase 9 Part A adds the standalone **Angular `22.3.x`** + **Vitest** operator Web UI foundation under `src/Web/tunisia-einvoicing-web` (excluded from `TunisiaEInvoicing.sln` and `docker/Dockerfile` so the .NET solution and container image remain untouched; documented in [ADR 0011](docs/adr/0011-web-ui-angular.md)):
+
+- **Runtime & Toolchain:** Targets **Angular `22.3.x`** (`@angular/cli 22.3.1`, TypeScript `~6.0.x`, standalone components, signals, `@if`/`@for`, strict TypeScript + `strictTemplates`) on **Node.js `26.x` Active LTS** (`@angular/cli` engine requirement: `^22.22.3 || ^24.15.0 || >=26.0.0`).
+- **Part A Capabilities (Read-Only):** Login (`POST /api/v1/auth/login`), persistent header banner `"MOCK TTN environment – not the real El Fatoora / TTN"`, FR/EN runtime language toggle (Arabic/RTL out of scope per `OPEN question 28`), authenticated/role route guards, RFC 9110 `ProblemDetails` FR/EN error mapping via stable `code` fields, and read-only server-side paged Invoice List (`GET /api/v1/invoices`, `pageSize <= 100`, all 6 `InvoiceStatus` badges, TND 3-decimal totals).
+- **API Type Generation:** Zero-dependency generator ([scripts/generate-api-types.mjs](src/Web/tunisia-einvoicing-web/scripts/generate-api-types.mjs)) produces `src/app/api/openapi.generated.ts` from `openapi/v1.json`, checked by `npm run api:types:check`.
+
+### Running Locally (API via Docker Compose + Dev Proxy)
+
+1. Start the .NET API, PostgreSQL, and Mock TTN services with migrations and dev user seeding enabled (`APPLY_MIGRATIONS=true`, `SEED_DEV_USERS=true` in `docker/.env`):
+
+```powershell
+docker compose -f docker/docker-compose.yml up --build -d
+```
+
+2. From `src/Web/tunisia-einvoicing-web` (using Node `>=22.22.3` / `^24.15.0` / `>=26.0.0`, or inside `node:26-bookworm-slim`):
+
+```powershell
+cd src/Web/tunisia-einvoicing-web
+npm ci
+npm start
+```
+
+Open `http://localhost:4200`. `proxy.conf.json` forwards `/api/*` same-origin to `http://localhost:8080` so no CORS configuration is added to `TunisiaEInvoicing.Api`.
+
+### Interview Talking Points (Web UI Decisions)
+
+- **Why keep JWTs strictly in memory?** Because the backend exposes only `POST /api/v1/auth/login` with short-lived access JWTs (`<= 60m`) and no HttpOnly refresh-token cookie, keeping the token in an Angular signal avoids trivial `localStorage`/`sessionStorage` scraping — while explicitly trading off reload persistence (`F5` requires re-login until refresh cookies are added) and recognizing that in-memory tokens do not excuse XSS hygiene (`CSP`, zero `innerHTML`/`bypassSecurityTrust*`, same-origin-only `Authorization` attachment).
+- **Why same-origin dev proxy over CORS?** Running `ng serve` with `proxy.conf.json` locally and a static reverse proxy on the same origin in Docker prevents opening permissive CORS headers on a fiscal/invoicing API.
+- **Why inspect the real OpenAPI document and `npm audit` tooling?** Live schema inspection caught that `UserDto.role` serializes as integers (`1/2/3`) while JWT claims emit role strings (`Admin`/`Accountant`/`Auditor`), and `npm audit` flagged high/critical CVEs in `@hey-api/openapi-ts` while `openapi-typescript` hit a TypeScript 6 peer mismatch — leading to a zero-CVE ESM OpenAPI generator with a CI drift check and turning off `inlineCritical` in `angular.json` to eliminate critical-CSS inline scripts under CSP.
