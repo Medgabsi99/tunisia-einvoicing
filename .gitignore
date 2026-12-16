@@ -29,3 +29,5 @@ dist/
 coverage/
 publish/
 artifacts/
+playwright-report/
+test-results/

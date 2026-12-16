@@ -1,7 +1,9 @@
 import { provideHttpClient } from '@angular/common/http';
 import { HttpTestingController, provideHttpClientTesting } from '@angular/common/http/testing';
 import { TestBed } from '@angular/core/testing';
-import { InvoiceSummaryDto } from '../../api/api.models';
+import { provideRouter } from '@angular/router';
+import { InvoiceSummaryDto, UserRoleName } from '../../api/api.models';
+import { AuthService } from '../../core/auth/auth.service';
 import { I18nService } from '../../core/i18n/i18n.service';
 import { InvoiceApiService } from './invoice-api.service';
 import { InvoiceListComponent } from './invoice-list.component';
@@ -13,7 +15,7 @@ describe('InvoiceListComponent & InvoiceApiService', () => {
   beforeEach(async () => {
     await TestBed.configureTestingModule({
       imports: [InvoiceListComponent],
-      providers: [provideHttpClient(), provideHttpClientTesting()],
+      providers: [provideRouter([]), provideHttpClient(), provideHttpClientTesting()],
     }).compileComponents();
 
     httpMock = TestBed.inject(HttpTestingController);
@@ -203,5 +205,34 @@ describe('InvoiceListComponent & InvoiceApiService', () => {
     const page2Req = httpMock.expectOne('/api/v1/invoices?page=2&pageSize=20');
     page2Req.flush({ items: [], page: 2, pageSize: 20, total: 42 });
     fixture.detectChanges();
+  });
+
+  it('shows Create Draft link for Accountant/Admin and hides it for Auditor', () => {
+    const authService = TestBed.inject(AuthService);
+    const roleSpy = vi.spyOn(authService, 'hasAnyRole');
+
+    roleSpy.mockImplementation((roles: readonly UserRoleName[]) => roles.includes('Accountant'));
+    const acctFixture = TestBed.createComponent(InvoiceListComponent);
+    acctFixture.detectChanges();
+    httpMock.expectOne('/api/v1/invoices?page=1&pageSize=20').flush({
+      items: [],
+      page: 1,
+      pageSize: 20,
+      total: 0,
+    });
+    acctFixture.detectChanges();
+    expect((acctFixture.nativeElement as HTMLElement).textContent).toContain('Create Draft');
+
+    roleSpy.mockImplementation((roles: readonly UserRoleName[]) => roles.includes('Auditor'));
+    const audFixture = TestBed.createComponent(InvoiceListComponent);
+    audFixture.detectChanges();
+    httpMock.expectOne('/api/v1/invoices?page=1&pageSize=20').flush({
+      items: [],
+      page: 1,
+      pageSize: 20,
+      total: 0,
+    });
+    audFixture.detectChanges();
+    expect((audFixture.nativeElement as HTMLElement).textContent).not.toContain('Create Draft');
   });
 });

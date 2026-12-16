@@ -9,6 +9,7 @@ using System.Net.Http.Json;
 using System.Text.Json;
 using System.Threading;
 using System.Threading.Tasks;
+using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Mvc.Testing;
 using Microsoft.Extensions.DependencyInjection;
@@ -27,6 +28,10 @@ public sealed class RateLimitingAndHealthCheckTests : IClassFixture<ApiUnitTestW
             builder.ConfigureServices(services =>
             {
                 services.AddScoped<IAuthenticationService, StubAuthenticationService>();
+                // TestServer leaves Connection.RemoteIpAddress as null, which ASP.NET Core's
+                // ForwardedHeadersMiddleware treats as a local Unix-socket proxy under framework loopback defaults.
+                // Simulate a real direct external client IP so the existing spoof test exercises direct traffic.
+                services.AddTransient<IStartupFilter>(_ => new FakeRemoteIpStartupFilter(IPAddress.Parse("198.51.100.1")));
             });
         });
     }
@@ -160,6 +165,131 @@ public sealed class RateLimitingAndHealthCheckTests : IClassFixture<ApiUnitTestW
         // Phase 4: Verify a 6th request succeeds cleanly with 401 (proving the 10-req/min sliding window is NOT exhausted)
         var afterReleaseResponse = await client.PostAsJsonAsync("/api/v1/auth/login", loginPayload);
         Assert.Equal(HttpStatusCode.Unauthorized, afterReleaseResponse.StatusCode);
+    }
+
+    [Fact]
+    public async Task LoginEndpoint_WithConfiguredKnownNetworks_IgnoresSpoofedXForwardedForFromUntrustedRemoteIp()
+    {
+        using var factory = ApiUnitTestFactory.Create(builder =>
+        {
+            builder.UseSetting("ForwardedHeaders:KnownNetworks:0", "172.16.0.0/12");
+            builder.ConfigureServices(services =>
+            {
+                services.AddScoped<IAuthenticationService, StubAuthenticationService>();
+                services.AddTransient<IStartupFilter>(_ => new FakeRemoteIpStartupFilter(IPAddress.Parse("198.51.100.10")));
+            });
+        });
+
+        using var client = factory.CreateClient();
+        var loginPayload = new LoginRequest("user@example.com", "Password#2026!");
+
+        for (var i = 0; i < 10; i++)
+        {
+            using var req = CreateLoginRequest(loginPayload, "203.0.113.50");
+            using var resp = await client.SendAsync(req);
+            Assert.Equal(HttpStatusCode.Unauthorized, resp.StatusCode);
+        }
+
+        // Untrusted proxy/client IP 198.51.100.10 must ignore spoofed X-Forwarded-For and stay in the same 198.51.100.10 bucket.
+        using var spoofedReq = CreateLoginRequest(loginPayload, "203.0.113.51");
+        using var spoofedResp = await client.SendAsync(spoofedReq);
+        Assert.Equal(HttpStatusCode.TooManyRequests, spoofedResp.StatusCode);
+    }
+
+    [Fact]
+    public async Task LoginEndpoint_WithConfiguredKnownNetworks_UsesForwardedClientIpFromTrustedProxyForRateLimitBuckets()
+    {
+        using var factory = ApiUnitTestFactory.Create(builder =>
+        {
+            builder.UseSetting("ForwardedHeaders:KnownNetworks:0", "172.16.0.0/12");
+            builder.ConfigureServices(services =>
+            {
+                services.AddScoped<IAuthenticationService, StubAuthenticationService>();
+                services.AddTransient<IStartupFilter>(_ => new FakeRemoteIpStartupFilter(IPAddress.Parse("172.18.0.5")));
+            });
+        });
+
+        using var client = factory.CreateClient();
+        var loginPayload = new LoginRequest("user@example.com", "Password#2026!");
+
+        // First forwarded client exhausts its 10-request bucket
+        for (var i = 0; i < 10; i++)
+        {
+            using var req = CreateLoginRequest(loginPayload, "203.0.113.10");
+            using var resp = await client.SendAsync(req);
+            Assert.Equal(HttpStatusCode.Unauthorized, resp.StatusCode);
+        }
+
+        using var clientOneBlocked = CreateLoginRequest(loginPayload, "203.0.113.10");
+        using var clientOneBlockedResp = await client.SendAsync(clientOneBlocked);
+        Assert.Equal(HttpStatusCode.TooManyRequests, clientOneBlockedResp.StatusCode);
+
+        // Distinct forwarded client through the same trusted proxy receives its own full bucket
+        for (var i = 0; i < 10; i++)
+        {
+            using var req = CreateLoginRequest(loginPayload, "203.0.113.11");
+            using var resp = await client.SendAsync(req);
+            Assert.Equal(HttpStatusCode.Unauthorized, resp.StatusCode);
+        }
+
+        using var clientTwoBlocked = CreateLoginRequest(loginPayload, "203.0.113.11");
+        using var clientTwoBlockedResp = await client.SendAsync(clientTwoBlocked);
+        Assert.Equal(HttpStatusCode.TooManyRequests, clientTwoBlockedResp.StatusCode);
+    }
+
+    [Fact]
+    public async Task LoginEndpoint_WithDefaultConfiguration_IgnoresXForwardedForFromNonLoopbackProxyIp()
+    {
+        using var factory = ApiUnitTestFactory.Create(builder =>
+        {
+            builder.ConfigureServices(services =>
+            {
+                services.AddScoped<IAuthenticationService, StubAuthenticationService>();
+                services.AddTransient<IStartupFilter>(_ => new FakeRemoteIpStartupFilter(IPAddress.Parse("172.18.0.5")));
+            });
+        });
+
+        using var client = factory.CreateClient();
+        var loginPayload = new LoginRequest("user@example.com", "Password#2026!");
+
+        for (var i = 0; i < 10; i++)
+        {
+            using var req = CreateLoginRequest(loginPayload, "203.0.113.70");
+            using var resp = await client.SendAsync(req);
+            Assert.Equal(HttpStatusCode.Unauthorized, resp.StatusCode);
+        }
+
+        // Without explicit ForwardedHeaders:KnownNetworks config, non-loopback 172.18.0.5 is NOT trusted.
+        using var forwardedReq = CreateLoginRequest(loginPayload, "203.0.113.71");
+        using var forwardedResp = await client.SendAsync(forwardedReq);
+        Assert.Equal(HttpStatusCode.TooManyRequests, forwardedResp.StatusCode);
+    }
+
+    private static HttpRequestMessage CreateLoginRequest(LoginRequest payload, string forwardedFor)
+    {
+        var req = new HttpRequestMessage(HttpMethod.Post, "/api/v1/auth/login")
+        {
+            Content = JsonContent.Create(payload)
+        };
+        req.Headers.Add("X-Forwarded-For", forwardedFor);
+        return req;
+    }
+
+    private sealed class FakeRemoteIpStartupFilter(IPAddress remoteIp) : IStartupFilter
+    {
+        public Action<IApplicationBuilder> Configure(Action<IApplicationBuilder> next)
+        {
+            return app =>
+            {
+                app.Use(async (context, middlewareNext) =>
+                {
+                    context.Connection.RemoteIpAddress = remoteIp;
+                    await middlewareNext();
+                });
+
+                next(app);
+            };
+        }
     }
 
     private sealed class ConcurrencyBarrier

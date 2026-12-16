@@ -1,7 +1,9 @@
 import { ChangeDetectionStrategy, Component, computed, inject, OnInit, signal } from '@angular/core';
 import { FormsModule } from '@angular/forms';
+import { RouterLink } from '@angular/router';
 import { finalize } from 'rxjs';
 import { InvoiceKind, InvoiceStatus, InvoiceSummaryDto } from '../../api/api.models';
+import { AuthService } from '../../core/auth/auth.service';
 import { ApiErrorMapper } from '../../core/errors/api-error-mapper';
 import { MappedUiError } from '../../core/errors/problem-details';
 import { formatTnd } from '../../core/i18n/formatters';
@@ -23,7 +25,7 @@ const PAGE_SIZE_OPTIONS: readonly number[] = [10, 20, 50, 100];
 @Component({
   selector: 'app-invoice-list',
   changeDetection: ChangeDetectionStrategy.OnPush,
-  imports: [FormsModule, StatusBadgeComponent],
+  imports: [FormsModule, RouterLink, StatusBadgeComponent],
   template: `
     <section class="invoices" [attr.aria-busy]="loading()">
       <div class="invoices__header">
@@ -31,7 +33,11 @@ const PAGE_SIZE_OPTIONS: readonly number[] = [10, 20, 50, 100];
           <h1 class="invoices__title">{{ i18n.messages().invoicesTitle }}</h1>
           <p class="invoices__subtitle">{{ i18n.messages().invoicesSubtitle }}</p>
         </div>
-        <span class="invoices__mode-pill">{{ i18n.messages().invoicesReadOnlyBadge }}</span>
+        @if (canWrite()) {
+          <a routerLink="/invoices/new" class="btn btn--primary" data-testid="create-draft-link">
+            {{ i18n.messages().invoicesCreateDraft }}
+          </a>
+        }
       </div>
 
       <form class="filters" (ngSubmit)="applyFilters()">
@@ -136,17 +142,20 @@ const PAGE_SIZE_OPTIONS: readonly number[] = [10, 20, 50, 100];
                 <th scope="col" class="num">{{ i18n.messages().colVat }}</th>
                 <th scope="col" class="num">{{ i18n.messages().colTotalTtc }}</th>
                 <th scope="col">{{ i18n.messages().colTtnRef }}</th>
+                <th scope="col">{{ i18n.messages().colActions }}</th>
               </tr>
             </thead>
             <tbody>
               @for (inv of invoices(); track inv.id) {
                 <tr>
                   <td>
-                    @if (inv.number) {
-                      <span class="mono">{{ inv.number }}</span>
-                    } @else {
-                      <span class="muted">{{ i18n.messages().draftUnnumbered }}</span>
-                    }
+                    <a [routerLink]="['/invoices', inv.id]" class="doc-link">
+                      @if (inv.number) {
+                        <span class="mono">{{ inv.number }}</span>
+                      } @else {
+                        <span>{{ i18n.messages().draftUnnumbered }}</span>
+                      }
+                    </a>
                     @if (inv.originalInvoiceNumber) {
                       <div class="subline mono">↳ {{ inv.originalInvoiceNumber }}</div>
                     }
@@ -171,6 +180,11 @@ const PAGE_SIZE_OPTIONS: readonly number[] = [10, 20, 50, 100];
                     } @else {
                       <span class="muted">—</span>
                     }
+                  </td>
+                  <td>
+                    <a [routerLink]="['/invoices', inv.id]" class="btn btn--sm">
+                      {{ i18n.messages().viewDetailAction }}
+                    </a>
                   </td>
                 </tr>
               }
@@ -395,7 +409,12 @@ const PAGE_SIZE_OPTIONS: readonly number[] = [10, 20, 50, 100];
 export class InvoiceListComponent implements OnInit {
   private readonly invoiceApi = inject(InvoiceApiService);
   private readonly errorMapper = inject(ApiErrorMapper);
+  private readonly auth = inject(AuthService);
   protected readonly i18n = inject(I18nService);
+
+  protected readonly canWrite = computed(() =>
+    this.auth.hasAnyRole(['Admin', 'Accountant']),
+  );
 
   protected readonly statusOptions = INVOICE_STATUS_OPTIONS;
   protected readonly pageSizeOptions = PAGE_SIZE_OPTIONS;

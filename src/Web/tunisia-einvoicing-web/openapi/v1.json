@@ -105,7 +105,11 @@
                           "type": "string"
                         },
                         "role": {
-                          "type": "integer"
+                          "enum": [
+                            "Admin",
+                            "Accountant",
+                            "Auditor"
+                          ]
                         },
                         "isActive": {
                           "type": "boolean"
@@ -8656,7 +8660,11 @@
                 "type": "string"
               },
               "role": {
-                "type": "integer"
+                "enum": [
+                  "Admin",
+                  "Accountant",
+                  "Auditor"
+                ]
               },
               "isActive": {
                 "type": "boolean"

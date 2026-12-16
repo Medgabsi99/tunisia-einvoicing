@@ -1,4 +1,4 @@
-import { ChangeDetectionStrategy, Component, inject } from '@angular/core';
+import { ChangeDetectionStrategy, Component, computed, inject } from '@angular/core';
 import { Router, RouterLink, RouterLinkActive, RouterOutlet } from '@angular/router';
 import { AuthService } from '../../core/auth/auth.service';
 import { I18nService } from '../../core/i18n/i18n.service';
@@ -26,6 +26,23 @@ import { MockBannerComponent } from './mock-banner.component';
             >
               {{ i18n.messages().navInvoices }}
             </a>
+            <a
+              routerLink="/tenant-profile"
+              routerLinkActive="shell__nav-link--active"
+              class="shell__nav-link"
+            >
+              {{ i18n.messages().navTenantProfile }}
+            </a>
+            @if (canReadAudit()) {
+              <a
+                routerLink="/audit"
+                routerLinkActive="shell__nav-link--active"
+                class="shell__nav-link"
+                data-testid="nav-audit-link"
+              >
+                {{ i18n.messages().navAudit }}
+              </a>
+            }
           </nav>
         </div>
 
@@ -215,6 +232,10 @@ import { MockBannerComponent } from './mock-banner.component';
 export class AppShellComponent {
   protected readonly auth = inject(AuthService);
   protected readonly i18n = inject(I18nService);
+  protected readonly canReadAudit = computed(() => {
+    const role = this.auth.currentUser()?.role;
+    return role === 'Admin' || role === 'Auditor';
+  });
   private readonly router = inject(Router);
 
   onLogout(): void {

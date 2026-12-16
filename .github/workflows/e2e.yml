@@ -1,0 +1,108 @@
+name: Web E2E Pipeline
+
+on:
+  push:
+    branches: [ "main" ]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: e2e-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  playwright-e2e:
+    name: Compose Stack Playwright E2E
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      E2E_SEED_PASSWORD: E2eCi-Throwaway-Password-2026!
+      E2E_BASE_URL: http://127.0.0.1:4200
+
+    steps:
+      - name: Checkout Code
+        uses: actions/checkout@v5
+
+      - name: Setup Node.js Active LTS
+        uses: actions/setup-node@v5
+        with:
+          node-version: '26'
+          cache: 'npm'
+          cache-dependency-path: src/Web/tunisia-einvoicing-e2e/package-lock.json
+
+      - name: Prepare Throwaway Compose Secrets
+        shell: bash
+        run: |
+          cp .env.example docker/.env
+          E2E_DB_PASSWORD="e2e-only-throwaway-db-password"
+          E2E_MOCK_TTN_API_KEY=$(openssl rand -hex 24)
+          sed -i "s/^POSTGRES_PASSWORD=.*/POSTGRES_PASSWORD=${E2E_DB_PASSWORD}/" docker/.env
+          sed -i "s/^APPLY_MIGRATIONS=.*/APPLY_MIGRATIONS=true/" docker/.env
+          sed -i "s/^SEED_DEV_USERS=.*/SEED_DEV_USERS=true/" docker/.env
+          sed -i "s/^DEV_SEED_PASSWORD=.*/DEV_SEED_PASSWORD=${E2E_SEED_PASSWORD}/" docker/.env
+          if grep -q "^MOCK_TTN_API_KEY=" docker/.env; then
+            sed -i "s/^MOCK_TTN_API_KEY=.*/MOCK_TTN_API_KEY=${E2E_MOCK_TTN_API_KEY}/" docker/.env
+          else
+            echo "MOCK_TTN_API_KEY=${E2E_MOCK_TTN_API_KEY}" >> docker/.env
+          fi
+
+      - name: Start Docker Compose Stack
+        shell: bash
+        run: |
+          docker compose -f docker/docker-compose.yml down -v || true
+          docker compose -f docker/docker-compose.yml up --build -d
+
+      - name: Wait for Web Proxy and API Readiness
+        shell: bash
+        run: |
+          api_ready="0"
+          for i in $(seq 1 40); do
+            if [ "$(curl -s http://127.0.0.1:8080/health/ready)" = "Healthy" ]; then
+              api_ready="1"
+              echo "API ready after ${i} attempts"
+              break
+            fi
+            sleep 2
+          done
+          [ "${api_ready}" = "1" ] || { echo "::error::API never became ready"; exit 1; }
+
+          web_ready="0"
+          for w in $(seq 1 30); do
+            if [ "$(curl -s -o /dev/null -w "%{http_code}" http://127.0.0.1:4200/healthz)" = "200" ]; then
+              web_ready="1"
+              echo "Web proxy ready after ${w} attempts"
+              break
+            fi
+            sleep 1
+          done
+          [ "${web_ready}" = "1" ] || { echo "::error::Web container never became ready"; exit 1; }
+
+      - name: Install Playwright E2E Dependencies and Chromium
+        working-directory: src/Web/tunisia-einvoicing-e2e
+        run: |
+          npm ci
+          npx playwright install --with-deps chromium
+
+      - name: Run Playwright E2E Suite
+        working-directory: src/Web/tunisia-einvoicing-e2e
+        run: npm run e2e
+
+      - name: Upload Playwright Report and Traces on Failure
+        if: failure()
+        uses: actions/upload-artifact@v6
+        with:
+          name: playwright-e2e-artifacts
+          path: |
+            src/Web/tunisia-einvoicing-e2e/test-results/
+            src/Web/tunisia-einvoicing-e2e/playwright-report/
+          if-no-files-found: ignore
+
+      - name: Tear Down Compose Stack and Remove Temporary Environment
+        if: always()
+        shell: bash
+        run: |
+          docker compose -f docker/docker-compose.yml logs --tail 50 api mock-ttn web || true
+          docker compose -f docker/docker-compose.yml down -v || true
+          rm -f docker/.env

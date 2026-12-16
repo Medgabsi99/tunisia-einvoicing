@@ -5,6 +5,7 @@ using System.Collections.Generic;
 using System.Net;
 using System.Net.Http;
 using System.Net.Http.Headers;
+using System.Net.Http.Json;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
@@ -311,5 +312,52 @@ public sealed class RoleAndPermissionMatrixTests : IDisposable
         client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", token);
         var authenticatedResponse = await client.GetAsync("/api/v1/verification/no-policy");
         Assert.Equal(HttpStatusCode.OK, authenticatedResponse.StatusCode);
+    }
+
+    [Theory]
+    [InlineData(UserRole.Admin, "Admin")]
+    [InlineData(UserRole.Accountant, "Accountant")]
+    [InlineData(UserRole.Auditor, "Auditor")]
+    public async Task LoginEndpoint_SerializesUserRoleAsString_MatchingOpenApiAndClaims(UserRole role, string expectedRoleText)
+    {
+        using var loginFactory = ApiUnitTestFactory.Create(builder =>
+        {
+            builder.UseSetting("Identity:Jwt:PrivateKeyPem", _privateKeyPem);
+            builder.ConfigureServices(services =>
+            {
+                services.AddScoped<IAuthenticationService>(_ => new StubLoginRoleService(role));
+            });
+        });
+
+        var client = loginFactory.CreateClient();
+        var response = await client.PostAsJsonAsync(
+            "/api/v1/auth/login",
+            new { email = "role-check@tenant.tn", password = "irrelevant-stub-password" });
+
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        var rawJson = await response.Content.ReadAsStringAsync();
+
+        using var doc = JsonDocument.Parse(rawJson);
+        var roleElement = doc.RootElement.GetProperty("user").GetProperty("role");
+        Assert.Equal(JsonValueKind.String, roleElement.ValueKind);
+        Assert.Equal(expectedRoleText, roleElement.GetString());
+    }
+
+    private sealed class StubLoginRoleService(UserRole role) : IAuthenticationService
+    {
+        public System.Threading.Tasks.Task<LoginResult> LoginAsync(
+            LoginCommand command,
+            System.Threading.CancellationToken cancellationToken = default)
+        {
+            var user = new UserDto(
+                Guid.NewGuid(),
+                Guid.NewGuid(),
+                command.Email,
+                role,
+                true,
+                DateTimeOffset.UtcNow);
+            return System.Threading.Tasks.Task.FromResult(
+                new LoginResult(true, "stub.jwt.token", 3600, user, null));
+        }
     }
 }

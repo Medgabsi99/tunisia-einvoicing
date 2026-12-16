@@ -1,6 +1,6 @@
 import { DOCUMENT } from '@angular/common';
 import { computed, inject, Injectable, signal } from '@angular/core';
-import { InvoiceStatus, UserRoleName } from '../../api/api.models';
+import { InvoiceStatus, SubmissionState, UserRoleName } from '../../api/api.models';
 import { SupportedLocale, TRANSLATIONS, TranslationCatalog } from './translations';
 
 @Injectable({ providedIn: 'root' })
@@ -44,6 +44,24 @@ export class I18nService {
     }
   }
 
+  submissionStateLabel(state: SubmissionState | string): string {
+    const m = this.messages();
+    switch (state) {
+      case 'Pending':
+        return m.submissionStatePending;
+      case 'InFlight':
+        return m.submissionStateInFlight;
+      case 'Succeeded':
+        return m.submissionStateSucceeded;
+      case 'Rejected':
+        return m.submissionStateRejected;
+      case 'DeadLettered':
+        return m.submissionStateDeadLettered;
+      default:
+        return state;
+    }
+  }
+
   roleLabel(role: UserRoleName | null): string {
     const m = this.messages();
     switch (role) {
@@ -63,6 +81,10 @@ export class I18nService {
       .paginationSummary.replace('{page}', String(page))
       .replace('{totalPages}', String(totalPages))
       .replace('{total}', String(total));
+  }
+
+  formatLineCount(count: number): string {
+    return this.messages().formLineCountLabel.replace('{count}', String(count));
   }
 
   private syncDocumentLang(locale: SupportedLocale): void {

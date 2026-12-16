@@ -100,4 +100,40 @@ describe('ApiErrorMapper', () => {
     expect(htmlError.code).toBe('server.internal_error');
     expect(htmlError.message).not.toContain('<html>');
   });
+
+  it('unwraps Blob-wrapped ProblemDetails JSON responses cleanly in mapErrorAsync and extracts field errors', async () => {
+    const problemBlob = new Blob(
+      [
+        JSON.stringify({
+          status: 409,
+          code: 'invoice.draft_pdf_not_allowed',
+          detail: 'Draft has no legal number.',
+        }),
+      ],
+      { type: 'application/problem+json' },
+    );
+
+    const mapped = await mapper.mapErrorAsync(
+      new HttpErrorResponse({ status: 409, error: problemBlob }),
+      {},
+      'en',
+    );
+    expect(mapped.code).toBe('invoice.draft_pdf_not_allowed');
+    expect(mapped.message).toContain('Draft');
+
+    const fieldErrors = mapper.extractFieldErrors(
+      new HttpErrorResponse({
+        status: 400,
+        error: {
+          code: 'request.validation_failed',
+          errors: {
+            'customer.name': ['Customer name is required.'],
+            'lines[0].vatRate': ['VAT rate must be between 0 and 1.'],
+          },
+        },
+      }),
+    );
+    expect(fieldErrors.length).toBe(2);
+    expect(fieldErrors[0].field).toBe('customer.name');
+  });
 });

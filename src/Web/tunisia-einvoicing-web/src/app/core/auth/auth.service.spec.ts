@@ -129,4 +129,29 @@ describe('AuthService', () => {
     expect(service.isAuthenticated()).toBe(false);
     expect(service.getValidToken()).toBeNull();
   });
+
+  it('accepts canonical string user.role ("Admin"/"Accountant"/"Auditor") from LoginResponse', () => {
+    const expSeconds = Math.floor((nowMs + 3_600_000) / 1000);
+    const roles: readonly ('Admin' | 'Accountant' | 'Auditor')[] = ['Admin', 'Accountant', 'Auditor'];
+
+    for (const role of roles) {
+      const token = makeFakeJwt({ sub: 'u-str', role, exp: expSeconds });
+      service.login(`${role.toLowerCase()}@tenant.tn`, 'Pass#2026!').subscribe();
+      httpMock.expectOne('/api/v1/auth/login').flush({
+        accessToken: token,
+        tokenType: 'Bearer',
+        expiresIn: 3600,
+        user: {
+          id: '11111111-1111-1111-1111-111111111111',
+          tenantId: '22222222-2222-2222-2222-222222222222',
+          email: `${role.toLowerCase()}@tenant.tn`,
+          role,
+          isActive: true,
+          createdAt: '2026-12-09T00:00:00Z',
+        },
+      });
+
+      expect(service.currentUser()?.role).toBe(role);
+    }
+  });
 });

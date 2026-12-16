@@ -29,6 +29,46 @@ export const routes: Routes = [
           ),
       },
       {
+        path: 'invoices/new',
+        canActivate: [roleGuard(['Admin', 'Accountant'])],
+        loadComponent: () =>
+          import('./features/invoices/invoice-form.component').then(
+            (m) => m.InvoiceFormComponent,
+          ),
+      },
+      {
+        path: 'invoices/:id/edit',
+        canActivate: [roleGuard(['Admin', 'Accountant'])],
+        loadComponent: () =>
+          import('./features/invoices/invoice-form.component').then(
+            (m) => m.InvoiceFormComponent,
+          ),
+      },
+      {
+        path: 'invoices/:id',
+        canActivate: [roleGuard(['Admin', 'Accountant', 'Auditor'])],
+        loadComponent: () =>
+          import('./features/invoices/invoice-detail.component').then(
+            (m) => m.InvoiceDetailComponent,
+          ),
+      },
+      {
+        path: 'audit',
+        canActivate: [roleGuard(['Admin', 'Auditor'])],
+        loadComponent: () =>
+          import('./features/audit/audit-log.component').then(
+            (m) => m.AuditLogComponent,
+          ),
+      },
+      {
+        path: 'tenant-profile',
+        canActivate: [roleGuard(['Admin', 'Accountant', 'Auditor'])],
+        loadComponent: () =>
+          import('./features/tenant/tenant-profile.component').then(
+            (m) => m.TenantProfileComponent,
+          ),
+      },
+      {
         path: 'forbidden',
         loadComponent: () =>
           import('./features/forbidden/forbidden.component').then(
@@ -39,6 +79,9 @@ export const routes: Routes = [
   },
   {
     path: '**',
-    redirectTo: 'invoices',
+    loadComponent: () =>
+      import('./features/not-found/not-found.component').then(
+        (m) => m.NotFoundComponent,
+      ),
   },
 ];

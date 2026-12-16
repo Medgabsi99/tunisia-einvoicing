@@ -35,7 +35,7 @@ ASP.NET Core (.NET 10) Modular Monolith prototype targeting Tunisian e-invoicing
    docker compose -f docker/docker-compose.yml up --build
    ```
 
-The API service will start on `http://localhost:8080`.
+The API service will start on `http://localhost:8080` (bound strictly to loopback `127.0.0.1:8080:8080` in Docker Compose).
 - Liveness check: `http://localhost:8080/health/live`
 - Readiness check: `http://localhost:8080/health/ready`
 - Root status: `http://localhost:8080/`
@@ -407,23 +407,34 @@ Phase 8 Part B hardens `audit.audit_logs` (append-only via `trg_audit_logs_appen
   - `GET /api/v1/audit/verify` (`audit:read`; `Admin` and `Auditor` allowed; `Cache-Control: no-store`) independently recomputes every entry's canonical `audit-v1` SHA-256 digest (`sequence_number`, `previous_hash`, `entry_hash`, chained per tenant via `audit.audit_chain_heads`) in C# to detect missing entries, ordering anomalies, or SQL row modifications.
 - **Limitation (`OPEN question 30`):** Internal SHA-256 hash chaining detects row tampering when triggers are bypassed on individual entries, **not** a full-history chain rewrite by a compromised PostgreSQL superuser/table owner (non-owner runtime DB roles belong to Phase 11 hardening, and external WORM/KMS anchoring remains deferred).
 
-## Web UI (Phase 9 Part A – Angular)
+## Web UI (Phase 9 Parts A & B – Angular + Unprivileged Nginx + Playwright)
 
-Phase 9 Part A adds the standalone **Angular `22.3.x`** + **Vitest** operator Web UI foundation under `src/Web/tunisia-einvoicing-web` (excluded from `TunisiaEInvoicing.sln` and `docker/Dockerfile` so the .NET solution and container image remain untouched; documented in [ADR 0011](docs/adr/0011-web-ui-angular.md)):
+Phase 9 delivers the standalone **Angular `22.3.x`** + **Vitest** operator Web UI under `src/Web/tunisia-einvoicing-web` and isolated **Playwright** E2E suite under `src/Web/tunisia-einvoicing-e2e` (both excluded from `TunisiaEInvoicing.sln`; the existing .NET API `docker/Dockerfile` remains untouched, per [ADR 0011](docs/adr/0011-web-ui-angular.md) and [ADR 0012](docs/adr/0012-web-ui-write-flows-hosting-e2e.md)):
 
-- **Runtime & Toolchain:** Targets **Angular `22.3.x`** (`@angular/cli 22.3.1`, TypeScript `~6.0.x`, standalone components, signals, `@if`/`@for`, strict TypeScript + `strictTemplates`) on **Node.js `26.x` Active LTS** (`@angular/cli` engine requirement: `^22.22.3 || ^24.15.0 || >=26.0.0`).
-- **Part A Capabilities (Read-Only):** Login (`POST /api/v1/auth/login`), persistent header banner `"MOCK TTN environment – not the real El Fatoora / TTN"`, FR/EN runtime language toggle (Arabic/RTL out of scope per `OPEN question 28`), authenticated/role route guards, RFC 9110 `ProblemDetails` FR/EN error mapping via stable `code` fields, and read-only server-side paged Invoice List (`GET /api/v1/invoices`, `pageSize <= 100`, all 6 `InvoiceStatus` badges, TND 3-decimal totals).
-- **API Type Generation:** Zero-dependency generator ([scripts/generate-api-types.mjs](src/Web/tunisia-einvoicing-web/scripts/generate-api-types.mjs)) produces `src/app/api/openapi.generated.ts` from `openapi/v1.json`, checked by `npm run api:types:check`.
+- **Runtime & Toolchain:** Targets **Angular `22.3.x`** (`@angular/cli 22.3.1`, TypeScript `~6.0.x`, standalone components, signals, `OnPush`, `@if`/`@for`, strict TypeScript + `strictTemplates`) on **Node.js `26.x` Active LTS** (`@angular/cli` engine requirement: `^22.22.3 || ^24.15.0 || >=26.0.0`).
+- **Part A & B Capabilities:**
+  - **Authentication & Guards:** `POST /api/v1/auth/login` (with string-serialized `UserDto.role`), in-memory JWT storage (`authInterceptor` Bearer only on same-origin non-login `/api/*` calls), `?returnUrl=` preservation on `401`, `roleGuard`, and dedicated `403 Forbidden` & `404 Not Found` pages.
+  - **Permanent Mock Notice & FR/EN i18n:** Every screen (including login & `404`) displays `"MOCK TTN environment – not the real El Fatoora / TTN"`; runtime `FR`/`EN` switch formats `TND` values strictly to `3` decimal places (Arabic RTL out of scope per `OPEN question 28`).
+  - **Invoice Lifecycle:** Server-paged `/invoices`, full `/invoices/:id` detail (lines, VAT breakdown, timestamps, hashes, `registrationReference`), `/invoices/new` (`Idempotency-Key`) and `/invoices/:id/edit` (`If-Match` / `ETag` with `412` conflict reload, `1..500` line limits, blank-safe price/quantity validators allowing explicit `0` price, `NNNNNNN/K/V/C/EEE` Matricule Fiscal hints), confirmation dialogs before irreversible `issue`/`sign`/`submit`, automatic exponential-backoff `/submission` polling (`5`-minute cap with localized manual-refresh prompt, `'Succeeded'`/`'Rejected'`/`'DeadLettered'` stop, and destroy cancellation), and `HttpClient` blob downloads (`PDF` with MOCK QR, `Signed XML`, `MOCK Receipt` showing `X-Mock-Ttn-*` headers and `30s`-deferred `URL.revokeObjectURL` cleanup).
+  - **Audit & Tenant Supplier Profile:** `/audit` (`Admin` & `Auditor` only; `Accountant` gets `/forbidden`) with entity filters and `"Verify chain"` (`GET /api/v1/audit/verify`), plus `/tenant-profile` (read for all `invoice:read` roles, `Admin`-only editing with `If-Match` and `tenant.matricule_locked` handling).
+- **API Type & Error-Code Sync:** Zero-dependency generator ([scripts/generate-api-types.mjs](src/Web/tunisia-einvoicing-web/scripts/generate-api-types.mjs)) generates `src/app/api/openapi.generated.ts` from `openapi/v1.json` (verified by `npm run api:types:check` + `npm run test:codegen`), while `WebProblemCodesSyncTests` and `api-error-mapper.spec.ts` enforce bidirectional sync against [openapi/problem-codes.json](src/Web/tunisia-einvoicing-web/openapi/problem-codes.json).
 
-### Running Locally (API via Docker Compose + Dev Proxy)
+### Running Locally
 
-1. Start the .NET API, PostgreSQL, and Mock TTN services with migrations and dev user seeding enabled (`APPLY_MIGRATIONS=true`, `SEED_DEV_USERS=true` in `docker/.env`):
+#### Option A: Full Docker Compose Stack (Nginx + API + Mock TTN + PostgreSQL)
+
+1. Configure `docker/.env` from `.env.example` with `APPLY_MIGRATIONS=true`, `SEED_DEV_USERS=true`, `DEV_SEED_PASSWORD`, `POSTGRES_PASSWORD`, and `MOCK_TTN_API_KEY`.
+2. Build and start all services (`db`, `mock-ttn`, `api`, `web`):
 
 ```powershell
 docker compose -f docker/docker-compose.yml up --build -d
 ```
 
-2. From `src/Web/tunisia-einvoicing-web` (using Node `>=22.22.3` / `^24.15.0` / `>=26.0.0`, or inside `node:26-bookworm-slim`):
+Open **`http://127.0.0.1:4200`** (bound strictly to loopback `127.0.0.1:4200:8080`; `api` is likewise bound strictly to `127.0.0.1:8080:8080` so hosts on the LAN cannot reach the published API port and spoof `X-Forwarded-For` within the Compose trust ranges). The non-root `nginxinc/nginx-unprivileged` container (`web`) serves compiled static assets with strict CSP/security headers, emits `Cache-Control: no-store` on `/`, and proxies `/api/*` same-origin to `api:8080` while overwriting `X-Forwarded-For` with `$remote_addr`. Note: Compose pre-configures RFC 1918 proxy ranges in `ForwardedHeaders__KnownNetworks__0..2` strictly for local Docker networking (a real deployment must set its actual reverse-proxy CIDRs), and if `api` is recreated alone you must run `docker compose -f docker/docker-compose.yml restart web` so nginx refreshes upstream DNS.
+
+#### Option B: Local Angular Dev Server (`ng serve` + Proxy)
+
+From `src/Web/tunisia-einvoicing-web` (using Node `>=22.22.3` / `^24.15.0` / `>=26.0.0`, or `node:26-bookworm-slim`):
 
 ```powershell
 cd src/Web/tunisia-einvoicing-web
@@ -431,10 +442,35 @@ npm ci
 npm start
 ```
 
-Open `http://localhost:4200`. `proxy.conf.json` forwards `/api/*` same-origin to `http://localhost:8080` so no CORS configuration is added to `TunisiaEInvoicing.Api`.
+### Running Playwright E2E Tests Against Compose
+
+<!-- E2E workflow status badge placeholder (replace <owner>/<repo> with your GitHub repository): -->
+<!-- [![Web E2E Pipeline](https://github.com/<owner>/<repo>/actions/workflows/e2e.yml/badge.svg)](https://github.com/<owner>/<repo>/actions/workflows/e2e.yml) -->
+
+From `src/Web/tunisia-einvoicing-e2e` (against `http://127.0.0.1:4200` with `DEV_SEED_PASSWORD` matching `docker/.env`):
+
+```powershell
+cd src/Web/tunisia-einvoicing-e2e
+npm ci
+npx playwright install chromium   # or pass $env:PLAYWRIGHT_CHANNEL = "chrome" on hosts with Chrome installed
+$env:E2E_BASE_URL = "http://127.0.0.1:4200"
+$env:E2E_SEED_PASSWORD = "<DEV_SEED_PASSWORD from docker/.env>"
+npm run e2e
+```
+
+In CI, [`.github/workflows/e2e.yml`](.github/workflows/e2e.yml) runs this Playwright suite against the full Compose stack on `push` to `main` and `workflow_dispatch` (`timeout-minutes: 15`, kept out of per-PR `ci.yml` checks per `OPEN question 35`).
+
+### Web UI Screenshot Placeholders
+
+Capture and commit UI screenshots under `docs/screenshots/` after visual verification against Compose:
+
+- `![Login screen with permanent MOCK TTN banner and FR/EN toggle](docs/screenshots/web-01-login-mock-banner.png)` *(Placeholder — login form & MOCK banner)*
+- `![Invoice register with 6 status badges and Admin Create Draft action](docs/screenshots/web-02-invoice-list.png)` *(Placeholder — paged invoice list)*
+- `![Invoice detail lifecycle actions, submission polling card, and MOCK download headers](docs/screenshots/web-03-invoice-detail-registered.png)` *(Placeholder — registered invoice detail & downloads)*
+- `![Immutable Audit trail and verified SHA-256 chain card](docs/screenshots/web-04-audit-verify-chain.png)` *(Placeholder — audit log & chain verification)*
 
 ### Interview Talking Points (Web UI Decisions)
 
 - **Why keep JWTs strictly in memory?** Because the backend exposes only `POST /api/v1/auth/login` with short-lived access JWTs (`<= 60m`) and no HttpOnly refresh-token cookie, keeping the token in an Angular signal avoids trivial `localStorage`/`sessionStorage` scraping — while explicitly trading off reload persistence (`F5` requires re-login until refresh cookies are added) and recognizing that in-memory tokens do not excuse XSS hygiene (`CSP`, zero `innerHTML`/`bypassSecurityTrust*`, same-origin-only `Authorization` attachment).
-- **Why same-origin dev proxy over CORS?** Running `ng serve` with `proxy.conf.json` locally and a static reverse proxy on the same origin in Docker prevents opening permissive CORS headers on a fiscal/invoicing API.
-- **Why inspect the real OpenAPI document and `npm audit` tooling?** Live schema inspection caught that `UserDto.role` serializes as integers (`1/2/3`) while JWT claims emit role strings (`Admin`/`Accountant`/`Auditor`), and `npm audit` flagged high/critical CVEs in `@hey-api/openapi-ts` while `openapi-typescript` hit a TypeScript 6 peer mismatch — leading to a zero-CVE ESM OpenAPI generator with a CI drift check and turning off `inlineCritical` in `angular.json` to eliminate critical-CSS inline scripts under CSP.
+- **Why same-origin reverse proxy over CORS?** Running `ng serve` with `proxy.conf.json` locally and unprivileged `nginx` on port `4200` in Compose prevents opening permissive CORS headers on a fiscal/invoicing API while preserving `ETag`, `Content-Disposition`, and `X-Mock-Ttn-*` headers cleanly.
+- **Why inspect the live OpenAPI document, `npm audit`, and response blobs?** Live schema verification caught the `LoginResponse.user.role` type difference cleanly (fixed via property-scoped `JsonStringEnumConverter<UserRole>` in Step 0 while retaining defensive fallback), `npm audit` drove a zero-dependency OpenAPI TypeScript generator (`test:codegen` + `api:types:check`), and unwrapping `Blob`-encoded ProblemDetails failures (`mapErrorAsync`) keeps download error feedback accurate without weakening security headers.

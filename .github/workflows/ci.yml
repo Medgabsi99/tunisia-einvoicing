@@ -93,7 +93,7 @@ jobs:
 
           healthy=0
           for i in $(seq 1 30); do
-            if [ "$(curl -s http://localhost:8080/health/ready)" = "Healthy" ]; then
+            if [ "$(curl -s http://127.0.0.1:8080/health/ready)" = "Healthy" ]; then
               healthy=1; echo "Ready after ${i} attempts"; break
             fi
             sleep 2
@@ -103,27 +103,27 @@ jobs:
             "SELECT to_regclass('invoicing.invoices') IS NOT NULL AND to_regclass('invoicing.tenant_profiles') IS NOT NULL AND to_regclass('invoicing.idempotency_keys') IS NOT NULL AND to_regclass('taxation.vat_rates') IS NOT NULL AND to_regclass('audit.audit_logs') IS NOT NULL AND to_regclass('identity.users') IS NOT NULL")
           echo "Migrated tables present: ${tables}"
 
-          unauth_code=$(curl -s -o /dev/null -w "%{http_code}" http://localhost:8080/api/v1/auth/me)
+          unauth_code=$(curl -s -o /dev/null -w "%{http_code}" http://127.0.0.1:8080/api/v1/auth/me)
           echo "Unauthenticated /api/v1/auth/me HTTP status: ${unauth_code}"
 
-          token=$(curl -sf -X POST http://localhost:8080/api/v1/auth/login \
+          token=$(curl -sf -X POST http://127.0.0.1:8080/api/v1/auth/login \
             -H "Content-Type: application/json" \
             -d "{\"email\":\"admin@tunisia-einvoicing.local\",\"password\":\"${CI_DEV_SEED_PASSWORD}\"}" \
             | python3 -c "import sys, json; print(json.load(sys.stdin)['accessToken'])") || token=""
 
           auth_me_code=$(curl -s -o /dev/null -w "%{http_code}" \
             -H "Authorization: Bearer ${token}" \
-            http://localhost:8080/api/v1/auth/me)
+            http://127.0.0.1:8080/api/v1/auth/me)
           echo "Authenticated /api/v1/auth/me HTTP status: ${auth_me_code}"
 
           perm_code=$(curl -s -o /dev/null -w "%{http_code}" \
             -H "Authorization: Bearer ${token}" \
-            http://localhost:8080/api/v1/verification/permissions/user-manage)
+            http://127.0.0.1:8080/api/v1/verification/permissions/user-manage)
           echo "Authenticated /api/v1/verification/permissions/user-manage HTTP status: ${perm_code}"
 
           profile_code=$(curl -s -o /dev/null -w "%{http_code}" \
             -H "Authorization: Bearer ${token}" \
-            http://localhost:8080/api/v1/tenant/profile)
+            http://127.0.0.1:8080/api/v1/tenant/profile)
           echo "Admin GET /api/v1/tenant/profile HTTP status: ${profile_code}"
 
           today_iso=$(date -u +%F)
@@ -132,7 +132,7 @@ jobs:
 
           create_body=$(mktemp)
           create_code=$(curl -s -o "${create_body}" -w "%{http_code}" \
-            -X POST http://localhost:8080/api/v1/invoices \
+            -X POST http://127.0.0.1:8080/api/v1/invoices \
             -H "Authorization: Bearer ${token}" \
             -H "Content-Type: application/json" \
             -H "Idempotency-Key: ${idemp_key}" \
@@ -144,7 +144,7 @@ jobs:
           replay_headers=$(mktemp)
           replay_body=$(mktemp)
           replay_code=$(curl -s -D "${replay_headers}" -o "${replay_body}" -w "%{http_code}" \
-            -X POST http://localhost:8080/api/v1/invoices \
+            -X POST http://127.0.0.1:8080/api/v1/invoices \
             -H "Authorization: Bearer ${token}" \
             -H "Content-Type: application/json" \
             -H "Idempotency-Key: ${idemp_key}" \
@@ -156,7 +156,7 @@ jobs:
 
           issue_body=$(mktemp)
           issue_code=$(curl -s -o "${issue_body}" -w "%{http_code}" \
-            -X POST "http://localhost:8080/api/v1/invoices/${draft_id}/issue" \
+            -X POST "http://127.0.0.1:8080/api/v1/invoices/${draft_id}/issue" \
             -H "Authorization: Bearer ${token}")
           issued_number=$(python3 -c "import sys, json; print(json.load(open(sys.argv[1])).get('number',''))" "${issue_body}") || issued_number=""
           rm -f "${issue_body}"
@@ -165,14 +165,14 @@ jobs:
           get_body=$(mktemp)
           get_code=$(curl -s -o "${get_body}" -w "%{http_code}" \
             -H "Authorization: Bearer ${token}" \
-            "http://localhost:8080/api/v1/invoices/${draft_id}")
+            "http://127.0.0.1:8080/api/v1/invoices/${draft_id}")
           get_status=$(python3 -c "import sys, json; print(json.load(open(sys.argv[1])).get('status',''))" "${get_body}") || get_status=""
           rm -f "${get_body}"
           echo "Admin GET /api/v1/invoices/{id} HTTP status: ${get_code} (status=${get_status})"
 
           sign_body=$(mktemp)
           sign_code=$(curl -s -o "${sign_body}" -w "%{http_code}" \
-            -X POST "http://localhost:8080/api/v1/invoices/${draft_id}/sign" \
+            -X POST "http://127.0.0.1:8080/api/v1/invoices/${draft_id}/sign" \
             -H "Authorization: Bearer ${token}")
           sign_status=$(python3 -c "import sys, json; print(json.load(open(sys.argv[1])).get('status',''))" "${sign_body}") || sign_status=""
           rm -f "${sign_body}"
@@ -182,74 +182,74 @@ jobs:
           doc_body=$(mktemp)
           doc_code=$(curl -s -D "${doc_headers}" -o "${doc_body}" -w "%{http_code}" \
             -H "Authorization: Bearer ${token}" \
-            "http://localhost:8080/api/v1/invoices/${draft_id}/signed-document")
+            "http://127.0.0.1:8080/api/v1/invoices/${draft_id}/signed-document")
           doc_ok=$(python3 -c "import sys; lines=[l.lower() for l in open(sys.argv[1],'r',errors='replace').read().splitlines()]; ct=any(l.startswith('content-type:') and 'application/xml' in l for l in lines); prof=any(l.startswith('x-document-profile:') and len(l.split(':',1)[1].strip())>0 for l in lines); b=open(sys.argv[2],'r',errors='replace').read(); print('1' if (ct and prof and b.startswith('<?xml') and 'PlaceholderTeifInvoice' in b and 'Signature' in b) else '0')" "${doc_headers}" "${doc_body}") || doc_ok="0"
           rm -f "${doc_headers}" "${doc_body}"
           echo "Admin GET /api/v1/invoices/{id}/signed-document HTTP status: ${doc_code} (doc_ok=${doc_ok})"
 
           resign_code=$(curl -s -o /dev/null -w "%{http_code}" \
-            -X POST "http://localhost:8080/api/v1/invoices/${draft_id}/sign" \
+            -X POST "http://127.0.0.1:8080/api/v1/invoices/${draft_id}/sign" \
             -H "Authorization: Bearer ${token}")
           echo "Admin second POST /api/v1/invoices/{id}/sign HTTP status: ${resign_code}"
 
           audit_body=$(mktemp)
           audit_code=$(curl -s -o "${audit_body}" -w "%{http_code}" \
             -H "Authorization: Bearer ${token}" \
-            "http://localhost:8080/api/v1/audit?entityType=Invoice&entityId=${draft_id}")
+            "http://127.0.0.1:8080/api/v1/audit?entityType=Invoice&entityId=${draft_id}")
           audit_ok=$(python3 -c "import sys, json; d=json.load(open(sys.argv[1])); a={i.get('action') for i in d.get('items',[])}; print('1' if 'DraftCreated' in a and 'Issued' in a and 'InvoiceSigned' in a else '0')" "${audit_body}") || audit_ok="0"
           rm -f "${audit_body}"
           echo "Admin GET /api/v1/audit HTTP status: ${audit_code} (audit_ok=${audit_ok})"
 
-          auditor_token=$(curl -sf -X POST http://localhost:8080/api/v1/auth/login \
+          auditor_token=$(curl -sf -X POST http://127.0.0.1:8080/api/v1/auth/login \
             -H "Content-Type: application/json" \
             -d "{\"email\":\"auditor@tunisia-einvoicing.local\",\"password\":\"${CI_DEV_SEED_PASSWORD}\"}" \
             | python3 -c "import sys, json; print(json.load(sys.stdin)['accessToken'])") || auditor_token=""
 
           auditor_get_code=$(curl -s -o /dev/null -w "%{http_code}" \
             -H "Authorization: Bearer ${auditor_token}" \
-            http://localhost:8080/api/v1/invoices)
+            http://127.0.0.1:8080/api/v1/invoices)
           auditor_doc_code=$(curl -s -o /dev/null -w "%{http_code}" \
             -H "Authorization: Bearer ${auditor_token}" \
-            "http://localhost:8080/api/v1/invoices/${draft_id}/signed-document")
+            "http://127.0.0.1:8080/api/v1/invoices/${draft_id}/signed-document")
           auditor_post_code=$(curl -s -o /dev/null -w "%{http_code}" \
-            -X POST http://localhost:8080/api/v1/invoices \
+            -X POST http://127.0.0.1:8080/api/v1/invoices \
             -H "Authorization: Bearer ${auditor_token}" \
             -H "Content-Type: application/json" \
             -d "${draft_payload}")
           auditor_sign_code=$(curl -s -o /dev/null -w "%{http_code}" \
-            -X POST "http://localhost:8080/api/v1/invoices/${draft_id}/sign" \
+            -X POST "http://127.0.0.1:8080/api/v1/invoices/${draft_id}/sign" \
             -H "Authorization: Bearer ${auditor_token}")
           unauth_post_code=$(curl -s -o /dev/null -w "%{http_code}" \
-            -X POST http://localhost:8080/api/v1/invoices \
+            -X POST http://127.0.0.1:8080/api/v1/invoices \
             -H "Content-Type: application/json" \
             -d "${draft_payload}")
           unauth_doc_code=$(curl -s -o /dev/null -w "%{http_code}" \
-            "http://localhost:8080/api/v1/invoices/${draft_id}/signed-document")
+            "http://127.0.0.1:8080/api/v1/invoices/${draft_id}/signed-document")
           echo "Auditor GET=${auditor_get_code} DOC=${auditor_doc_code} POST=${auditor_post_code} SIGN=${auditor_sign_code}; Unauth POST=${unauth_post_code} DOC=${unauth_doc_code}"
 
           # Phase 7 Part B: Submission queue, worker poll, receipt, double-submit, audit & RBAC (normal scenario)
-          auditor_submit_code=$(curl -s -o /dev/null -w "%{http_code}" -X POST "http://localhost:8080/api/v1/invoices/${draft_id}/submit" -H "Authorization: Bearer ${auditor_token}")
-          unauth_submit_code=$(curl -s -o /dev/null -w "%{http_code}" -X POST "http://localhost:8080/api/v1/invoices/${draft_id}/submit")
-          unauth_sub_status_code=$(curl -s -o /dev/null -w "%{http_code}" "http://localhost:8080/api/v1/invoices/${draft_id}/submission")
-          unauth_receipt_code=$(curl -s -o /dev/null -w "%{http_code}" "http://localhost:8080/api/v1/invoices/${draft_id}/registration-receipt")
+          auditor_submit_code=$(curl -s -o /dev/null -w "%{http_code}" -X POST "http://127.0.0.1:8080/api/v1/invoices/${draft_id}/submit" -H "Authorization: Bearer ${auditor_token}")
+          unauth_submit_code=$(curl -s -o /dev/null -w "%{http_code}" -X POST "http://127.0.0.1:8080/api/v1/invoices/${draft_id}/submit")
+          unauth_sub_status_code=$(curl -s -o /dev/null -w "%{http_code}" "http://127.0.0.1:8080/api/v1/invoices/${draft_id}/submission")
+          unauth_receipt_code=$(curl -s -o /dev/null -w "%{http_code}" "http://127.0.0.1:8080/api/v1/invoices/${draft_id}/registration-receipt")
 
           submit_headers=$(mktemp)
           submit_body=$(mktemp)
           submit_code=$(curl -s -D "${submit_headers}" -o "${submit_body}" -w "%{http_code}" \
-            -X POST "http://localhost:8080/api/v1/invoices/${draft_id}/submit" \
+            -X POST "http://127.0.0.1:8080/api/v1/invoices/${draft_id}/submit" \
             -H "Authorization: Bearer ${token}")
           submit_ok=$(python3 -c "import sys, json; hdrs=[l.strip() for l in open(sys.argv[1],'r',errors='replace').read().splitlines()]; loc=next((l.split(':',1)[1].strip() for l in hdrs if l.lower().startswith('location:')), ''); d=json.load(open(sys.argv[2])); print('1' if (loc == f'/api/v1/invoices/{sys.argv[3]}/submission' and d.get('status') == 'Submitted' and d.get('submissionState') == 'Pending' and d.get('submissionId')) else '0')" "${submit_headers}" "${submit_body}" "${draft_id}") || submit_ok="0"
           rm -f "${submit_headers}" "${submit_body}"
           echo "Admin POST /api/v1/invoices/{id}/submit HTTP status: ${submit_code} (ok=${submit_ok})"
 
-          double_submit_code=$(curl -s -o /dev/null -w "%{http_code}" -X POST "http://localhost:8080/api/v1/invoices/${draft_id}/submit" -H "Authorization: Bearer ${token}")
+          double_submit_code=$(curl -s -o /dev/null -w "%{http_code}" -X POST "http://127.0.0.1:8080/api/v1/invoices/${draft_id}/submit" -H "Authorization: Bearer ${token}")
           echo "Second POST /api/v1/invoices/{id}/submit HTTP status: ${double_submit_code}"
 
           poll_ok="0"
           polled_reg_ref=""
           for p in $(seq 1 60); do
             poll_body=$(mktemp)
-            poll_http=$(curl -s -o "${poll_body}" -w "%{http_code}" -H "Authorization: Bearer ${token}" "http://localhost:8080/api/v1/invoices/${draft_id}/submission")
+            poll_http=$(curl -s -o "${poll_body}" -w "%{http_code}" -H "Authorization: Bearer ${token}" "http://127.0.0.1:8080/api/v1/invoices/${draft_id}/submission")
             if [ "${poll_http}" = "200" ]; then
               poll_res=$(python3 -c "import sys, json, re; d=json.load(open(sys.argv[1])); st=d.get('state',''); ref=d.get('registrationReference') or ''; nxt=d.get('nextAttemptAt'); print('OK:' + ref if st == 'Succeeded' and re.match(r'^MOCK-[0-9A-F]{16}$', ref) and nxt is None else 'FAIL' if st in ('Rejected','DeadLettered') else 'WAIT')" "${poll_body}") || poll_res="WAIT"
               rm -f "${poll_body}"
@@ -269,50 +269,77 @@ jobs:
           done
 
           reg_inv_body=$(mktemp)
-          reg_inv_code=$(curl -s -o "${reg_inv_body}" -w "%{http_code}" -H "Authorization: Bearer ${token}" "http://localhost:8080/api/v1/invoices/${draft_id}")
+          reg_inv_code=$(curl -s -o "${reg_inv_body}" -w "%{http_code}" -H "Authorization: Bearer ${token}" "http://127.0.0.1:8080/api/v1/invoices/${draft_id}")
           reg_inv_ok=$(python3 -c "import sys, json; d=json.load(open(sys.argv[1])); print('1' if d.get('status')=='Registered' and d.get('registrationReference')==sys.argv[2] and 'receipt' not in d and 'ttnReceipt' not in d else '0')" "${reg_inv_body}" "${polled_reg_ref}") || reg_inv_ok="0"
           rm -f "${reg_inv_body}"
           echo "Registered GET /api/v1/invoices/{id} HTTP status: ${reg_inv_code} (ok=${reg_inv_ok})"
 
           rec_headers=$(mktemp)
           rec_body=$(mktemp)
-          rec_code=$(curl -s -D "${rec_headers}" -o "${rec_body}" -w "%{http_code}" -H "Authorization: Bearer ${token}" "http://localhost:8080/api/v1/invoices/${draft_id}/registration-receipt")
+          rec_code=$(curl -s -D "${rec_headers}" -o "${rec_body}" -w "%{http_code}" -H "Authorization: Bearer ${token}" "http://127.0.0.1:8080/api/v1/invoices/${draft_id}/registration-receipt")
           rec_ok=$(python3 -c "import sys, json; lines=[l.lower() for l in open(sys.argv[1],'r',errors='replace').read().splitlines()]; prof=any(l.startswith('x-mock-ttn-profile:') and 'mock-v0' in l for l in lines); note=any(l.startswith('x-mock-ttn-notice:') and 'mock receipt, not a ttn countersignature' in l for l in lines); d=json.load(open(sys.argv[2])); print('1' if (prof and note and d.get('registrationReference')==sys.argv[3] and d.get('receipt')) else '0')" "${rec_headers}" "${rec_body}" "${polled_reg_ref}") || rec_ok="0"
           rm -f "${rec_headers}" "${rec_body}"
           echo "Admin GET /registration-receipt HTTP status: ${rec_code} (ok=${rec_ok})"
 
-          auditor_sub_get_code=$(curl -s -o /dev/null -w "%{http_code}" -H "Authorization: Bearer ${auditor_token}" "http://localhost:8080/api/v1/invoices/${draft_id}/submission")
-          auditor_rec_get_code=$(curl -s -o /dev/null -w "%{http_code}" -H "Authorization: Bearer ${auditor_token}" "http://localhost:8080/api/v1/invoices/${draft_id}/registration-receipt")
+          auditor_sub_get_code=$(curl -s -o /dev/null -w "%{http_code}" -H "Authorization: Bearer ${auditor_token}" "http://127.0.0.1:8080/api/v1/invoices/${draft_id}/submission")
+          auditor_rec_get_code=$(curl -s -o /dev/null -w "%{http_code}" -H "Authorization: Bearer ${auditor_token}" "http://127.0.0.1:8080/api/v1/invoices/${draft_id}/registration-receipt")
 
           sub_audit_body=$(mktemp)
-          sub_audit_code=$(curl -s -o "${sub_audit_body}" -w "%{http_code}" -H "Authorization: Bearer ${token}" "http://localhost:8080/api/v1/audit?entityType=Invoice&entityId=${draft_id}")
+          sub_audit_code=$(curl -s -o "${sub_audit_body}" -w "%{http_code}" -H "Authorization: Bearer ${token}" "http://127.0.0.1:8080/api/v1/audit?entityType=Invoice&entityId=${draft_id}")
           sub_audit_ok=$(python3 -c "import sys, json; d=json.load(open(sys.argv[1])); a={i.get('action') for i in d.get('items',[])}; print('1' if 'InvoiceSubmissionQueued' in a and 'InvoiceRegistered' in a else '0')" "${sub_audit_body}") || sub_audit_ok="0"
           rm -f "${sub_audit_body}"
           echo "Submission audit HTTP status: ${sub_audit_code} (ok=${sub_audit_ok}); Auditor SUB=${auditor_sub_get_code} REC=${auditor_rec_get_code}"
 
           # Phase 8 Part A: On-demand PDF + MOCK QR verification for Registered invoice
-          unauth_pdf_code=$(curl -s -o /dev/null -w "%{http_code}" "http://localhost:8080/api/v1/invoices/${draft_id}/pdf")
+          unauth_pdf_code=$(curl -s -o /dev/null -w "%{http_code}" "http://127.0.0.1:8080/api/v1/invoices/${draft_id}/pdf")
           pdf_headers=$(mktemp)
           pdf_body=$(mktemp)
-          pdf_code=$(curl -s -D "${pdf_headers}" -o "${pdf_body}" -w "%{http_code}" -H "Authorization: Bearer ${token}" "http://localhost:8080/api/v1/invoices/${draft_id}/pdf")
+          pdf_code=$(curl -s -D "${pdf_headers}" -o "${pdf_body}" -w "%{http_code}" -H "Authorization: Bearer ${token}" "http://127.0.0.1:8080/api/v1/invoices/${draft_id}/pdf")
           pdf_ok=$(python3 -c "import sys; hdrs=[l.lower() for l in open(sys.argv[1],'r',errors='replace').read().splitlines()]; ct=any(l.startswith('content-type:') and 'application/pdf' in l for l in hdrs); data=open(sys.argv[2],'rb').read(); print('1' if (ct and len(data) > 0 and data.startswith(b'%PDF-')) else '0')" "${pdf_headers}" "${pdf_body}") || pdf_ok="0"
           rm -f "${pdf_headers}" "${pdf_body}"
-          auditor_pdf_code=$(curl -s -o /dev/null -w "%{http_code}" -H "Authorization: Bearer ${auditor_token}" "http://localhost:8080/api/v1/invoices/${draft_id}/pdf")
+          auditor_pdf_code=$(curl -s -o /dev/null -w "%{http_code}" -H "Authorization: Bearer ${auditor_token}" "http://127.0.0.1:8080/api/v1/invoices/${draft_id}/pdf")
           echo "Admin GET /api/v1/invoices/{id}/pdf HTTP status: ${pdf_code} (ok=${pdf_ok}); Auditor=${auditor_pdf_code}; Unauth=${unauth_pdf_code}"
 
           # Phase 8 Part B: Audit hash-chain verification endpoint
-          unauth_verify_code=$(curl -s -o /dev/null -w "%{http_code}" "http://localhost:8080/api/v1/audit/verify")
+          unauth_verify_code=$(curl -s -o /dev/null -w "%{http_code}" "http://127.0.0.1:8080/api/v1/audit/verify")
           verify_body=$(mktemp)
-          verify_code=$(curl -s -o "${verify_body}" -w "%{http_code}" -H "Authorization: Bearer ${token}" "http://localhost:8080/api/v1/audit/verify")
+          verify_code=$(curl -s -o "${verify_body}" -w "%{http_code}" -H "Authorization: Bearer ${token}" "http://127.0.0.1:8080/api/v1/audit/verify")
           verify_ok=$(python3 -c "import sys, json; d=json.load(open(sys.argv[1])); print('1' if d.get('isValid') is True and int(d.get('entryCount',0)) >= 5 and d.get('headHash') else '0')" "${verify_body}") || verify_ok="0"
           rm -f "${verify_body}"
           auditor_verify_body=$(mktemp)
-          auditor_verify_code=$(curl -s -o "${auditor_verify_body}" -w "%{http_code}" -H "Authorization: Bearer ${auditor_token}" "http://localhost:8080/api/v1/audit/verify")
+          auditor_verify_code=$(curl -s -o "${auditor_verify_body}" -w "%{http_code}" -H "Authorization: Bearer ${auditor_token}" "http://127.0.0.1:8080/api/v1/audit/verify")
           auditor_verify_ok=$(python3 -c "import sys, json; d=json.load(open(sys.argv[1])); print('1' if d.get('isValid') is True else '0')" "${auditor_verify_body}") || auditor_verify_ok="0"
           rm -f "${auditor_verify_body}"
           echo "Audit chain verify HTTP status: ${verify_code} (ok=${verify_ok}); Auditor=${auditor_verify_code} (ok=${auditor_verify_ok}); Unauth=${unauth_verify_code}"
 
-          docker compose -f docker/docker-compose.yml logs --tail 50 api mock-ttn
+          # Phase 9 Part B: Verify web container serves / (no-store + CSP/security headers), hashed static asset headers, and proxies /api/v1/auth/me -> 401
+          web_ready="0"
+          for w in $(seq 1 20); do
+            if [ "$(curl -s -o /dev/null -w "%{http_code}" http://127.0.0.1:4200/healthz)" = "200" ]; then
+              web_ready="1"
+              break
+            fi
+            sleep 1
+          done
+
+          web_headers=$(mktemp)
+          web_body=$(mktemp)
+          web_code=$(curl -s -D "${web_headers}" -o "${web_body}" -w "%{http_code}" "http://127.0.0.1:4200/")
+          web_ok=$(python3 -c "import sys, re; hdrs=open(sys.argv[1],'r',errors='replace').read().lower(); body=open(sys.argv[2],'r',errors='replace').read(); csp_ok=(\"default-src 'none'\" in hdrs and \"script-src 'self'\" in hdrs and \"style-src 'self' 'unsafe-inline'\" in hdrs); sec_ok=('x-content-type-options: nosniff' in hdrs and 'x-frame-options: deny' in hdrs and 'referrer-policy: strict-origin-when-cross-origin' in hdrs and re.search(r'^cache-control:\s*.*\bno-store\b', hdrs, re.M) is not None); no_inline=not re.search(r'<script\b(?![^>]*\bsrc=)[^>]*>', body, re.I); print('1' if (csp_ok and sec_ok and '<app-root>' in body and no_inline) else '0')" "${web_headers}" "${web_body}") || web_ok="0"
+          asset_path=$(python3 -c "import sys, re; html=open(sys.argv[1],'r',errors='replace').read(); m=re.search(r'(?:src|href)=\"([^\"]+\.(?:js|css))\"', html, re.I); print(m.group(1).lstrip('/') if m else '')" "${web_body}") || asset_path=""
+          asset_code="0"
+          asset_ok="0"
+          if [ -n "${asset_path}" ]; then
+            asset_headers=$(mktemp)
+            asset_code=$(curl -s -D "${asset_headers}" -o /dev/null -w "%{http_code}" "http://127.0.0.1:4200/${asset_path}")
+            asset_ok=$(python3 -c "import sys; hdrs=open(sys.argv[1],'r',errors='replace').read().lower(); print('1' if (\"content-security-policy:\" in hdrs and \"script-src 'self'\" in hdrs and 'x-content-type-options: nosniff' in hdrs) else '0')" "${asset_headers}") || asset_ok="0"
+            rm -f "${asset_headers}"
+          fi
+          rm -f "${web_headers}" "${web_body}"
+          web_proxy_code=$(curl -s -o /dev/null -w "%{http_code}" "http://127.0.0.1:4200/api/v1/auth/me")
+          echo "Web UI HTTP=${web_code} (ready=${web_ready}, ok=${web_ok}), asset=${asset_path}:${asset_code} (ok=${asset_ok}), proxied /api/v1/auth/me=${web_proxy_code}"
+
+          docker compose -f docker/docker-compose.yml logs --tail 50 api mock-ttn web
           docker compose -f docker/docker-compose.yml down -v
           rm -f docker/.env
 
@@ -353,6 +380,9 @@ jobs:
           [ "${unauth_verify_code}" = "401" ] || { echo "::error::Unauthenticated GET /audit/verify expected 401 but got ${unauth_verify_code}"; exit 1; }
           [ "${verify_code}" = "200" ] && [ "${verify_ok}" = "1" ] || { echo "::error::Admin GET /audit/verify failed: code=${verify_code}, ok=${verify_ok}"; exit 1; }
           [ "${auditor_verify_code}" = "200" ] && [ "${auditor_verify_ok}" = "1" ] || { echo "::error::Auditor GET /audit/verify failed: code=${auditor_verify_code}, ok=${auditor_verify_ok}"; exit 1; }
+          [ "${web_ready}" = "1" ] && [ "${web_code}" = "200" ] && [ "${web_ok}" = "1" ] || { echo "::error::Web container GET / failed: ready=${web_ready}, code=${web_code}, ok=${web_ok}"; exit 1; }
+          [ -n "${asset_path}" ] && [ "${asset_code}" = "200" ] && [ "${asset_ok}" = "1" ] || { echo "::error::Web container hashed asset check failed: asset=${asset_path}, code=${asset_code}, ok=${asset_ok}"; exit 1; }
+          [ "${web_proxy_code}" = "401" ] || { echo "::error::Web container proxied /api/v1/auth/me expected 401 but got ${web_proxy_code}"; exit 1; }
 
   web-build-and-test:
     name: Web UI Lint, Test, Build & Audit
@@ -367,7 +397,7 @@ jobs:
         uses: actions/checkout@v5
 
       - name: Setup Node.js Active LTS
-        uses: actions/setup-node@v4
+        uses: actions/setup-node@v5
         with:
           node-version: '26'
           cache: 'npm'

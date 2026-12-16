@@ -13,7 +13,7 @@ $envPath = Join-Path $repoRoot 'docker/.env'
 
 $smokeDbPassword = 'smoke-test-throwaway-db-password'
 $smokeSeedPassword = 'SmokeTest-Throwaway-Password-2026!'
-$baseUrl = 'http://localhost:8080'
+$baseUrl = 'http://127.0.0.1:8080'
 
 $script:hasFailure = $false
 
@@ -54,6 +54,31 @@ try {
         $backupPath = Join-Path ([System.IO.Path]::GetTempPath()) ("tunisia-einvoicing-docker-env-" + [Guid]::NewGuid().ToString('N') + '.bak')
         Copy-Item -LiteralPath $envPath -Destination $backupPath -Force
         Write-Output 'Backed up existing docker/.env'
+    }
+
+    # Tear down any leftover Compose containers and volumes BEFORE writing temporary docker/.env,
+    # so a stale Postgres volume with an older password cannot break startup.
+    $hadPgPwdEnv = Test-Path env:POSTGRES_PASSWORD
+    $prevPgPwdEnv = $env:POSTGRES_PASSWORD
+    $hadMockKeyEnv = Test-Path env:MOCK_TTN_API_KEY
+    $prevMockKeyEnv = $env:MOCK_TTN_API_KEY
+    if (-not (Test-Path -LiteralPath $envPath)) {
+        $env:POSTGRES_PASSWORD = 'pre-clean-placeholder'
+        $env:MOCK_TTN_API_KEY = 'pre-clean-placeholder'
+    }
+    try {
+        $prevEap = $ErrorActionPreference
+        $ErrorActionPreference = 'Continue'
+        & docker compose -f $composeFile down -v
+        $preCleanExit = $LASTEXITCODE
+        $ErrorActionPreference = $prevEap
+        if ($preCleanExit -ne 0) {
+            throw "Pre-cleanup 'docker compose down -v' exited with code $preCleanExit"
+        }
+    }
+    finally {
+        if ($hadPgPwdEnv) { $env:POSTGRES_PASSWORD = $prevPgPwdEnv } else { Remove-Item env:POSTGRES_PASSWORD -ErrorAction SilentlyContinue }
+        if ($hadMockKeyEnv) { $env:MOCK_TTN_API_KEY = $prevMockKeyEnv } else { Remove-Item env:MOCK_TTN_API_KEY -ErrorAction SilentlyContinue }
     }
 
     $smokeMockTtnKeyBytes = New-Object byte[] 24
@@ -937,11 +962,99 @@ try {
             Write-CheckResult -Passed ($audVerifyCode -eq 200 -and $audVerifyValid) -Message "Auditor GET /api/v1/audit/verify returned HTTP $audVerifyCode (isValid=$audVerifyValid)"
         }
 
+        # Phase 9 Part B: Verify Web UI nginx container serves / with CSP/no-store headers, hashed assets emit CSP+nosniff, and /api/v1/auth/me -> 401
+        $webUrl = 'http://127.0.0.1:4200'
+        $webReady = $false
+        $webAttempt = 0
+        for ($w = 1; $w -le 20; $w++) {
+            try {
+                $webHealthResp = $httpClient.GetAsync("$webUrl/healthz").GetAwaiter().GetResult()
+                if ([int]$webHealthResp.StatusCode -eq 200) {
+                    $webReady = $true
+                    $webAttempt = $w
+                    $webHealthResp.Dispose()
+                    break
+                }
+                $webHealthResp.Dispose()
+            }
+            catch {
+                # Web container is still starting up
+            }
+            Start-Sleep -Seconds 1
+        }
+        Write-CheckResult -Passed $webReady -Message "Web container /healthz returned 200 after $webAttempt attempt(s)"
+
+        $webRootCode = 0
+        $webRootOk = $false
+        $webHeadersOk = $false
+        $webAssetPath = ''
+        $webAssetCode = 0
+        $webAssetHeadersOk = $false
+        try {
+            $webRootResp = $httpClient.GetAsync("$webUrl/").GetAwaiter().GetResult()
+            $webRootCode = [int]$webRootResp.StatusCode
+            $webHtml = $webRootResp.Content.ReadAsStringAsync().GetAwaiter().GetResult()
+
+            $cspHeader = ''
+            if ($webRootResp.Headers.TryGetValues('Content-Security-Policy', [ref]$null)) {
+                $cspHeader = [string]($webRootResp.Headers.GetValues('Content-Security-Policy') -join ' ')
+            }
+            $nosniffHeader = if ($webRootResp.Headers.TryGetValues('X-Content-Type-Options', [ref]$null)) { [string]($webRootResp.Headers.GetValues('X-Content-Type-Options') -join ' ') } else { '' }
+            $frameHeader = if ($webRootResp.Headers.TryGetValues('X-Frame-Options', [ref]$null)) { [string]($webRootResp.Headers.GetValues('X-Frame-Options') -join ' ') } else { '' }
+            $referrerHeader = if ($webRootResp.Headers.TryGetValues('Referrer-Policy', [ref]$null)) { [string]($webRootResp.Headers.GetValues('Referrer-Policy') -join ' ') } else { '' }
+            $cacheControlHeader = if ($webRootResp.Headers.TryGetValues('Cache-Control', [ref]$null)) { [string]($webRootResp.Headers.GetValues('Cache-Control') -join ', ') } else { '' }
+            $webRootResp.Dispose()
+
+            $noInlineScript = -not ($webHtml -match '(?i)<script\b(?![^>]*\bsrc=)[^>]*>')
+            $webRootOk = ($webRootCode -eq 200 -and $webHtml -like '*<app-root>*' -and $noInlineScript)
+            $webHeadersOk = (
+                $cspHeader -like "*default-src 'none'*" -and
+                $cspHeader -like "*script-src 'self'*" -and
+                $cspHeader -like "*style-src 'self' 'unsafe-inline'*" -and
+                $nosniffHeader -eq 'nosniff' -and
+                $frameHeader -eq 'DENY' -and
+                $referrerHeader -eq 'strict-origin-when-cross-origin' -and
+                ($cacheControlHeader -match '(?i)\bno-store\b')
+            )
+
+            if ($webHtml -match '(?i)(?:src|href)="([^"]+\.(?:js|css))"') {
+                $webAssetPath = $Matches[1].TrimStart('/')
+                $assetResp = $httpClient.GetAsync("$webUrl/$webAssetPath").GetAwaiter().GetResult()
+                $webAssetCode = [int]$assetResp.StatusCode
+                $assetCsp = if ($assetResp.Headers.TryGetValues('Content-Security-Policy', [ref]$null)) { [string]($assetResp.Headers.GetValues('Content-Security-Policy') -join ' ') } else { '' }
+                $assetNosniff = if ($assetResp.Headers.TryGetValues('X-Content-Type-Options', [ref]$null)) { [string]($assetResp.Headers.GetValues('X-Content-Type-Options') -join ' ') } else { '' }
+                $assetResp.Dispose()
+                $webAssetHeadersOk = (
+                    $webAssetCode -eq 200 -and
+                    $assetCsp -like "*default-src 'none'*" -and
+                    $assetCsp -like "*script-src 'self'*" -and
+                    $assetNosniff -eq 'nosniff'
+                )
+            }
+        }
+        catch {
+            $webRootCode = -1
+        }
+        Write-CheckResult -Passed $webRootOk -Message "Web container GET / returned HTTP $webRootCode with <app-root> and no inline script"
+        Write-CheckResult -Passed $webHeadersOk -Message 'Web container GET / emitted Cache-Control: no-store and required ADR 0011 CSP and security headers'
+        Write-CheckResult -Passed ($webAssetPath -ne '' -and $webAssetHeadersOk) -Message "Web container GET /$webAssetPath returned HTTP $webAssetCode with CSP and X-Content-Type-Options: nosniff"
+
+        $webProxyMeCode = 0
+        try {
+            $webProxyResp = $httpClient.GetAsync("$webUrl/api/v1/auth/me").GetAwaiter().GetResult()
+            $webProxyMeCode = [int]$webProxyResp.StatusCode
+            $webProxyResp.Dispose()
+        }
+        catch {
+            $webProxyMeCode = -1
+        }
+        Write-CheckResult -Passed ($webProxyMeCode -eq 401) -Message "Web container proxied GET /api/v1/auth/me returned HTTP $webProxyMeCode (expected 401)"
+
         if ($script:hasFailure) {
-            Write-Output '--- Recent API and Mock TTN logs (tail 50) ---'
+            Write-Output '--- Recent API, Mock TTN, and Web logs (tail 50) ---'
             $prevEap = $ErrorActionPreference
             $ErrorActionPreference = 'Continue'
-            & docker compose -f $composeFile logs --tail 50 api mock-ttn
+            & docker compose -f $composeFile logs --tail 50 api mock-ttn web
             $ErrorActionPreference = $prevEap
         }
     }

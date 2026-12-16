@@ -9,9 +9,40 @@ export interface MapErrorOptions {
   readonly context?: 'login' | 'general';
 }
 
+const MAX_BLOB_ERROR_BYTES = 65_536;
+
 @Injectable({ providedIn: 'root' })
 export class ApiErrorMapper {
   private readonly i18n = inject(I18nService);
+
+  async mapErrorAsync(
+    error: unknown,
+    options: MapErrorOptions = {},
+    localeOverride?: SupportedLocale,
+  ): Promise<MappedUiError> {
+    if (
+      error instanceof HttpErrorResponse &&
+      error.error instanceof Blob &&
+      error.error.size <= MAX_BLOB_ERROR_BYTES
+    ) {
+      try {
+        const text = await error.error.text();
+        const parsed = extractProblemBody(text);
+        const unwrapped = new HttpErrorResponse({
+          error: parsed,
+          headers: error.headers,
+          status: error.status,
+          statusText: error.statusText,
+          url: error.url ?? undefined,
+        });
+        return this.mapError(unwrapped, options, localeOverride);
+      } catch {
+        return this.mapError(error, options, localeOverride);
+      }
+    }
+
+    return this.mapError(error, options, localeOverride);
+  }
 
   mapError(
     error: unknown,
@@ -111,26 +142,52 @@ export class ApiErrorMapper {
       message: lookupProblemMessage('client.unknown_error', locale),
     };
   }
+
+  extractFieldErrors(error: unknown): readonly { readonly field: string; readonly messages: readonly string[] }[] {
+    if (!(error instanceof HttpErrorResponse)) {
+      return [];
+    }
+
+    const body = extractProblemBody(error.error);
+    const errors = body?.errors;
+    if (!errors || typeof errors !== 'object') {
+      return [];
+    }
+
+    const entries: { field: string; messages: readonly string[] }[] = [];
+    for (const [field, msgs] of Object.entries(errors)) {
+      if (Array.isArray(msgs)) {
+        const clean = msgs.filter((m): m is string => typeof m === 'string' && m.trim().length > 0);
+        if (clean.length > 0) {
+          entries.push({ field, messages: clean });
+        }
+      }
+    }
+    return entries;
+  }
 }
 
-function extractProblemBody(rawError: unknown): ProblemDetailsPayload | null {
-  if (!rawError) {
+function extractProblemBody(raw: unknown): ProblemDetailsPayload | null {
+  if (!raw) {
     return null;
   }
 
-  if (typeof rawError === 'object') {
-    return rawError as ProblemDetailsPayload;
-  }
+  if (typeof raw === 'string') {
+    const trimmed = raw.trim();
+    if (!trimmed.startsWith('{')) {
+      return null;
+    }
 
-  if (typeof rawError === 'string') {
     try {
-      const parsed: unknown = JSON.parse(rawError);
-      if (parsed && typeof parsed === 'object') {
-        return parsed as ProblemDetailsPayload;
-      }
+      const parsed: unknown = JSON.parse(trimmed);
+      return parsed && typeof parsed === 'object' ? (parsed as ProblemDetailsPayload) : null;
     } catch {
       return null;
     }
+  }
+
+  if (typeof raw === 'object' && !(raw instanceof Blob)) {
+    return raw as ProblemDetailsPayload;
   }
 
   return null;

@@ -1,9 +1,11 @@
 using System.Globalization;
+using System.Net;
 using System.Threading.RateLimiting;
 using Microsoft.AspNetCore.Authentication.JwtBearer;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Http;
+using Microsoft.AspNetCore.HttpOverrides;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.AspNetCore.RateLimiting;
 using Microsoft.Extensions.Configuration;
@@ -240,6 +242,10 @@ try
         }
     }
 
+    // Forwarded headers MUST run first so downstream middleware (request logging, rate limiter)
+    // sees the real client IP only when the request comes from an explicitly configured proxy network.
+    app.UseForwardedHeaders(BuildForwardedHeadersOptions(app.Configuration));
+
     app.UseSerilogRequestLogging(options =>
     {
         options.Logger = app.Services.GetRequiredService<Serilog.ILogger>();
@@ -384,4 +390,38 @@ catch (Exception ex)
 finally
 {
     Log.CloseAndFlush();
+}
+
+static ForwardedHeadersOptions BuildForwardedHeadersOptions(IConfiguration configuration)
+{
+    var options = new ForwardedHeadersOptions
+    {
+        ForwardedHeaders = ForwardedHeaders.XForwardedFor,
+        ForwardLimit = 1
+    };
+
+    var configuredNetworks = configuration
+        .GetSection("ForwardedHeaders:KnownNetworks")
+        .Get<string[]>();
+
+    if (configuredNetworks is not null)
+    {
+        foreach (var rawCidr in configuredNetworks)
+        {
+            if (string.IsNullOrWhiteSpace(rawCidr))
+            {
+                continue;
+            }
+
+            if (!System.Net.IPNetwork.TryParse(rawCidr.Trim(), out var network))
+            {
+                throw new InvalidOperationException(
+                    $"Invalid CIDR entry '{rawCidr}' in configuration section 'ForwardedHeaders:KnownNetworks'.");
+            }
+
+            options.KnownIPNetworks.Add(network);
+        }
+    }
+
+    return options;
 }

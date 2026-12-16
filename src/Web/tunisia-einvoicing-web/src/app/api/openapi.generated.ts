@@ -129,7 +129,7 @@ export interface LoginResponse {
     readonly id: string;
     readonly tenantId: string;
     readonly email: string;
-    readonly role: number;
+    readonly role: "Admin" | "Accountant" | "Auditor";
     readonly isActive: boolean;
     readonly createdAt: string;
   };

@@ -81,6 +81,16 @@ public sealed class OpenApiDocumentTests
             Assert.True(schemas.TryGetProperty(requiredSchema, out _), $"Expected schema '{requiredSchema}' in OpenAPI components.schemas.");
         }
 
+        var loginUserRoleSchema = schemas
+            .GetProperty("LoginResponse")
+            .GetProperty("properties")
+            .GetProperty("user")
+            .GetProperty("properties")
+            .GetProperty("role");
+        Assert.True(loginUserRoleSchema.TryGetProperty("enum", out var roleEnumElement));
+        var roleEnumValues = roleEnumElement.EnumerateArray().Select(e => e.GetString() ?? string.Empty).ToArray();
+        Assert.Equal(["Admin", "Accountant", "Auditor"], roleEnumValues);
+
         // 3. Derive expected routes and security requirements dynamically from EndpointDataSource
         var endpointDataSource = factory.Services.GetRequiredService<EndpointDataSource>();
         var pathsElement = root.GetProperty("paths");

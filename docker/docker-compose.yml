@@ -61,8 +61,31 @@ services:
       Submission__Gateway__ApiKeyEnvironmentVariable: "MOCK_TTN_API_KEY"
       MOCK_TTN_API_KEY: "${MOCK_TTN_API_KEY:?MOCK_TTN_API_KEY must be set in docker/.env}"
       Submission__Gateway__Receipt__FetchKeysFromGatewayInDevelopment: "true"
+      # Compose-only proxy trust ranges (RFC 1918 Docker bridge networks).
+      # A real deployment must configure only its actual reverse proxy network/IPs.
+      ForwardedHeaders__KnownNetworks__0: "10.0.0.0/8"
+      ForwardedHeaders__KnownNetworks__1: "172.16.0.0/12"
+      ForwardedHeaders__KnownNetworks__2: "192.168.0.0/16"
     ports:
-      - "8080:8080"
+      # Bind API to localhost only: the Compose trust ranges for ForwardedHeaders would
+      # otherwise let any host that can reach the published port spoof X-Forwarded-For.
+      - "127.0.0.1:8080:8080"
+
+  web:
+    build:
+      context: ../src/Web/tunisia-einvoicing-web
+      dockerfile: Dockerfile
+    container_name: tunisia-einvoicing-web
+    restart: unless-stopped
+    depends_on:
+      - api
+    ports:
+      - "127.0.0.1:4200:8080"
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:8080/healthz"]
+      interval: 5s
+      timeout: 5s
+      retries: 5
 
 volumes:
   pgdata:

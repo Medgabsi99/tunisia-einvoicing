@@ -8,9 +8,18 @@
   --primary: #0f4c81;
   --primary-hover: #0a3860;
   --primary-contrast: #ffffff;
+  --success-bg: #ecfdf5;
+  --success-border: #86efac;
+  --success-ink: #166534;
+  --warning-bg: #fffbeb;
+  --warning-border: #fcd34d;
+  --warning-ink: #92400e;
   --danger-bg: #fef2f2;
   --danger-border: #fecaca;
   --danger-ink: #991b1b;
+  --info-bg: #eff6ff;
+  --info-border: #bfdbfe;
+  --info-ink: #1e40af;
   --mock-bg: #fff7db;
   --mock-border: #d97706;
   --mock-ink: #78350f;
@@ -42,7 +51,8 @@ a {
 
 button,
 input,
-select {
+select,
+textarea {
   font: inherit;
 }
 
@@ -50,6 +60,7 @@ button:focus-visible,
 a:focus-visible,
 input:focus-visible,
 select:focus-visible,
+textarea:focus-visible,
 [tabindex]:focus-visible {
   outline: 3px solid var(--focus-ring);
   outline-offset: 2px;
@@ -79,6 +90,7 @@ select:focus-visible,
   padding: 0.5rem 0.9rem;
   font-size: 0.875rem;
   font-weight: 600;
+  text-decoration: none;
   cursor: pointer;
   transition: background-color 0.15s ease, border-color 0.15s ease;
 
@@ -101,6 +113,22 @@ select:focus-visible,
       border-color: var(--primary-hover);
     }
   }
+
+  &--danger {
+    background: #b91c1c;
+    border-color: #b91c1c;
+    color: #ffffff;
+
+    &:hover:not(:disabled) {
+      background: #991b1b;
+      border-color: #991b1b;
+    }
+  }
+
+  &--sm {
+    padding: 0.28rem 0.65rem;
+    font-size: 0.8rem;
+  }
 }
 
 .alert {
@@ -114,9 +142,62 @@ select:focus-visible,
     border-color: var(--danger-border);
     color: var(--danger-ink);
   }
+
+  &--success {
+    background: var(--success-bg);
+    border-color: var(--success-border);
+    color: var(--success-ink);
+  }
+
+  &--warning {
+    background: var(--warning-bg);
+    border-color: var(--warning-border);
+    color: var(--warning-ink);
+  }
+
+  &--info {
+    background: var(--info-bg);
+    border-color: var(--info-border);
+    color: var(--info-ink);
+  }
+}
+
+.card {
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  padding: 1.15rem 1.25rem;
+}
+
+.card-title {
+  margin: 0 0 0.85rem;
+  font-size: 1rem;
+  font-weight: 700;
 }
 
 .num {
   font-variant-numeric: tabular-nums;
   white-space: nowrap;
+}
+
+.mono {
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 0.84rem;
+}
+
+.muted {
+  color: var(--muted);
+}
+
+.field-error {
+  margin: 0.2rem 0 0;
+  color: var(--danger-ink);
+  font-size: 0.8rem;
+  font-weight: 500;
+}
+
+.field-hint {
+  margin: 0.2rem 0 0;
+  color: var(--muted);
+  font-size: 0.78rem;
 }
