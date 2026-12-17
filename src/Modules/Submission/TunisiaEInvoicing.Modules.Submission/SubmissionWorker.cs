@@ -229,6 +229,8 @@ internal sealed class SubmissionWorker : BackgroundService
             throw new InvalidOperationException("SubmissionWorker requires a registered NpgsqlDataSource.");
         }
 
+        using var activity = TunisiaEInvoicingTelemetry.StartSubmissionWorkerClaim();
+
         var now = _timeProvider.GetUtcNow();
         var leaseExpiresAt = now.Add(options.LeaseDuration);
 
@@ -278,6 +280,7 @@ internal sealed class SubmissionWorker : BackgroundService
             var claimed = await ClaimRowsAsync(conn, dbTx, options, now, leaseExpiresAt, cancellationToken);
 
             await unitOfWork.CommitAsync(cancellationToken);
+            TunisiaEInvoicingTelemetry.RecordSubmissionWorkerBatch(activity, claimed.Count, reaped.Count);
             return claimed;
         }
         catch
@@ -402,6 +405,8 @@ RETURNING s.id, s.tenant_id, s.invoice_id, s.attempt_count, s.claim_token;";
             throw new InvalidOperationException("SubmissionWorker requires a registered NpgsqlDataSource.");
         }
 
+        using var activity = TunisiaEInvoicingTelemetry.StartSubmissionWorkerClaim();
+
         var now = _timeProvider.GetUtcNow();
         var renewedLease = now.Add(options.LeaseDuration);
 
@@ -428,6 +433,8 @@ WHERE id = @id AND state = @inFlightState AND claim_token = @claimToken;";
         SubmissionWorkerOptions options,
         CancellationToken cancellationToken)
     {
+        using var attemptActivity = TunisiaEInvoicingTelemetry.StartSubmissionWorkerAttempt(item.AttemptCount);
+
         await using var scope = _scopeFactory.CreateAsyncScope();
         var bgTenant = scope.ServiceProvider.GetRequiredService<BackgroundTenantContext>();
         bgTenant.SetTenant(new TenantId(item.TenantId));
@@ -454,7 +461,8 @@ WHERE id = @id AND state = @inFlightState AND claim_token = @claimToken;";
                     unitOfWork,
                     "submission.signed_document_missing",
                     _timeProvider.GetUtcNow(),
-                    cancellationToken);
+                    cancellationToken,
+                    attemptActivity: attemptActivity);
                 return;
             }
 
@@ -468,7 +476,8 @@ WHERE id = @id AND state = @inFlightState AND claim_token = @claimToken;";
                     unitOfWork,
                     "submission.invoice_state_mismatch",
                     _timeProvider.GetUtcNow(),
-                    cancellationToken);
+                    cancellationToken,
+                    attemptActivity: attemptActivity);
                 return;
             }
 
@@ -482,7 +491,8 @@ WHERE id = @id AND state = @inFlightState AND claim_token = @claimToken;";
                     unitOfWork,
                     "submission.signer_identity_missing",
                     _timeProvider.GetUtcNow(),
-                    cancellationToken);
+                    cancellationToken,
+                    attemptActivity: attemptActivity);
                 return;
             }
 
@@ -504,7 +514,8 @@ WHERE id = @id AND state = @inFlightState AND claim_token = @claimToken;";
                     unitOfWork,
                     sigInvalidCode,
                     _timeProvider.GetUtcNow(),
-                    cancellationToken);
+                    cancellationToken,
+                    attemptActivity: attemptActivity);
                 return;
             }
 
@@ -512,6 +523,7 @@ WHERE id = @id AND state = @inFlightState AND claim_token = @claimToken;";
             var leaseRenewed = await TryRenewLeaseBeforeGatewayCallAsync(item, options, cancellationToken);
             if (!leaseRenewed)
             {
+                TunisiaEInvoicingTelemetry.RecordSubmissionAttemptOutcome(attemptActivity, "ClaimLost", ClaimLostCode);
                 LogClaimLost(_logger, item.SubmissionId, item.InvoiceId, ClaimLostCode, null);
                 return;
             }
@@ -551,7 +563,8 @@ WHERE id = @id AND state = @inFlightState AND claim_token = @claimToken;";
                                 securityCode,
                                 now,
                                 cancellationToken,
-                                auditDetails: $"code={securityCode};receiptError={receiptResult.FailureCode}");
+                                auditDetails: $"code={securityCode};receiptError={receiptResult.FailureCode}",
+                                attemptActivity: attemptActivity);
                             return;
                         }
 
@@ -570,6 +583,7 @@ WHERE id = @id AND state = @inFlightState AND claim_token = @claimToken;";
                             if (!fencedWon)
                             {
                                 await unitOfWork.RollbackAsync(CancellationToken.None);
+                                TunisiaEInvoicingTelemetry.RecordSubmissionAttemptOutcome(attemptActivity, "ClaimLost", ClaimLostCode);
                                 LogClaimLost(_logger, item.SubmissionId, item.InvoiceId, ClaimLostCode, null);
                                 return;
                             }
@@ -594,6 +608,7 @@ WHERE id = @id AND state = @inFlightState AND claim_token = @claimToken;";
                                 Timestamp: now), cancellationToken);
 
                             await unitOfWork.CommitAsync(cancellationToken);
+                            TunisiaEInvoicingTelemetry.RecordSubmissionAttemptOutcome(attemptActivity, "Succeeded");
                             LogRegistered(_logger, item.SubmissionId, item.InvoiceId, receiptResult.RegistrationReference!, null);
                         }
                         catch
@@ -623,6 +638,7 @@ WHERE id = @id AND state = @inFlightState AND claim_token = @claimToken;";
                             if (!fencedWon)
                             {
                                 await unitOfWork.RollbackAsync(CancellationToken.None);
+                                TunisiaEInvoicingTelemetry.RecordSubmissionAttemptOutcome(attemptActivity, "ClaimLost", ClaimLostCode);
                                 LogClaimLost(_logger, item.SubmissionId, item.InvoiceId, ClaimLostCode, null);
                                 return;
                             }
@@ -641,6 +657,7 @@ WHERE id = @id AND state = @inFlightState AND claim_token = @claimToken;";
                                 Timestamp: now), cancellationToken);
 
                             await unitOfWork.CommitAsync(cancellationToken);
+                            TunisiaEInvoicingTelemetry.RecordSubmissionAttemptOutcome(attemptActivity, "Rejected", TruncateCode(rejectionCode));
                             LogRejected(_logger, item.SubmissionId, item.InvoiceId, rejectionCode, null);
                         }
                         catch
@@ -662,7 +679,8 @@ WHERE id = @id AND state = @inFlightState AND claim_token = @claimToken;";
                             unitOfWork,
                             deadCode,
                             now,
-                            cancellationToken);
+                            cancellationToken,
+                            attemptActivity: attemptActivity);
                         break;
                     }
 
@@ -680,7 +698,8 @@ WHERE id = @id AND state = @inFlightState AND claim_token = @claimToken;";
                                 errorCode,
                                 now,
                                 cancellationToken,
-                                alsoAuditAttemptFailed: true);
+                                alsoAuditAttemptFailed: true,
+                                attemptActivity: attemptActivity);
                         }
                         else
                         {
@@ -706,6 +725,7 @@ WHERE id = @id AND state = @inFlightState AND claim_token = @claimToken;";
                                 if (!fencedWon)
                                 {
                                     await unitOfWork.RollbackAsync(CancellationToken.None);
+                                    TunisiaEInvoicingTelemetry.RecordSubmissionAttemptOutcome(attemptActivity, "ClaimLost", ClaimLostCode);
                                     LogClaimLost(_logger, item.SubmissionId, item.InvoiceId, ClaimLostCode, null);
                                     return;
                                 }
@@ -720,6 +740,7 @@ WHERE id = @id AND state = @inFlightState AND claim_token = @claimToken;";
                                     Timestamp: now), cancellationToken);
 
                                 await unitOfWork.CommitAsync(cancellationToken);
+                                TunisiaEInvoicingTelemetry.RecordSubmissionAttemptOutcome(attemptActivity, "Transient", TruncateCode(errorCode));
                                 LogRetryScheduled(_logger, item.SubmissionId, item.InvoiceId, item.AttemptCount, errorCode, null);
                             }
                             catch
@@ -748,7 +769,8 @@ WHERE id = @id AND state = @inFlightState AND claim_token = @claimToken;";
         DateTimeOffset now,
         CancellationToken cancellationToken,
         string? auditDetails = null,
-        bool alsoAuditAttemptFailed = false)
+        bool alsoAuditAttemptFailed = false,
+        System.Diagnostics.Activity? attemptActivity = null)
     {
         await unitOfWork.BeginTransactionAsync(cancellationToken);
         try
@@ -765,6 +787,7 @@ WHERE id = @id AND state = @inFlightState AND claim_token = @claimToken;";
             if (!fencedWon)
             {
                 await unitOfWork.RollbackAsync(CancellationToken.None);
+                TunisiaEInvoicingTelemetry.RecordSubmissionAttemptOutcome(attemptActivity, "ClaimLost", ClaimLostCode);
                 LogClaimLost(_logger, item.SubmissionId, item.InvoiceId, ClaimLostCode, null);
                 return false;
             }
@@ -791,6 +814,7 @@ WHERE id = @id AND state = @inFlightState AND claim_token = @claimToken;";
                 Timestamp: now), cancellationToken);
 
             await unitOfWork.CommitAsync(cancellationToken);
+            TunisiaEInvoicingTelemetry.RecordSubmissionAttemptOutcome(attemptActivity, "DeadLettered", TruncateCode(errorCode));
             LogDeadLettered(_logger, item.SubmissionId, item.InvoiceId, item.AttemptCount, errorCode, null);
             return true;
         }

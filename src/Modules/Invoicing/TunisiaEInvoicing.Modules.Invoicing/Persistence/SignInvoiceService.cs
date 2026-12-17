@@ -86,6 +86,8 @@ internal sealed class SignInvoiceService : ISignInvoiceService
             throw new InvoiceNotFoundException();
         }
 
+        using var activity = TunisiaEInvoicingTelemetry.StartInvoiceSign();
+
         // Tenant always comes strictly from ITenantContext, never from caller input (A39).
         var currentTenantId = _tenantContext.CurrentTenantId;
 
@@ -193,6 +195,8 @@ FOR UPDATE;";
 
             await _unitOfWork.CommitAsync(cancellationToken);
 
+            TunisiaEInvoicingTelemetry.RecordInvoiceSigned(activity, signerKind.ToString());
+
             LogInvoiceSigned(_logger, invoice.Id.Value, currentTenantId.Value, signerKind.ToString(), thumbprint, null);
 
             return new SignInvoiceResult(
@@ -219,6 +223,7 @@ FOR UPDATE;";
             _dbContext.ChangeTracker.Clear();
 
             var (errorCode, toThrow) = ClassifyFailure(ex);
+            TunisiaEInvoicingTelemetry.RecordInvoiceSigningFailed(activity, errorCode);
             LogSigningFailedSafe(_logger, invoiceId, currentTenantId.Value, errorCode, ex.GetType().Name, null);
             await TryRecordFailureAuditAsync(currentTenantId.Value, invoiceId, errorCode);
             throw toThrow;

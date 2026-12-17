@@ -3,7 +3,12 @@ import { inject, Injectable } from '@angular/core';
 import { ProblemDetailsPayload } from '../../api/api.models';
 import { I18nService } from '../i18n/i18n.service';
 import { SupportedLocale } from '../i18n/translations';
-import { lookupProblemMessage, MappedUiError, PROBLEM_CODE_MESSAGES } from './problem-details';
+import {
+  formatRateLimitMessage,
+  lookupProblemMessage,
+  MappedUiError,
+  PROBLEM_CODE_MESSAGES,
+} from './problem-details';
 
 export interface MapErrorOptions {
   readonly context?: 'login' | 'general';
@@ -69,6 +74,23 @@ export class ApiErrorMapper {
 
     const body = extractProblemBody(error.error);
     const problemCode = typeof body?.code === 'string' ? body.code.trim() : '';
+    const retryAfterSeconds = parseRetryAfterSeconds(error);
+
+    // Handle 429 rate-limiting first when Retry-After is present so users always see wait guidance.
+    if (problemCode === 'rate_limit.exceeded' || error.status === 429) {
+      const resolvedCode = problemCode === 'rate_limit.exceeded'
+        ? 'rate_limit.exceeded'
+        : (context === 'login' ? 'auth.rate_limited' : 'rate_limit.exceeded');
+      const isLogin = context === 'login' && resolvedCode === 'auth.rate_limited';
+      return {
+        code: resolvedCode,
+        status: error.status,
+        retryAfterSeconds,
+        message: retryAfterSeconds !== undefined
+          ? formatRateLimitMessage(locale, retryAfterSeconds, isLogin)
+          : lookupProblemMessage(resolvedCode, locale),
+      };
+    }
 
     // Always prefer stable backend ProblemDetails `code` when recognized; never echo raw server text/HTML.
     if (problemCode && Object.hasOwn(PROBLEM_CODE_MESSAGES, problemCode)) {
@@ -93,14 +115,6 @@ export class ApiErrorMapper {
         code: 'auth.forbidden',
         status: 403,
         message: lookupProblemMessage('auth.forbidden', locale),
-      };
-    }
-
-    if (error.status === 429) {
-      return {
-        code: 'auth.rate_limited',
-        status: 429,
-        message: lookupProblemMessage('auth.rate_limited', locale),
       };
     }
 
@@ -191,4 +205,18 @@ function extractProblemBody(raw: unknown): ProblemDetailsPayload | null {
   }
 
   return null;
+}
+
+function parseRetryAfterSeconds(error: HttpErrorResponse): number | undefined {
+  const raw = error.headers?.get('Retry-After')?.trim();
+  if (!raw || !/^\d+$/.test(raw)) {
+    return undefined;
+  }
+
+  const parsed = Number.parseInt(raw, 10);
+  if (!Number.isFinite(parsed) || parsed <= 0) {
+    return undefined;
+  }
+
+  return parsed;
 }

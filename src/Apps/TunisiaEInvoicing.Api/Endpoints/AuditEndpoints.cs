@@ -75,6 +75,7 @@ public static class AuditEndpoints
                 result.FailureReason));
         })
         .RequireAuthorization("audit:read")
+        .RequireRateLimiting(TunisiaEInvoicing.Api.Security.ApiRateLimitingPolicyNames.Expensive)
         .WithName("VerifyAuditChain")
         .WithSummary("Verifies the authenticated tenant's per-tenant SHA-256 audit log hash chain.")
         .WithMetadata(new ApiEndpointOpenApiMetadata(
@@ -85,6 +86,7 @@ public static class AuditEndpoints
             {
                 [401] = ("Missing or invalid Bearer token.", []),
                 [403] = ("Authenticated role lacks audit:read policy.", []),
+                [429] = ("Rate limit exceeded for expensive audit chain verification.", [TunisiaEInvoicing.Api.Security.ApiRateLimitingServiceCollectionExtensions.ExceededErrorCode]),
                 [500] = ("Unexpected failure while verifying audit hash chain.", ["server.internal_error"])
             }));
 

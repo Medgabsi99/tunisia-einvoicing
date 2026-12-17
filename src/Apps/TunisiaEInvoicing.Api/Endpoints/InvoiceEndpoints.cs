@@ -857,6 +857,7 @@ public static partial class InvoiceEndpoints
             return Results.Accepted($"/api/v1/invoices/{enqueueResult.InvoiceId}/submission", response);
         })
         .RequireAuthorization("invoice:issue")
+        .RequireRateLimiting(TunisiaEInvoicing.Api.Security.ApiRateLimitingPolicyNames.Expensive)
         .WithMetadata(new RequestSizeLimitAttribute(StrictJsonBodyParser.MaxInvoiceRequestBodyBytes))
         .WithName("SubmitInvoice")
         .WithSummary("Queues a Signed invoice for asynchronous submission to the MOCK TTN gateway (MOCK gateway, NOT real El Fatoora/TTN; no Idempotency-Key replay).")
@@ -874,6 +875,7 @@ public static partial class InvoiceEndpoints
                 [404] = ("Invoice missing or belongs to another tenant.", ["invoice.not_found"]),
                 [409] = ("Invoice is not Signed, is missing persisted signer identity, or has already been submitted (no Idempotency-Key replay).", ["submission.not_signed", "submission.already_submitted", "submission.signer_identity_missing"]),
                 [413] = ("Payload exceeds 64 KiB.", ["request.payload_too_large"]),
+                [429] = ("Rate limit exceeded for expensive submission enqueue endpoint.", [TunisiaEInvoicing.Api.Security.ApiRateLimitingServiceCollectionExtensions.ExceededErrorCode]),
                 [500] = ("Unexpected failure while queuing submission.", ["server.internal_error"]),
                 [503] = ("Submission gateway service is unavailable.", ["submission.gateway_unavailable"])
             }));
@@ -1079,6 +1081,7 @@ public static partial class InvoiceEndpoints
             }
         })
         .RequireAuthorization("invoice:read")
+        .RequireRateLimiting(TunisiaEInvoicing.Api.Security.ApiRateLimitingPolicyNames.Expensive)
         .WithName("GetInvoicePdf")
         .WithSummary("Generates an on-demand informative PDF with a MOCK QR code (mock-v0) from persisted invoice data (NOT validated by TTN, NOT TEIF-compliant).")
         .WithMetadata(new ApiEndpointOpenApiMetadata(
@@ -1096,6 +1099,7 @@ public static partial class InvoiceEndpoints
                 [404] = ("Invoice missing or belongs to another tenant.", ["invoice.not_found"]),
                 [409] = ("Invoice is still in Draft status and has no legal number allocated.", ["invoice.draft_pdf_not_allowed"]),
                 [422] = ("Invoice line count exceeds configured PDF line limit.", ["documents.pdf_line_limit_exceeded"]),
+                [429] = ("Rate limit exceeded for expensive PDF rendering endpoint.", [TunisiaEInvoicing.Api.Security.ApiRateLimitingServiceCollectionExtensions.ExceededErrorCode]),
                 [500] = ("Unexpected failure or integrity mismatch while generating the PDF document.", ["server.internal_error", "invoice.integrity_check_failed"])
             }));
 

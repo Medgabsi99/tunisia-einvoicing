@@ -339,6 +339,27 @@ jobs:
           web_proxy_code=$(curl -s -o /dev/null -w "%{http_code}" "http://127.0.0.1:4200/api/v1/auth/me")
           echo "Web UI HTTP=${web_code} (ready=${web_ready}, ok=${web_ok}), asset=${asset_path}:${asset_code} (ok=${asset_ok}), proxied /api/v1/auth/me=${web_proxy_code}"
 
+          # Phase 10 Part A (runs LAST): bounded check that expensive endpoint rate limiting triggers 429 + Retry-After + rate_limit.exceeded
+          rl_saw_200="0"
+          rl_got_429="0"
+          rl_ok="0"
+          for rl in $(seq 1 25); do
+            rl_hdrs=$(mktemp)
+            rl_body=$(mktemp)
+            rl_code=$(curl -s -D "${rl_hdrs}" -o "${rl_body}" -w "%{http_code}" -H "Authorization: Bearer ${auditor_token}" "http://127.0.0.1:8080/api/v1/audit/verify")
+            if [ "${rl_code}" = "200" ]; then
+              rl_saw_200="1"
+            elif [ "${rl_code}" = "429" ]; then
+              rl_got_429="1"
+              rl_ok=$(python3 -c "import sys, json, re; hdrs=open(sys.argv[1],'r',errors='replace').read(); body=json.load(open(sys.argv[2])); m=re.search(r'^Retry-After:\s*(\d+)\s*$', hdrs, re.I|re.M); ra=int(m.group(1)) if m else 0; print('1' if (ra>=1 and body.get('status')==429 and body.get('code')=='rate_limit.exceeded' and bool(body.get('traceId'))) else '0')" "${rl_hdrs}" "${rl_body}") || rl_ok="0"
+              rm -f "${rl_hdrs}" "${rl_body}"
+              break
+            fi
+            rm -f "${rl_hdrs}" "${rl_body}"
+          done
+          health_after_rl=$(curl -s -o /dev/null -w "%{http_code}" "http://127.0.0.1:8080/health/live")
+          echo "Expensive rate-limit check: saw_200=${rl_saw_200}, got_429=${rl_got_429}, ok=${rl_ok}, health_after_rl=${health_after_rl}"
+
           docker compose -f docker/docker-compose.yml logs --tail 50 api mock-ttn web
           docker compose -f docker/docker-compose.yml down -v
           rm -f docker/.env
@@ -383,6 +404,8 @@ jobs:
           [ "${web_ready}" = "1" ] && [ "${web_code}" = "200" ] && [ "${web_ok}" = "1" ] || { echo "::error::Web container GET / failed: ready=${web_ready}, code=${web_code}, ok=${web_ok}"; exit 1; }
           [ -n "${asset_path}" ] && [ "${asset_code}" = "200" ] && [ "${asset_ok}" = "1" ] || { echo "::error::Web container hashed asset check failed: asset=${asset_path}, code=${asset_code}, ok=${asset_ok}"; exit 1; }
           [ "${web_proxy_code}" = "401" ] || { echo "::error::Web container proxied /api/v1/auth/me expected 401 but got ${web_proxy_code}"; exit 1; }
+          [ "${rl_saw_200}" = "1" ] && [ "${rl_got_429}" = "1" ] && [ "${rl_ok}" = "1" ] || { echo "::error::Expensive rate-limit check failed: saw_200=${rl_saw_200}, got_429=${rl_got_429}, ok=${rl_ok}"; exit 1; }
+          [ "${health_after_rl}" = "200" ] || { echo "::error::Health endpoint expected 200 after 429 check but got ${health_after_rl}"; exit 1; }
 
   web-build-and-test:
     name: Web UI Lint, Test, Build & Audit

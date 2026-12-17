@@ -7,8 +7,8 @@ services:
       POSTGRES_DB: "${POSTGRES_DB:-tunisia_einvoicing}"
       POSTGRES_USER: "${POSTGRES_USER:-postgres}"
       POSTGRES_PASSWORD: "${POSTGRES_PASSWORD:?POSTGRES_PASSWORD must be set in docker/.env}"
-    ports:
-      - "${POSTGRES_PORT:-5432}:5432"
+    # Internal-only on the Compose network by default (no host port published, avoiding conflicts with
+    # native PostgreSQL installs on 5432). Use docker/docker-compose.db-port.yml for local debugging only.
     volumes:
       - pgdata:/var/lib/postgresql/data
     healthcheck:
@@ -61,6 +61,10 @@ services:
       Submission__Gateway__ApiKeyEnvironmentVariable: "MOCK_TTN_API_KEY"
       MOCK_TTN_API_KEY: "${MOCK_TTN_API_KEY:?MOCK_TTN_API_KEY must be set in docker/.env}"
       Submission__Gateway__Receipt__FetchKeysFromGatewayInDevelopment: "true"
+      # Opt-in OTLP telemetry export (empty by default so normal runs make no collector calls).
+      # To export traces/metrics when starting the "observability" profile:
+      #   OTEL_EXPORTER_OTLP_ENDPOINT=http://otel-collector:4317
+      OTEL_EXPORTER_OTLP_ENDPOINT: "${OTEL_EXPORTER_OTLP_ENDPOINT:-}"
       # Compose-only proxy trust ranges (RFC 1918 Docker bridge networks).
       # A real deployment must configure only its actual reverse proxy network/IPs.
       ForwardedHeaders__KnownNetworks__0: "10.0.0.0/8"
@@ -86,6 +90,29 @@ services:
       interval: 5s
       timeout: 5s
       retries: 5
+
+  # Opt-in local observability stack (not started by default; enable via --profile observability).
+  # Bound strictly to 127.0.0.1 so collector/viewer UIs are never exposed on external interfaces.
+  otel-lgtm:
+    image: grafana/otel-lgtm:0.42.0
+    container_name: tunisia-einvoicing-otel-lgtm
+    profiles: ["observability"]
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:3000:3000"
+
+  otel-collector:
+    image: otel/opentelemetry-collector-contrib:0.167.0
+    container_name: tunisia-einvoicing-otel-collector
+    profiles: ["observability"]
+    restart: unless-stopped
+    depends_on:
+      - otel-lgtm
+    volumes:
+      - ./otel-collector-config.yaml:/etc/otelcol-contrib/config.yaml:ro
+    ports:
+      - "127.0.0.1:4317:4317"
+      - "127.0.0.1:4318:4318"
 
 volumes:
   pgdata:

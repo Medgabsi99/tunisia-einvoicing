@@ -1,0 +1,7 @@
+# Opt-in Compose override for local database debugging ONLY (e.g. psql / DBeaver).
+# Publishes PostgreSQL on loopback using non-standard host port 55432 by default
+# to avoid conflicting with local PostgreSQL installations on 5432.
+services:
+  db:
+    ports:
+      - "127.0.0.1:${POSTGRES_PORT:-55432}:5432"

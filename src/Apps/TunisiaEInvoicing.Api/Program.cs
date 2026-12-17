@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using System.Globalization;
 using System.Net;
 using System.Threading.RateLimiting;
@@ -14,7 +15,9 @@ using Serilog;
 using Serilog.Events;
 using TunisiaEInvoicing.Api.Endpoints;
 using TunisiaEInvoicing.Api.Logging;
+using TunisiaEInvoicing.Api.Observability;
 using TunisiaEInvoicing.Api.OpenApi;
+using TunisiaEInvoicing.Api.Security;
 using TunisiaEInvoicing.Infrastructure.Shared;
 using TunisiaEInvoicing.Modules.Audit;
 using TunisiaEInvoicing.Modules.Compliance.Teif;
@@ -32,6 +35,7 @@ Log.Logger = new LoggerConfiguration()
     .MinimumLevel.Override("Microsoft.AspNetCore.HttpLogging", LogEventLevel.Warning)
     .MinimumLevel.Override("Microsoft.AspNetCore.Server.Kestrel", LogEventLevel.Warning)
     .Enrich.FromLogContext()
+    .Enrich.With<TraceContextEnricher>()
     .Enrich.With<SensitiveDataEnricher>()
     .WriteTo.Console(
         outputTemplate: "[{Timestamp:HH:mm:ss} {Level:u3}] {Message:lj} {Properties:j}{NewLine}{Exception}",
@@ -52,6 +56,7 @@ static LoggerConfiguration ConfigureHostSerilog(
         .MinimumLevel.Override("Microsoft.AspNetCore.HttpLogging", LogEventLevel.Warning)
         .MinimumLevel.Override("Microsoft.AspNetCore.Server.Kestrel", LogEventLevel.Warning)
         .Enrich.FromLogContext()
+        .Enrich.With<TraceContextEnricher>()
         .Enrich.With<SensitiveDataEnricher>()
         .WriteTo.Console(
             outputTemplate: "[{Timestamp:HH:mm:ss} {Level:u3}] {Message:lj} {Properties:j}{NewLine}{Exception}",
@@ -73,7 +78,15 @@ try
         ConfigureHostSerilog(new LoggerConfiguration(), builder.Configuration, sp).CreateLogger());
 
     builder.Services.AddOpenApi(ApiOpenApiConfiguration.Configure);
-    builder.Services.AddProblemDetails();
+    builder.Services.AddProblemDetails(options =>
+    {
+        options.CustomizeProblemDetails = ctx =>
+        {
+            var traceId = Activity.Current?.TraceId.ToString() ?? ctx.HttpContext.TraceIdentifier;
+            ctx.ProblemDetails.Extensions["traceId"] = traceId;
+        };
+    });
+    builder.Services.AddApiObservability(builder.Configuration, builder.Environment);
 
     var connectionString = builder.Configuration.GetConnectionString("DefaultConnection");
 
@@ -135,55 +148,7 @@ try
             policy.RequireAuthenticatedUser());
     });
 
-    // Rate Limiting on login endpoint: sliding window + concurrency limit per IP (ADR 0005, A30, A31)
-    builder.Services.AddRateLimiter(options =>
-    {
-        options.RejectionStatusCode = StatusCodes.Status429TooManyRequests;
-        options.OnRejected = async (context, token) =>
-        {
-            context.HttpContext.Response.StatusCode = StatusCodes.Status429TooManyRequests;
-            context.HttpContext.Response.ContentType = "application/problem+json";
-
-            var retryAfterSeconds = 60;
-            if (context.Lease.TryGetMetadata(MetadataName.RetryAfter, out var retryAfterSpan))
-            {
-                retryAfterSeconds = Math.Max(1, (int)retryAfterSpan.TotalSeconds);
-            }
-            context.HttpContext.Response.Headers.RetryAfter = retryAfterSeconds.ToString(CultureInfo.InvariantCulture);
-
-            var problem = new ProblemDetails
-            {
-                Status = StatusCodes.Status429TooManyRequests,
-                Title = "Too Many Requests",
-                Detail = "Rate limit exceeded. Too many login attempts. Please try again later.",
-                Instance = context.HttpContext.Request.Path,
-                Type = "https://tools.ietf.org/html/rfc6585#section-4"
-            };
-
-            await context.HttpContext.Response.WriteAsync(
-                System.Text.Json.JsonSerializer.Serialize(problem),
-                cancellationToken: token);
-        };
-
-        options.AddPolicy("LoginPolicy", httpContext =>
-        {
-            var ip = httpContext.Connection.RemoteIpAddress?.ToString() ?? "unknown";
-
-            return RateLimitPartition.Get(ip, _ => new TunisiaEInvoicing.Api.Security.CompositeRateLimiter(
-                new SlidingWindowRateLimiter(new SlidingWindowRateLimiterOptions
-                {
-                    PermitLimit = 10,
-                    Window = TimeSpan.FromMinutes(1),
-                    SegmentsPerWindow = 6,
-                    QueueLimit = 0
-                }),
-                new ConcurrencyLimiter(new ConcurrencyLimiterOptions
-                {
-                    PermitLimit = 3,
-                    QueueLimit = 0
-                })));
-        });
-    });
+    builder.Services.AddApiRateLimiting(builder.Configuration, builder.Environment);
 
     builder.Services.AddHsts(options =>
     {
@@ -303,6 +268,7 @@ try
                     Instance = context.Request.Path
                 };
                 clientProblem.Extensions["code"] = code;
+                clientProblem.Extensions["traceId"] = Activity.Current?.TraceId.ToString() ?? context.TraceIdentifier;
 
                 await context.Response.WriteAsync(
                     System.Text.Json.JsonSerializer.Serialize(clientProblem),
@@ -322,6 +288,7 @@ try
                 Instance = context.Request.Path
             };
             problem.Extensions["code"] = "server.internal_error";
+            problem.Extensions["traceId"] = Activity.Current?.TraceId.ToString() ?? context.TraceIdentifier;
 
             await context.Response.WriteAsync(
                 System.Text.Json.JsonSerializer.Serialize(problem),
@@ -339,27 +306,27 @@ try
         app.UseHttpsRedirection();
     }
 
-    app.UseRateLimiter();
     app.UseAuthentication();
+    app.UseRateLimiter();
     app.UseAuthorization();
 
     if (app.Environment.IsDevelopment() || app.Environment.IsEnvironment("Testing"))
     {
-        app.MapOpenApi().AllowAnonymous();
+        app.MapOpenApi().AllowAnonymous().DisableRateLimiting();
     }
 
     // Health check endpoints: /health/live (liveness), /health/ready (readiness), /health (detailed)
     app.MapHealthChecks("/health/live", new Microsoft.AspNetCore.Diagnostics.HealthChecks.HealthCheckOptions
     {
         Predicate = _ => false
-    }).AllowAnonymous();
+    }).AllowAnonymous().DisableRateLimiting();
 
     app.MapHealthChecks("/health/ready", new Microsoft.AspNetCore.Diagnostics.HealthChecks.HealthCheckOptions
     {
         Predicate = check => check.Tags.Contains("ready")
-    }).AllowAnonymous();
+    }).AllowAnonymous().DisableRateLimiting();
 
-    app.MapHealthChecks("/health").AllowAnonymous();
+    app.MapHealthChecks("/health").AllowAnonymous().DisableRateLimiting();
 
     app.MapAuthEndpoints();
     app.MapTenantProfileEndpoints();

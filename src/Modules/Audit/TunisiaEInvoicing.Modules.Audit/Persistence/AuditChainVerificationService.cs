@@ -22,9 +22,12 @@ internal sealed class AuditChainVerificationService : IAuditChainVerificationSer
 
     public async Task<AuditChainVerificationResult> VerifyCurrentTenantAsync(CancellationToken cancellationToken = default)
     {
+        using var activity = TunisiaEInvoicingTelemetry.StartAuditChainVerify();
+
         // Fail-closed tenant resolution before executing any EF Core query.
         var tenantId = _tenantContext.CurrentTenantId.Value;
 
+        AuditChainVerificationResult result;
         if (_dbContext.Database.CurrentTransaction is null && _dbContext.Database.IsRelational())
         {
             await using var tx = await _dbContext.Database.BeginTransactionAsync(
@@ -32,12 +35,16 @@ internal sealed class AuditChainVerificationService : IAuditChainVerificationSer
                 cancellationToken);
             await _dbContext.Database.ExecuteSqlRawAsync("SET TRANSACTION READ ONLY;", cancellationToken);
 
-            var result = await VerifyInCurrentSnapshotAsync(tenantId, cancellationToken);
+            result = await VerifyInCurrentSnapshotAsync(tenantId, cancellationToken);
             await tx.CommitAsync(cancellationToken);
-            return result;
+        }
+        else
+        {
+            result = await VerifyInCurrentSnapshotAsync(tenantId, cancellationToken);
         }
 
-        return await VerifyInCurrentSnapshotAsync(tenantId, cancellationToken);
+        TunisiaEInvoicingTelemetry.RecordAuditChainVerified(activity, result.IsValid, result.FailureReason);
+        return result;
     }
 
     private async Task<AuditChainVerificationResult> VerifyInCurrentSnapshotAsync(

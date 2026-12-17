@@ -56,6 +56,8 @@ internal sealed class SubmissionService : ISubmissionService
             throw new SubmissionInvoiceNotFoundException();
         }
 
+        using var activity = TunisiaEInvoicingTelemetry.StartInvoiceSubmit();
+
         var currentTenantId = _tenantContext.CurrentTenantId;
         var now = _timeProvider.GetUtcNow();
 
@@ -81,6 +83,8 @@ internal sealed class SubmissionService : ISubmissionService
                 Timestamp: now), cancellationToken);
 
             await _unitOfWork.CommitAsync(cancellationToken);
+
+            TunisiaEInvoicingTelemetry.RecordInvoiceSubmitted(activity);
 
             LogSubmissionQueued(_logger, submission.Id, invoiceId, currentTenantId.Value, null);
 

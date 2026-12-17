@@ -21,6 +21,7 @@
   "invoice.precondition_failed",
   "invoice.precondition_required",
   "invoice.validation_failed",
+  "rate_limit.exceeded",
   "request.invalid_id",
   "request.invalid_idempotency_key",
   "request.malformed_json",

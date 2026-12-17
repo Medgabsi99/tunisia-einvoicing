@@ -35,10 +35,26 @@ ASP.NET Core (.NET 10) Modular Monolith prototype targeting Tunisian e-invoicing
    docker compose -f docker/docker-compose.yml up --build
    ```
 
-The API service will start on `http://localhost:8080` (bound strictly to loopback `127.0.0.1:8080:8080` in Docker Compose).
+The API service will start on `http://localhost:8080` (bound strictly to loopback `127.0.0.1:8080:8080` in Docker Compose, alongside `mock-ttn` on `127.0.0.1:5100:5100`). The PostgreSQL `db` service publishes **no host port** by default (`api` connects over the internal Compose network at `Host=db;Port=5432`, and `scripts/smoke-test.ps1` / CI use `docker compose exec -T db psql`), avoiding port conflicts with local PostgreSQL installations on `5432`.
 - Liveness check: `http://localhost:8080/health/live`
 - Readiness check: `http://localhost:8080/health/ready`
 - Root status: `http://localhost:8080/`
+
+#### Optional Local Database Port Override (Local Debugging Only)
+
+> **Warning:** This override is for **local debugging only**. Keep `db` internal-only in normal, CI, smoke, and production-like setups.
+
+To expose PostgreSQL on loopback (`127.0.0.1:55432` by default, or `POSTGRES_PORT` from `docker/.env` if overridden—chosen instead of `5432` so it does not clash with native local PostgreSQL installs):
+
+```powershell
+docker compose -f docker/docker-compose.yml -f docker/docker-compose.db-port.yml up -d
+```
+
+Connect from the host using **`psql`** or **DBeaver** (`Host`: `127.0.0.1`, `Port`: `55432`, `Database`: `tunisia_einvoicing`, `Username`: `postgres`, `Password`: your `POSTGRES_PASSWORD` in `docker/.env`):
+
+```powershell
+psql "host=127.0.0.1 port=55432 dbname=tunisia_einvoicing user=postgres"
+```
 
 ### Running the Local Smoke Test
 
@@ -51,6 +67,25 @@ powershell -ExecutionPolicy Bypass -File scripts/smoke-test.ps1
 *(Or with PowerShell 7+: `pwsh -File scripts/smoke-test.ps1`.)*
 
 The script backs up any pre-existing `docker/.env` and restores it in a `finally` block (or removes the temporary `docker/.env` when none existed), prints `PASS` or `FAIL` for each check, always runs `docker compose down -v` on exit, and returns a non-zero exit code if any check fails.
+
+### Running Full Local Verification (`scripts/verify-all.ps1`)
+
+To run the complete local verification pipeline in order—stopping at the first failure with a per-step `PASS`/`FAIL` summary:
+
+```powershell
+powershell -ExecutionPolicy Bypass -File scripts/verify-all.ps1
+```
+
+*(Or with PowerShell 7+: `pwsh -File scripts/verify-all.ps1`.)*
+
+The script checks and executes:
+1. **Node toolchain:** runs `fnm env` + `fnm use 26.15.0` if `fnm` is installed, then verifies `node -v` is `>= 26.0.0`.
+2. **`.NET` restore, scan & formatting:** `dotnet restore`, `dotnet list TunisiaEInvoicing.sln package --vulnerable --include-transitive` (fails if any project reports vulnerabilities), and `dotnet format TunisiaEInvoicing.sln --verify-no-changes --no-restore`.
+3. **Docker daemon & `.NET` tests:** checks `docker info` before running Docker-dependent steps, then runs `dotnet test TunisiaEInvoicing.sln -c Release --no-restore` and prints the total test counts.
+4. **Web UI (`src/Web/tunisia-einvoicing-web`):** `npm ci`, `npm run api:types:check`, `npm run test:codegen`, `npm run lint`, `npm test`, `npm run build`, and `npm audit --audit-level=high`.
+5. **Compose smoke test:** runs [`scripts/smoke-test.ps1`](scripts/smoke-test.ps1), verifies its exit code, and writes its combined output log under `$env:TEMP` (`tunisia-einvoicing-smoke-<timestamp>.log`).
+
+Browser Playwright E2E tests are **excluded** from `scripts/verify-all.ps1`; run them separately per [Running Playwright E2E Tests Against Compose](#running-playwright-e2e-tests-against-compose).
 
 ## Authentication
 
@@ -474,3 +509,30 @@ Capture and commit UI screenshots under `docs/screenshots/` after visual verific
 - **Why keep JWTs strictly in memory?** Because the backend exposes only `POST /api/v1/auth/login` with short-lived access JWTs (`<= 60m`) and no HttpOnly refresh-token cookie, keeping the token in an Angular signal avoids trivial `localStorage`/`sessionStorage` scraping — while explicitly trading off reload persistence (`F5` requires re-login until refresh cookies are added) and recognizing that in-memory tokens do not excuse XSS hygiene (`CSP`, zero `innerHTML`/`bypassSecurityTrust*`, same-origin-only `Authorization` attachment).
 - **Why same-origin reverse proxy over CORS?** Running `ng serve` with `proxy.conf.json` locally and unprivileged `nginx` on port `4200` in Compose prevents opening permissive CORS headers on a fiscal/invoicing API while preserving `ETag`, `Content-Disposition`, and `X-Mock-Ttn-*` headers cleanly.
 - **Why inspect the live OpenAPI document, `npm audit`, and response blobs?** Live schema verification caught the `LoginResponse.user.role` type difference cleanly (fixed via property-scoped `JsonStringEnumConverter<UserRole>` in Step 0 while retaining defensive fallback), `npm audit` drove a zero-dependency OpenAPI TypeScript generator (`test:codegen` + `api:types:check`), and unwrapping `Blob`-encoded ProblemDetails failures (`mapErrorAsync`) keeps download error feedback accurate without weakening security headers.
+
+## Observability & API Rate Limiting (Phase 10 Part A)
+
+Phase 10 Part A instruments the API host and key domain workflows with OpenTelemetry while hardening API endpoints against request floods ([ADR 0013](docs/adr/0013-observability-and-rate-limiting.md)):
+
+### OpenTelemetry & Opt-In Local Collector Stack
+
+- **Instrumented Signals:** `AspNetCore`, `HttpClient` (`MockTtnGatewayClient`), `Npgsql.OpenTelemetry` (PostgreSQL + EF Core queries), .NET `Runtime` metrics, and low-cardinality custom domain spans/counters under `TunisiaEInvoicing.Domain` (`Invoice.Issue`, `Invoice.Sign`, `Invoice.Submit`, `Submission.Worker.Claim`, `Submission.Worker.Attempt`, `Audit.Chain.Verify`).
+- **Redaction & Privacy (`A92`):** `RecordException = false`, `RedactingActivityProcessor` strips `url.query`, `?query` suffixes, `http.request.header.*`, `http.request.body*`, `http.response.body*`, sensitive keys (`password`, `token`, `secret`, `api_key`, `matricule`, `authorization`), and framework exception descriptions before export. Serilog's `TraceContextEnricher` enriches logs with `TraceId`/`SpanId`, matching `ProblemDetails.extensions.traceId`.
+- **Opt-In Exporters (Default = Disabled):** OTLP network export activates only when `OTEL_EXPORTER_OTLP_ENDPOINT` (or `Observability:Otlp:Endpoint`) is configured; Console export activates only in `Development` when `Observability:ConsoleExporter:Enabled = true`. **No** unauthenticated `/metrics` HTTP endpoint is exposed (`GET /metrics` returns `404`).
+- **Optional Compose Observability Profile (`127.0.0.1` only):**
+
+```powershell
+# Start default stack + local OpenTelemetry Collector + Grafana LGTM (Traces + Metrics UI on http://127.0.0.1:3000)
+$env:OTEL_EXPORTER_OTLP_ENDPOINT = "http://otel-collector:4317"
+docker compose -f docker/docker-compose.yml --profile observability up -d
+```
+
+Grafana UI (default local credentials: `admin` / `admin`) listens strictly on `http://127.0.0.1:3000`, while OTLP receivers listen on `127.0.0.1:4317` (gRPC) and `127.0.0.1:4318` (HTTP). Stop the stack and unset `$env:OTEL_EXPORTER_OTLP_ENDPOINT` when returning to default runs.
+
+### General API Rate Limiting (`A93`, `A94`)
+
+- **Policies (`RateLimiting` section in `appsettings.json`):**
+  - `LoginPolicy`: `10` req/`60s` sliding window + `3` concurrent per ForwardedHeaders-resolved IP.
+  - `GlobalLimiter`: `120` req/`60s` sliding window across API endpoints, partitioned by JWT `sub` (`user:{sub}`) for authenticated users or `RemoteIpAddress` (`ip:{ip}`) for anonymous callers (running **after** `UseAuthentication()`). Health checks (`/health`, `/health/live`, `/health/ready`) and Development/Testing `/openapi/*` are exempt.
+  - `ExpensiveEndpointPolicy`: `20` req/`60s` sliding window partitioned by `user:{sub}` (or `ip:{ip}`) on `GET /api/v1/invoices/{id}/pdf`, `GET /api/v1/audit/verify`, and `POST /api/v1/invoices/{id}/submit`.
+- **429 Contract:** Returns `application/problem+json` with `status: 429`, `code: "rate_limit.exceeded"`, `traceId`, and `Retry-After` seconds (`>= 1`). Angular's `ApiErrorMapper` renders localized French/English retry guidance when `Retry-After` is present.

@@ -61,6 +61,7 @@ public sealed partial class WebProblemCodesSyncTests
         {
             Path.Combine(apiRoot, "Program.cs"),
             Path.Combine(apiRoot, "Errors", "InvoiceProblemDetailsMapper.cs"),
+            Path.Combine(apiRoot, "Security", "ApiRateLimitingServiceCollectionExtensions.cs"),
             Path.Combine(apiRoot, "Security", "StrictJsonBodyParser.cs")
         };
 

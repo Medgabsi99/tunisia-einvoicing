@@ -218,12 +218,13 @@ public sealed class OpenApiDocumentTests
         Assert.True(submitResponses.GetProperty("202").GetProperty("content").TryGetProperty("application/json", out _));
         Assert.True(submitResponses.GetProperty("202").GetProperty("headers").TryGetProperty("Location", out _));
         Assert.True(submitResponses.GetProperty("202").GetProperty("headers").TryGetProperty("ETag", out _));
-        foreach (var status in new[] { "400", "401", "403", "404", "409", "413", "500", "503" })
+        foreach (var status in new[] { "400", "401", "403", "404", "409", "413", "429", "500", "503" })
         {
             Assert.True(submitResponses.TryGetProperty(status, out var respObj), $"Expected status '{status}' on POST /api/v1/invoices/{{id}}/submit.");
             Assert.True(respObj.GetProperty("content").TryGetProperty("application/problem+json", out _));
         }
         Assert.Contains("submission.already_submitted", submitResponses.GetProperty("409").GetProperty("description").GetString()!, StringComparison.Ordinal);
+        Assert.True(submitResponses.GetProperty("429").GetProperty("headers").TryGetProperty("Retry-After", out _));
 
         var getSubmissionOp = pathsElement.GetProperty("/api/v1/invoices/{id}/submission").GetProperty("get");
         Assert.Contains("MOCK", getSubmissionOp.GetProperty("summary").GetString()!, StringComparison.OrdinalIgnoreCase);
@@ -262,24 +263,26 @@ public sealed class OpenApiDocumentTests
         {
             Assert.True(pdf200.GetProperty("headers").TryGetProperty(expectedHeader, out _), $"Expected header '{expectedHeader}' in 200 response of /pdf.");
         }
-        foreach (var status in new[] { "400", "401", "403", "404", "409", "422", "500" })
+        foreach (var status in new[] { "400", "401", "403", "404", "409", "422", "429", "500" })
         {
             Assert.True(pdfResponses.TryGetProperty(status, out var respObj), $"Expected status '{status}' on GET /api/v1/invoices/{{id}}/pdf.");
             Assert.True(respObj.GetProperty("content").TryGetProperty("application/problem+json", out _));
         }
         Assert.Contains("invoice.draft_pdf_not_allowed", pdfResponses.GetProperty("409").GetProperty("description").GetString()!, StringComparison.Ordinal);
         Assert.Contains("documents.pdf_line_limit_exceeded", pdfResponses.GetProperty("422").GetProperty("description").GetString()!, StringComparison.Ordinal);
+        Assert.True(pdfResponses.GetProperty("429").GetProperty("headers").TryGetProperty("Retry-After", out _));
 
         var verifyAuditOp = pathsElement.GetProperty("/api/v1/audit/verify").GetProperty("get");
         var verifyResponses = verifyAuditOp.GetProperty("responses");
         var verify200 = verifyResponses.GetProperty("200");
         Assert.True(verify200.GetProperty("content").TryGetProperty("application/json", out _));
         Assert.True(verify200.GetProperty("headers").TryGetProperty("Cache-Control", out _));
-        foreach (var status in new[] { "401", "403", "500" })
+        foreach (var status in new[] { "401", "403", "429", "500" })
         {
             Assert.True(verifyResponses.TryGetProperty(status, out var respObj), $"Expected status '{status}' on GET /api/v1/audit/verify.");
             Assert.True(respObj.GetProperty("content").TryGetProperty("application/problem+json", out _));
         }
+        Assert.True(verifyResponses.GetProperty("429").GetProperty("headers").TryGetProperty("Retry-After", out _));
 
         // 6. Honesty assertion across all OpenAPI string fields: banned compliance terms may appear ONLY when explicitly negated
         var unnegatedViolations = FindUnnegatedComplianceClaimsInOpenApiJson(root);

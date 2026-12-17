@@ -46,6 +46,8 @@ internal sealed class IssueInvoiceService : IIssueInvoiceService
     {
         ArgumentNullException.ThrowIfNull(command);
 
+        using var activity = TunisiaEInvoicingTelemetry.StartInvoiceIssue();
+
         if (_tenantContext.CurrentTenantId.Value != command.TenantId)
         {
             throw new InvalidOperationException(
@@ -183,6 +185,8 @@ FOR UPDATE;";
 
             // 7. Commit atomic transaction
             await _unitOfWork.CommitAsync(cancellationToken);
+
+            TunisiaEInvoicingTelemetry.RecordInvoiceIssued(activity, invoice.Kind.ToString());
 
             return new IssueInvoiceResult(true, invoiceNumber.Value, null);
         }

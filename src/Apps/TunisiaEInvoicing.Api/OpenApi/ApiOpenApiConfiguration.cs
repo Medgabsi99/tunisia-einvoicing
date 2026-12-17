@@ -252,7 +252,8 @@ internal static class ApiOpenApiConfiguration
                     }
                 };
 
-                if (status == 409 && info.Codes.Contains("idempotency.in_progress", StringComparer.Ordinal))
+                if ((status == 409 && info.Codes.Contains("idempotency.in_progress", StringComparer.Ordinal)) ||
+                    status == 429)
                 {
                     response.Headers = new Dictionary<string, IOpenApiHeader>
                     {

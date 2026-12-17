@@ -171,7 +171,15 @@
             }
           },
           "429": {
-            "description": "Per-IP login rate limit exceeded.",
+            "description": "Per-IP login or global API rate limit exceeded. Stable \"code\" values: rate_limit.exceeded.",
+            "headers": {
+              "Retry-After": {
+                "description": "Seconds to wait before retrying when an in-flight request holds the same Idempotency-Key lock (emits '1').",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -5949,6 +5957,59 @@
               }
             }
           },
+          "429": {
+            "description": "Rate limit exceeded for expensive submission enqueue endpoint. Stable \"code\" values: rate_limit.exceeded.",
+            "headers": {
+              "Retry-After": {
+                "description": "Seconds to wait before retrying when an in-flight request holds the same Idempotency-Key lock (emits '1').",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "type": {
+                      "type": [
+                        "null",
+                        "string"
+                      ]
+                    },
+                    "title": {
+                      "type": [
+                        "null",
+                        "string"
+                      ]
+                    },
+                    "status": {
+                      "pattern": "^-?(?:0|[1-9]\\d*)$",
+                      "type": [
+                        "null",
+                        "integer",
+                        "string"
+                      ],
+                      "format": "int32"
+                    },
+                    "detail": {
+                      "type": [
+                        "null",
+                        "string"
+                      ]
+                    },
+                    "instance": {
+                      "type": [
+                        "null",
+                        "string"
+                      ]
+                    }
+                  }
+                }
+              }
+            }
+          },
           "500": {
             "description": "Unexpected failure while queuing submission. Stable \"code\" values: server.internal_error.",
             "content": {
@@ -7067,6 +7128,59 @@
               }
             }
           },
+          "429": {
+            "description": "Rate limit exceeded for expensive PDF rendering endpoint. Stable \"code\" values: rate_limit.exceeded.",
+            "headers": {
+              "Retry-After": {
+                "description": "Seconds to wait before retrying when an in-flight request holds the same Idempotency-Key lock (emits '1').",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "type": {
+                      "type": [
+                        "null",
+                        "string"
+                      ]
+                    },
+                    "title": {
+                      "type": [
+                        "null",
+                        "string"
+                      ]
+                    },
+                    "status": {
+                      "pattern": "^-?(?:0|[1-9]\\d*)$",
+                      "type": [
+                        "null",
+                        "integer",
+                        "string"
+                      ],
+                      "format": "int32"
+                    },
+                    "detail": {
+                      "type": [
+                        "null",
+                        "string"
+                      ]
+                    },
+                    "instance": {
+                      "type": [
+                        "null",
+                        "string"
+                      ]
+                    }
+                  }
+                }
+              }
+            }
+          },
           "500": {
             "description": "Unexpected failure or integrity mismatch while generating the PDF document. Stable \"code\" values: server.internal_error, invoice.integrity_check_failed.",
             "content": {
@@ -7491,6 +7605,59 @@
           },
           "403": {
             "description": "Authenticated role lacks audit:read policy.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "type": {
+                      "type": [
+                        "null",
+                        "string"
+                      ]
+                    },
+                    "title": {
+                      "type": [
+                        "null",
+                        "string"
+                      ]
+                    },
+                    "status": {
+                      "pattern": "^-?(?:0|[1-9]\\d*)$",
+                      "type": [
+                        "null",
+                        "integer",
+                        "string"
+                      ],
+                      "format": "int32"
+                    },
+                    "detail": {
+                      "type": [
+                        "null",
+                        "string"
+                      ]
+                    },
+                    "instance": {
+                      "type": [
+                        "null",
+                        "string"
+                      ]
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Rate limit exceeded for expensive audit chain verification. Stable \"code\" values: rate_limit.exceeded.",
+            "headers": {
+              "Retry-After": {
+                "description": "Seconds to wait before retrying when an in-flight request holds the same Idempotency-Key lock (emits '1').",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
             "content": {
               "application/problem+json": {
                 "schema": {

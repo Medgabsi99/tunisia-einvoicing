@@ -47,7 +47,7 @@ public static class AuthEndpoints
                 result.User!));
         })
         .AllowAnonymous()
-        .RequireRateLimiting("LoginPolicy")
+        .RequireRateLimiting(TunisiaEInvoicing.Api.Security.ApiRateLimitingPolicyNames.Login)
         .WithName("Login")
         .WithSummary("Authenticates a user and returns an asymmetric JWT access token.")
         .WithMetadata(new ApiEndpointOpenApiMetadata(
@@ -57,7 +57,7 @@ public static class AuthEndpoints
             ProblemResponses: new Dictionary<int, (string, string[])>
             {
                 [401] = ("Invalid credentials or locked account.", []),
-                [429] = ("Per-IP login rate limit exceeded.", [])
+                [429] = ("Per-IP login or global API rate limit exceeded.", [TunisiaEInvoicing.Api.Security.ApiRateLimitingServiceCollectionExtensions.ExceededErrorCode])
             }));
 
         group.MapGet("/me", (ClaimsPrincipal user, ITenantContext tenantContext) =>

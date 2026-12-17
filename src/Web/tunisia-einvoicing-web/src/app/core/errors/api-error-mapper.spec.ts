@@ -1,4 +1,4 @@
-import { HttpErrorResponse } from '@angular/common/http';
+import { HttpErrorResponse, HttpHeaders } from '@angular/common/http';
 import { TestBed } from '@angular/core/testing';
 import problemCodes from '../../../../openapi/problem-codes.json';
 import { ApiErrorMapper } from './api-error-mapper';
@@ -135,5 +135,40 @@ describe('ApiErrorMapper', () => {
     );
     expect(fieldErrors.length).toBe(2);
     expect(fieldErrors[0].field).toBe('customer.name');
+  });
+
+  it('formats 429 rate_limit.exceeded with Retry-After seconds in FR and EN and ignores non-numeric values', () => {
+    const withHeader = new HttpErrorResponse({
+      status: 429,
+      headers: new HttpHeaders({ 'Retry-After': '42' }),
+      error: {
+        status: 429,
+        code: 'rate_limit.exceeded',
+        detail: 'Rate limit exceeded. <script>bad()</script>',
+      },
+    });
+
+    const fr = mapper.mapError(withHeader, { context: 'general' }, 'fr');
+    expect(fr.code).toBe('rate_limit.exceeded');
+    expect(fr.status).toBe(429);
+    expect(fr.retryAfterSeconds).toBe(42);
+    expect(fr.message).toBe('Trop de requêtes. Veuillez réessayer dans 42 seconde(s).');
+    expect(fr.message).not.toContain('<script>');
+
+    const en = mapper.mapError(withHeader, { context: 'general' }, 'en');
+    expect(en.code).toBe('rate_limit.exceeded');
+    expect(en.retryAfterSeconds).toBe(42);
+    expect(en.message).toBe('Too many requests. Please retry in 42 second(s).');
+
+    const withInvalidHeader = new HttpErrorResponse({
+      status: 429,
+      headers: new HttpHeaders({ 'Retry-After': 'invalid-header' }),
+      error: { code: 'rate_limit.exceeded' },
+    });
+
+    const fallback = mapper.mapError(withInvalidHeader, {}, 'en');
+    expect(fallback.code).toBe('rate_limit.exceeded');
+    expect(fallback.retryAfterSeconds).toBeUndefined();
+    expect(fallback.message).toBe('Too many requests. Please wait before trying again.');
   });
 });

@@ -1050,6 +1050,72 @@ try {
         }
         Write-CheckResult -Passed ($webProxyMeCode -eq 401) -Message "Web container proxied GET /api/v1/auth/me returned HTTP $webProxyMeCode (expected 401)"
 
+        # Phase 10 Part A (runs LAST): bounded check that expensive endpoint rate limiting triggers 429 + Retry-After + rate_limit.exceeded
+        # Uses GET /api/v1/audit/verify (no login bucket consumption, no account lockout) and confirms /health/live stays exempt.
+        $rlSaw200 = $false
+        $rlGot429 = $false
+        $rlRetryAfterValid = $false
+        $rlCodeValid = $false
+        $rlTraceIdPresent = $false
+        $rlLastStatus = 0
+        if ($auditorLoginOk) {
+            for ($rl = 1; $rl -le 25; $rl++) {
+                try {
+                    $reqRl = [System.Net.Http.HttpRequestMessage]::new([System.Net.Http.HttpMethod]::Get, "$baseUrl/api/v1/audit/verify")
+                    $reqRl.Headers.Authorization = [System.Net.Http.Headers.AuthenticationHeaderValue]::new('Bearer', $auditorToken)
+                    $respRl = $httpClient.SendAsync($reqRl).GetAwaiter().GetResult()
+                    $rlLastStatus = [int]$respRl.StatusCode
+                    $rlBody = $respRl.Content.ReadAsStringAsync().GetAwaiter().GetResult()
+
+                    if ($rlLastStatus -eq 200) {
+                        $rlSaw200 = $true
+                    }
+                    elseif ($rlLastStatus -eq 429) {
+                        $rlGot429 = $true
+                        if ($respRl.Headers.TryGetValues('Retry-After', [ref]$null)) {
+                            $raRaw = [string]($respRl.Headers.GetValues('Retry-After') | Select-Object -First 1)
+                            $raVal = 0
+                            if ([int]::TryParse($raRaw, [ref]$raVal) -and $raVal -ge 1) {
+                                $rlRetryAfterValid = $true
+                            }
+                        }
+
+                        try {
+                            $parsedRl = $rlBody | ConvertFrom-Json
+                            $rlCodeValid = ($parsedRl.code -eq 'rate_limit.exceeded') -and ([int]$parsedRl.status -eq 429)
+                            $rlTraceIdPresent = -not [string]::IsNullOrWhiteSpace([string]$parsedRl.traceId)
+                        }
+                        catch {
+                            $rlCodeValid = $false
+                        }
+
+                        $respRl.Dispose()
+                        $reqRl.Dispose()
+                        break
+                    }
+
+                    $respRl.Dispose()
+                    $reqRl.Dispose()
+                }
+                catch {
+                    $rlLastStatus = -1
+                    break
+                }
+            }
+        }
+        Write-CheckResult -Passed ($rlSaw200 -and $rlGot429 -and $rlRetryAfterValid -and $rlCodeValid -and $rlTraceIdPresent) -Message "Bounded expensive endpoint rate-limit check on GET /api/v1/audit/verify triggered HTTP $rlLastStatus (saw200=$rlSaw200, retryAfter=$rlRetryAfterValid, code=$rlCodeValid, traceId=$rlTraceIdPresent)"
+
+        $healthAfterRl = 0
+        try {
+            $respHealthRl = $httpClient.GetAsync("$baseUrl/health/live").GetAwaiter().GetResult()
+            $healthAfterRl = [int]$respHealthRl.StatusCode
+            $respHealthRl.Dispose()
+        }
+        catch {
+            $healthAfterRl = -1
+        }
+        Write-CheckResult -Passed ($healthAfterRl -eq 200) -Message "Exempt /health/live remains HTTP $healthAfterRl after expensive limiter 429"
+
         if ($script:hasFailure) {
             Write-Output '--- Recent API, Mock TTN, and Web logs (tail 50) ---'
             $prevEap = $ErrorActionPreference

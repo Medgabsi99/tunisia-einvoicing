@@ -436,7 +436,12 @@ ALTER TABLE audit.audit_logs ENABLE TRIGGER trg_audit_logs_append_only;";
     {
         var (tenantId, adminEmail, _, _, _, _, password) = await SeedTenantUsersAsync();
 
-        using var factory = _fixture.CreateApiFactory();
+        using var factory = _fixture.CreateApiFactory(builder =>
+        {
+            // This concurrency stress test invokes /api/v1/audit/verify 120 times in a tight loop to race DB writes.
+            builder.UseSetting("RateLimiting:Expensive:PermitLimit", "500");
+            builder.UseSetting("RateLimiting:Global:PermitLimit", "500");
+        });
         var adminClient = factory.CreateClient();
         var token = await LoginAsync(adminClient, adminEmail, password);
         adminClient.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", token);

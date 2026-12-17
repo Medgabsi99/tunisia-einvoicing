@@ -14,6 +14,8 @@ using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Mvc.Testing;
 using Microsoft.Extensions.DependencyInjection;
 using TunisiaEInvoicing.Api.Endpoints;
+using TunisiaEInvoicing.Modules.Audit.Contracts;
+using TunisiaEInvoicing.Modules.Documents.Contracts;
 using TunisiaEInvoicing.Modules.Identity.Contracts;
 using Xunit;
 
@@ -265,6 +267,221 @@ public sealed class RateLimitingAndHealthCheckTests : IClassFixture<ApiUnitTestW
         Assert.Equal(HttpStatusCode.TooManyRequests, forwardedResp.StatusCode);
     }
 
+    [Fact]
+    public async Task GlobalLimiter_ExceedingLimit_Returns429WithRetryAfterAndStableCode()
+    {
+        using var factory = ApiUnitTestFactory.Create(builder =>
+        {
+            builder.UseSetting("RateLimiting:Global:PermitLimit", "3");
+            builder.UseSetting("RateLimiting:Global:WindowSeconds", "60");
+            builder.ConfigureServices(services =>
+            {
+                services.AddTransient<IStartupFilter>(_ => new FakeRemoteIpStartupFilter(IPAddress.Parse("198.51.100.30")));
+            });
+        });
+
+        var token = MintAccessToken(factory, Guid.NewGuid(), "global-limit@tenant.tn", UserRole.Accountant);
+        var client = factory.CreateClient();
+        client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", token);
+
+        for (var i = 0; i < 3; i++)
+        {
+            var resp = await client.GetAsync("/api/v1/auth/me");
+            Assert.Equal(HttpStatusCode.OK, resp.StatusCode);
+        }
+
+        var limitedResp = await client.GetAsync("/api/v1/auth/me");
+        await AssertRateLimitedProblemAsync(limitedResp);
+    }
+
+    [Fact]
+    public async Task GlobalLimiter_TwoAuthenticatedUsers_DoNotShareBucket()
+    {
+        using var factory = ApiUnitTestFactory.Create(builder =>
+        {
+            builder.UseSetting("RateLimiting:Global:PermitLimit", "2");
+            builder.UseSetting("RateLimiting:Global:WindowSeconds", "60");
+            builder.ConfigureServices(services =>
+            {
+                services.AddTransient<IStartupFilter>(_ => new FakeRemoteIpStartupFilter(IPAddress.Parse("198.51.100.31")));
+            });
+        });
+
+        var userAToken = MintAccessToken(factory, Guid.NewGuid(), "user-a@tenant.tn", UserRole.Auditor);
+        var userBToken = MintAccessToken(factory, Guid.NewGuid(), "user-b@tenant.tn", UserRole.Auditor);
+
+        // Both users share the exact same client IP (198.51.100.31) but must partition independently by JWT sub.
+        var clientA = factory.CreateClient();
+        clientA.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", userAToken);
+
+        Assert.Equal(HttpStatusCode.OK, (await clientA.GetAsync("/api/v1/auth/me")).StatusCode);
+        Assert.Equal(HttpStatusCode.OK, (await clientA.GetAsync("/api/v1/auth/me")).StatusCode);
+        await AssertRateLimitedProblemAsync(await clientA.GetAsync("/api/v1/auth/me"));
+
+        var clientB = factory.CreateClient();
+        clientB.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", userBToken);
+
+        Assert.Equal(HttpStatusCode.OK, (await clientB.GetAsync("/api/v1/auth/me")).StatusCode);
+        Assert.Equal(HttpStatusCode.OK, (await clientB.GetAsync("/api/v1/auth/me")).StatusCode);
+        await AssertRateLimitedProblemAsync(await clientB.GetAsync("/api/v1/auth/me"));
+    }
+
+    [Fact]
+    public async Task GlobalLimiter_AnonymousRequests_PartitionByForwardedIpOnlyWhenTrusted()
+    {
+        using var factory = ApiUnitTestFactory.Create(builder =>
+        {
+            builder.UseSetting("RateLimiting:Global:PermitLimit", "2");
+            builder.UseSetting("RateLimiting:Global:WindowSeconds", "60");
+            builder.UseSetting("ForwardedHeaders:KnownNetworks:0", "172.16.0.0/12");
+            builder.ConfigureServices(services =>
+            {
+                services.AddTransient<IStartupFilter>(_ => new FakeRemoteIpStartupFilter(IPAddress.Parse("172.18.0.10")));
+            });
+        });
+
+        var client = factory.CreateClient();
+
+        for (var i = 0; i < 2; i++)
+        {
+            using var req = new HttpRequestMessage(HttpMethod.Get, "/api/v1/auth/me");
+            req.Headers.Add("X-Forwarded-For", "203.0.113.80");
+            using var resp = await client.SendAsync(req);
+            Assert.Equal(HttpStatusCode.Unauthorized, resp.StatusCode);
+        }
+
+        using (var blockedReq = new HttpRequestMessage(HttpMethod.Get, "/api/v1/auth/me"))
+        {
+            blockedReq.Headers.Add("X-Forwarded-For", "203.0.113.80");
+            await AssertRateLimitedProblemAsync(await client.SendAsync(blockedReq));
+        }
+
+        // Second client behind trusted nginx proxy receives its own anonymous bucket
+        for (var i = 0; i < 2; i++)
+        {
+            using var req = new HttpRequestMessage(HttpMethod.Get, "/api/v1/auth/me");
+            req.Headers.Add("X-Forwarded-For", "203.0.113.81");
+            using var resp = await client.SendAsync(req);
+            Assert.Equal(HttpStatusCode.Unauthorized, resp.StatusCode);
+        }
+
+        using (var blockedReq2 = new HttpRequestMessage(HttpMethod.Get, "/api/v1/auth/me"))
+        {
+            blockedReq2.Headers.Add("X-Forwarded-For", "203.0.113.81");
+            await AssertRateLimitedProblemAsync(await client.SendAsync(blockedReq2));
+        }
+    }
+
+    [Fact]
+    public async Task ExpensiveEndpointPolicy_ExceedingLimit_Returns429WithRetryAfterAndCode_AndIsolatesUsers()
+    {
+        using var factory = ApiUnitTestFactory.Create(builder =>
+        {
+            builder.UseSetting("RateLimiting:Global:PermitLimit", "100");
+            builder.UseSetting("RateLimiting:Expensive:PermitLimit", "2");
+            builder.UseSetting("RateLimiting:Expensive:WindowSeconds", "60");
+            builder.ConfigureServices(services =>
+            {
+                services.AddScoped<IAuditChainVerificationService, StubAuditVerifyService>();
+                services.AddScoped<IInvoicePdfService, StubPdfService>();
+                services.AddTransient<IStartupFilter>(_ => new FakeRemoteIpStartupFilter(IPAddress.Parse("198.51.100.32")));
+            });
+        });
+
+        var auditorAToken = MintAccessToken(factory, Guid.NewGuid(), "aud-a@tenant.tn", UserRole.Auditor);
+        var auditorBToken = MintAccessToken(factory, Guid.NewGuid(), "aud-b@tenant.tn", UserRole.Auditor);
+
+        var clientA = factory.CreateClient();
+        clientA.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", auditorAToken);
+
+        Assert.Equal(HttpStatusCode.OK, (await clientA.GetAsync("/api/v1/audit/verify")).StatusCode);
+        Assert.Equal(HttpStatusCode.OK, (await clientA.GetAsync("/api/v1/audit/verify")).StatusCode);
+        await AssertRateLimitedProblemAsync(await clientA.GetAsync("/api/v1/audit/verify"));
+
+        // Different authenticated user gets their own bucket on ExpensiveEndpointPolicy
+        var clientB = factory.CreateClient();
+        clientB.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", auditorBToken);
+
+        Assert.Equal(HttpStatusCode.OK, (await clientB.GetAsync($"/api/v1/invoices/{Guid.NewGuid()}/pdf")).StatusCode);
+        Assert.Equal(HttpStatusCode.OK, (await clientB.GetAsync($"/api/v1/invoices/{Guid.NewGuid()}/pdf")).StatusCode);
+        await AssertRateLimitedProblemAsync(await clientB.GetAsync($"/api/v1/invoices/{Guid.NewGuid()}/pdf"));
+    }
+
+    [Fact]
+    public async Task ExemptEndpoints_HealthAndDevelopmentOpenApi_AreNeverRateLimited()
+    {
+        using var factory = ApiUnitTestFactory.Create(builder =>
+        {
+            builder.UseEnvironment("Development");
+            builder.UseSetting("RateLimiting:Global:PermitLimit", "2");
+            builder.UseSetting("RateLimiting:Expensive:PermitLimit", "2");
+            builder.ConfigureServices(services =>
+            {
+                services.AddTransient<IStartupFilter>(_ => new FakeRemoteIpStartupFilter(IPAddress.Parse("198.51.100.33")));
+            });
+        });
+
+        var userToken = MintAccessToken(factory, Guid.NewGuid(), "exempt-check@tenant.tn", UserRole.Admin);
+        var client = factory.CreateClient();
+        client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", userToken);
+
+        // Exhaust GlobalLimiter on /api/v1/auth/me for BOTH the authenticated user and anonymous IP
+        for (var i = 0; i < 2; i++)
+        {
+            Assert.Equal(HttpStatusCode.OK, (await client.GetAsync("/api/v1/auth/me")).StatusCode);
+        }
+        await AssertRateLimitedProblemAsync(await client.GetAsync("/api/v1/auth/me"));
+
+        using var anonClient = factory.CreateClient();
+        for (var i = 0; i < 2; i++)
+        {
+            Assert.Equal(HttpStatusCode.Unauthorized, (await anonClient.GetAsync("/api/v1/auth/me")).StatusCode);
+        }
+        await AssertRateLimitedProblemAsync(await anonClient.GetAsync("/api/v1/auth/me"));
+
+        // Exempt paths must never return 429 even when global bucket is exhausted
+        for (var i = 0; i < 10; i++)
+        {
+            Assert.Equal(HttpStatusCode.OK, (await anonClient.GetAsync("/health/live")).StatusCode);
+            Assert.NotEqual(HttpStatusCode.TooManyRequests, (await anonClient.GetAsync("/health/ready")).StatusCode);
+            Assert.NotEqual(HttpStatusCode.TooManyRequests, (await anonClient.GetAsync("/health")).StatusCode);
+            Assert.Equal(HttpStatusCode.OK, (await anonClient.GetAsync("/openapi/v1.json")).StatusCode);
+        }
+    }
+
+    private static string MintAccessToken(
+        WebApplicationFactory<Program> factory,
+        Guid userId,
+        string email,
+        UserRole role)
+    {
+        using var scope = factory.Services.CreateScope();
+        var tokenService = scope.ServiceProvider.GetRequiredService<ITokenService>();
+        var user = new UserDto(userId, Guid.NewGuid(), email, role, true, DateTimeOffset.UtcNow);
+        return tokenService.GenerateAccessToken(user, Guid.NewGuid(), DateTimeOffset.UtcNow);
+    }
+
+    private static async Task AssertRateLimitedProblemAsync(HttpResponseMessage response)
+    {
+        using (response)
+        {
+            Assert.Equal(HttpStatusCode.TooManyRequests, response.StatusCode);
+            Assert.Equal("application/problem+json", response.Content.Headers.ContentType?.MediaType);
+            Assert.True(response.Headers.Contains("Retry-After"), "Expected Retry-After header on 429 response.");
+
+            var retryRaw = string.Join(",", response.Headers.GetValues("Retry-After"));
+            Assert.True(int.TryParse(retryRaw, out var retrySeconds) && retrySeconds >= 1);
+
+            var json = await response.Content.ReadAsStringAsync();
+            using var doc = JsonDocument.Parse(json);
+            var root = doc.RootElement;
+            Assert.Equal(429, root.GetProperty("status").GetInt32());
+            Assert.Equal("rate_limit.exceeded", root.GetProperty("code").GetString());
+            Assert.True(root.TryGetProperty("traceId", out var traceIdEl) && !string.IsNullOrWhiteSpace(traceIdEl.GetString()));
+            Assert.Contains("Rate limit exceeded", root.GetProperty("detail").GetString()!, StringComparison.Ordinal);
+        }
+    }
+
     private static HttpRequestMessage CreateLoginRequest(LoginRequest payload, string forwardedFor)
     {
         var req = new HttpRequestMessage(HttpMethod.Post, "/api/v1/auth/login")
@@ -347,5 +564,28 @@ public sealed class RateLimitingAndHealthCheckTests : IClassFixture<ApiUnitTestW
                 User: null,
                 Error: "Invalid email or password.");
         }
+    }
+
+    private sealed class StubAuditVerifyService : IAuditChainVerificationService
+    {
+        public Task<AuditChainVerificationResult> VerifyCurrentTenantAsync(CancellationToken cancellationToken = default)
+            => Task.FromResult(new AuditChainVerificationResult(
+                Guid.NewGuid(),
+                true,
+                1,
+                1,
+                1,
+                new string('a', 64),
+                null,
+                null));
+    }
+
+    private sealed class StubPdfService : IInvoicePdfService
+    {
+        public Task<GeneratedInvoicePdfDto?> GenerateInvoicePdfAsync(Guid invoiceId, CancellationToken cancellationToken = default)
+            => Task.FromResult<GeneratedInvoicePdfDto?>(new GeneratedInvoicePdfDto(
+                "FAC-2026-000001",
+                "FAC-2026-000001.pdf",
+                System.Text.Encoding.ASCII.GetBytes("%PDF-1.4\n%%EOF\n")));
     }
 }

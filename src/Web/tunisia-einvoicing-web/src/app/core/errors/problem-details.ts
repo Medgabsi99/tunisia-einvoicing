@@ -4,6 +4,7 @@ export interface MappedUiError {
   readonly code: string;
   readonly message: string;
   readonly status?: number;
+  readonly retryAfterSeconds?: number;
 }
 
 export interface LocalizedText {
@@ -189,6 +190,10 @@ export const PROBLEM_CODE_MESSAGES: Readonly<Record<string, LocalizedText>> = {
     fr: 'La passerelle de soumission est temporairement indisponible.',
     en: 'The submission gateway is currently unavailable.',
   },
+  'rate_limit.exceeded': {
+    fr: 'Trop de requêtes. Veuillez patienter avant de réessayer.',
+    en: 'Too many requests. Please wait before trying again.',
+  },
   'auth.invalid_credentials': {
     fr: 'Identifiants invalides ou compte temporairement verrouillé.',
     en: 'Invalid credentials or account temporarily locked.',
@@ -230,4 +235,25 @@ export function lookupProblemMessage(code: string, locale: SupportedLocale): str
     return entry[locale];
   }
   return PROBLEM_CODE_MESSAGES['client.unknown_error'][locale];
+}
+
+export function formatRateLimitMessage(
+  locale: SupportedLocale,
+  retryAfterSeconds: number | undefined,
+  isLoginContext: boolean,
+): string {
+  if (typeof retryAfterSeconds === 'number' && Number.isFinite(retryAfterSeconds) && retryAfterSeconds > 0) {
+    const seconds = Math.ceil(retryAfterSeconds);
+    if (locale === 'fr') {
+      return isLoginContext
+        ? `Trop de tentatives de connexion. Veuillez réessayer dans ${seconds} seconde(s).`
+        : `Trop de requêtes. Veuillez réessayer dans ${seconds} seconde(s).`;
+    }
+
+    return isLoginContext
+      ? `Too many login attempts. Please retry in ${seconds} second(s).`
+      : `Too many requests. Please retry in ${seconds} second(s).`;
+  }
+
+  return lookupProblemMessage(isLoginContext ? 'auth.rate_limited' : 'rate_limit.exceeded', locale);
 }
