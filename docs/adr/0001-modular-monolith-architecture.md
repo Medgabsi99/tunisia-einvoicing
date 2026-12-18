@@ -17,7 +17,7 @@ Splitting numbering, invoicing and submission into separate services with separa
 ## Decision
 A **modular monolith** on .NET 10 / ASP.NET Core, one deployable, one PostgreSQL database.
 
-Modules (bounded contexts): `Invoicing`, `Taxation`, `Compliance.Teif`, `Submission`, `Audit`, `Identity`.
+Modules (bounded contexts): `Invoicing`, `Taxation`, `Compliance.Teif`, `Submission`, `Audit`, `Identity` *(plus `Documents`, added in Phase 8 Part A per [ADR 0009](0009-pdf-qr-document-generation.md))*.
 
 **Issue transaction.** One local ACID transaction performs: validate the draft → allocate the next number from the tenant/series/year counter row (row lock via INSERT … ON CONFLICT DO UPDATE … RETURNING, A22) → seal the business content (content hash) → set state `Issued` → append the audit event → insert the outbox message. Signing and submission happen afterwards (ADR 0003).
 
@@ -38,6 +38,8 @@ These rules are enforced by the architecture tests (`ModuleBoundaryTests`). Each
 3. **Rule 3:** module assemblies do not reference the Api host.
 4. **Rule 4:** the only public types in a module implementation assembly are `*ModuleExtensions`.
 5. **Rule 5:** `IgnoreQueryFilters` may be called only from allow-listed types: `AdministrativeInvoiceQueryHandler` (Invoicing) and `AuthenticationService` (Identity login lookup, ADR 0005). Enforced by an IL scan with a non-vacuity test.
+
+*(Rules R6–R8—JWT lifetime/TimeProvider guard, shared test-factory worker disablement, and `BackgroundTenantContext.SetTenant` confinement—were added in subsequent phases; see [docs/architecture.md](../architecture.md#enforced-architecture-rules-r1r8).)*
 
 ## Consequences
 

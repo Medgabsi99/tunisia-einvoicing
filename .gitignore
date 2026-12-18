@@ -31,3 +31,9 @@ publish/
 artifacts/
 playwright-report/
 test-results/
+## k6 load-test outputs
+loadtest/results/
+k6-summary*.json
+## Demo outputs
+demo.pdf
+*.demo.pdf

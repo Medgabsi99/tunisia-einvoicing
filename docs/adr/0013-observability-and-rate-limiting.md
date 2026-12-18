@@ -10,7 +10,7 @@
 
 Phases 1–9 delivered the modular monolith API, cryptographic signing, asynchronous MOCK TTN submission worker, QuestPDF + mock QR generation, per-tenant hash-chained audit trail, Angular `22.3.x` Web UI, and unprivileged `nginx` reverse proxy. Phase 5 introduced per-IP `LoginPolicy` throttling (`10` req/min sliding window + `3` concurrent requests), and Phase 9 Part B added opt-in `UseForwardedHeaders` middleware (`X-Forwarded-For` only, `ForwardLimit = 1`, explicit `ForwardedHeaders:KnownNetworks`).
 
-Phase 10 Part A adds production-grade **observability** (OpenTelemetry traces, metrics, and log correlation without leaking PII or secrets) and **general API rate limiting** across authenticated, anonymous, and expensive endpoints.
+Phase 10 Part A adds structured **observability** (OpenTelemetry traces, metrics, and log correlation without leaking PII or secrets) and **general API rate limiting** across authenticated, anonymous, and expensive endpoints.
 
 ---
 
@@ -90,7 +90,7 @@ All limits bind from `RateLimiting` (`ValidateOnStart` enforced via `ValidateApi
 |---|---|---|---|
 | `LoginPolicy` | `POST /api/v1/auth/login` | `RemoteIpAddress` | `PermitLimit = 10`, `ConcurrencyLimit = 3`, `QueueLimit = 0` |
 | `GlobalLimiter` | All API endpoints (except `/health*` and Dev/Testing `/openapi*`) | `user:{sub}` if authenticated; `ip:{RemoteIpAddress}` if anonymous | `PermitLimit = 120`, `QueueLimit = 0` |
-| `ExpensiveEndpointPolicy` | `GET /api/v1/invoices/{id}/pdf`, `GET /api/v1/audit/verify`, `POST /api/v1/invoices/{id}/submit` | `user:{sub}` if authenticated; `ip:{RemoteIpAddress}` if anonymous | `PermitLimit = 20`, `QueueLimit = 0` |
+| `ExpensiveEndpointPolicy` | `GET /api/v1/invoices/{id}/pdf`, `GET /api/v1/audit/verify`, `POST /api/v1/invoices/{id}/submit`, `POST /api/v1/invoices/{id}/submission/resubmit` *(added in [ADR 0014](0014-dead-letter-resubmit-and-load-testing.md))* | `user:{sub}` if authenticated; `ip:{RemoteIpAddress}` if anonymous | `PermitLimit = 20`, `QueueLimit = 0` |
 
 - **Exemptions:** `/health`, `/health/live`, `/health/ready`, and Development/Testing `/openapi/*` use both `RateLimitPartition.GetNoLimiter("exempt")` and `.DisableRateLimiting()`. Angular static assets served by `nginx` (`web`) never hit the API limiter.
 - **429 Contract & Web UI Feedback:** `OnRejected` emits HTTP `429`, `Retry-After` integer seconds (`>= 1`), `Content-Type: application/problem+json`, `code: "rate_limit.exceeded"`, and `traceId`. `rate_limit.exceeded` is registered in `openapi/problem-codes.json` (bidirectionally checked by `WebProblemCodesSyncTests`) and handled in Angular's `ApiErrorMapper` to display localized French/English guidance including retry seconds when `Retry-After` is present.

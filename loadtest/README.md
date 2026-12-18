@@ -31,7 +31,7 @@ Self-contained load test using a pinned **`grafana/k6:0.55.0`** container image 
    - `SEED_DEV_USERS=true`
    - `DEV_SEED_PASSWORD=<your-dev-seed-password>`
 2. Ensure Docker Engine is running.
-   *(Note: image tag `grafana/k6:0.55.0` is pinned in [`loadtest/run-loadtest.ps1`](loadtest/run-loadtest.ps1); verify pullability from an unrestricted Docker host — it could not be pulled on the restricted authoring host because Docker Hub TLS failed with `x509`.)*
+   *(Note: image tag `grafana/k6:0.55.0` is pinned in [`run-loadtest.ps1`](run-loadtest.ps1); verify pullability from an unrestricted Docker host — it could not be pulled on the restricted authoring host because Docker Hub TLS failed with `x509`.)*
 
 ---
 
