@@ -75,3 +75,31 @@ public sealed class SubmissionGatewayUnavailableException : Exception
     {
     }
 }
+
+public sealed class SubmissionNotResubmittableException : Exception
+{
+    public const string ErrorCode = "submission.not_resubmittable";
+
+    public string CurrentState { get; }
+    public string Code { get; } = ErrorCode;
+
+    public SubmissionNotResubmittableException(string currentState)
+        : base($"Submission cannot be resubmitted in '{currentState}' state; only DeadLettered submissions can be resubmitted.")
+    {
+        CurrentState = currentState;
+    }
+}
+
+public sealed class SubmissionMaxResubmitsExceededException : Exception
+{
+    public const string ErrorCode = "submission.max_resubmits_exceeded";
+
+    public int MaxResubmits { get; }
+    public string Code { get; } = ErrorCode;
+
+    public SubmissionMaxResubmitsExceededException(int maxResubmits)
+        : base($"Maximum number of manual resubmits ({maxResubmits}) has been exceeded for this invoice.")
+    {
+        MaxResubmits = maxResubmits;
+    }
+}

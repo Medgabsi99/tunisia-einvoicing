@@ -536,3 +536,28 @@ Grafana UI (default local credentials: `admin` / `admin`) listens strictly on `h
   - `GlobalLimiter`: `120` req/`60s` sliding window across API endpoints, partitioned by JWT `sub` (`user:{sub}`) for authenticated users or `RemoteIpAddress` (`ip:{ip}`) for anonymous callers (running **after** `UseAuthentication()`). Health checks (`/health`, `/health/live`, `/health/ready`) and Development/Testing `/openapi/*` are exempt.
   - `ExpensiveEndpointPolicy`: `20` req/`60s` sliding window partitioned by `user:{sub}` (or `ip:{ip}`) on `GET /api/v1/invoices/{id}/pdf`, `GET /api/v1/audit/verify`, and `POST /api/v1/invoices/{id}/submit`.
 - **429 Contract:** Returns `application/problem+json` with `status: 429`, `code: "rate_limit.exceeded"`, `traceId`, and `Retry-After` seconds (`>= 1`). Angular's `ApiErrorMapper` renders localized French/English retry guidance when `Retry-After` is present.
+
+## Dead-Letter Resubmit & Docker `k6` Load Test (Phase 10 Part B)
+
+Phase 10 Part B resolves `OPEN question 25` and adds out-of-solution concurrency load testing ([ADR 0014](docs/adr/0014-dead-letter-resubmit-and-load-testing.md)):
+
+### Dead-Lettered Submission Recovery (`POST /api/v1/invoices/{id}/submission/resubmit`)
+
+- **Authorization & Throttling:** `Admin` only (`submission:resubmit` policy -> `Accountant`/`Auditor` get `403`, unauthenticated gets `401`) behind `ExpensiveEndpointPolicy`.
+- **Safe Idempotent Re-Queue (`A95`):** Transitions **only** `DeadLettered` rows on `Submitted` invoices back to `Pending` (`409 submission.not_resubmittable` otherwise; `404 invoice.not_found` for missing/cross-tenant invoices) under a PostgreSQL `FOR UPDATE` lock while preserving `submission.Id` as the gateway `Idempotency-Key` (replaying any prior accepted-but-response-lost registration rather than registering twice).
+- **Caps & Audit:** Enforces configurable `Submission:Resubmit:MaxResubmits` (default `5`, `0..100`, `409 submission.max_resubmits_exceeded` above cap), keeps prior attempt/audit records intact, writes `InvoiceSubmissionResubmitted` atomically in the same `IUnitOfWork` transaction, and records `Submission.Resubmit` / `einvoicing.submission.resubmitted` telemetry.
+
+### Dockerized `k6` Load Test & Post-Run Integrity Checks
+
+- **Opt-In & Isolated:** `loadtest/` (pinned `grafana/k6:0.55.0`) sits outside `TunisiaEInvoicing.sln` and default CI jobs, paired with `docker/docker-compose.loadtest.yml` (raises `RateLimiting__*` buckets **strictly for local load testing**) targeting `http://api:8080` directly (bypassing `nginx`).
+- **Run Command & Integrity Verification:** Runs `read_mix`, `write_flow` (`POST /invoices -> /issue -> /sign -> /submit`), and `idempotent_replay`, then runs a progress-based queue drain (`-SubmissionStallTimeoutSeconds` `60s` default stall timeout, `-SubmissionDrainMaxSeconds` `900s` default max wait; printing `backlogAtK6End`, `drainSeconds`, and `observedTerminalPerSec` and asserting `rejected=0` / `deadLettered=0`, noting `MockTtnGateway` faults on sequence suffixes `9996`–`9999`), valid `GET /api/v1/audit/verify` hash chain (`isValid == true`), and strictly unique **gapless** invoice numbers (`psql`):
+
+```powershell
+.\loadtest\run-loadtest.ps1
+# custom stall / max drain limits (Windows PowerShell 5.1 or pwsh):
+.\loadtest\run-loadtest.ps1 -SubmissionStallTimeoutSeconds 60 -SubmissionDrainMaxSeconds 900
+# or with PowerShell 7+:
+pwsh -NoProfile -File .\loadtest\run-loadtest.ps1
+```
+
+See [loadtest/README.md](loadtest/README.md) for parameters, `--profile observability` (`http://127.0.0.1:3000`) correlation, and local single-run native results (all runs reflect one developer laptop + MOCK TTN gateway only, never production capacity claims).

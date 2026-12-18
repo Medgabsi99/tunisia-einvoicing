@@ -69,6 +69,27 @@ internal sealed class InvoiceSubmissionStateService : IInvoiceSubmissionStateSer
             SignerKind: row.SignerKind);
     }
 
+    public async Task<string?> GetInvoiceStatusAsync(
+        Guid invoiceId,
+        CancellationToken cancellationToken = default)
+    {
+        if (invoiceId == Guid.Empty)
+        {
+            return null;
+        }
+
+        _ = _tenantContext.CurrentTenantId;
+
+        // Tenant-filtered via InvoicingDbContext global query filter; never uses IgnoreQueryFilters().
+        var status = await _dbContext.Invoices
+            .AsNoTracking()
+            .Where(i => i.Id == new InvoiceId(invoiceId))
+            .Select(i => (InvoiceStatus?)i.Status)
+            .FirstOrDefaultAsync(cancellationToken);
+
+        return status?.ToString();
+    }
+
     public async Task MarkSubmittedAsync(
         Guid invoiceId,
         DateTimeOffset submittedAt,

@@ -1,0 +1,12 @@
+# OPT-IN LOAD TEST OVERRIDE ONLY — NEVER USE OUTSIDE LOCAL / ISOLATED LOAD TESTING.
+# Raises ApiRateLimitingOptions buckets on the api service so k6 traffic is not throttled by HTTP 429.
+# Default rate limits in appsettings.json and docker/docker-compose.yml remain unchanged.
+# Usage:
+#   docker compose -f docker/docker-compose.yml -f docker/docker-compose.loadtest.yml up --build -d
+services:
+  api:
+    environment:
+      RateLimiting__Login__PermitLimit: "10000"
+      RateLimiting__Login__ConcurrencyLimit: "1000"
+      RateLimiting__Global__PermitLimit: "100000"
+      RateLimiting__Expensive__PermitLimit: "50000"

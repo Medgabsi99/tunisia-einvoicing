@@ -66,6 +66,7 @@ public sealed class AuditCompletenessAndTamperTests
         [("POST", "/api/v1/invoices/{id}/credit-notes")] = ["CreditNoteDraftCreated"],
         [("POST", "/api/v1/invoices/{id}/sign")] = ["InvoiceSigned", "InvoiceSigningFailed"],
         [("POST", "/api/v1/invoices/{id}/submit")] = ["InvoiceSubmissionQueued"],
+        [("POST", "/api/v1/invoices/{id}/submission/resubmit")] = ["InvoiceSubmissionResubmitted"],
         [("POST", "/api/v1/verification/users/{userId:guid}/deactivate")] = ["UserDeactivated"]
     };
 
@@ -251,6 +252,10 @@ public sealed class AuditCompletenessAndTamperTests
         await MakePendingRowDueNowAsync(draft.Id);
         await worker.ProcessSingleBatchAsync(CancellationToken.None);
 
+        // Resubmit dead-lettered inv3 as Admin -> InvoiceSubmissionResubmitted (requeues inv3 -> Pending)
+        var resubmit3 = await clientAdmin.PostAsync($"/api/v1/invoices/{inv3Id}/submission/resubmit", null);
+        Assert.Equal(HttpStatusCode.Accepted, resubmit3.StatusCode);
+
         // 6. Query GET /api/v1/audit and GET /api/v1/audit/verify as Auditor
         var auditorToken = await LoginAsync(clientAuditor, auditorEmail, password);
         clientAuditor.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", auditorToken);
@@ -271,7 +276,8 @@ public sealed class AuditCompletenessAndTamperTests
                 "TenantProfileCreated",
                 "TenantProfileUpdated",
                 "SubmissionAttemptFailed",
-                "SubmissionDeadLettered"
+                "SubmissionDeadLettered",
+                "InvoiceSubmissionResubmitted"
             ])
             .Distinct(StringComparer.Ordinal);
 

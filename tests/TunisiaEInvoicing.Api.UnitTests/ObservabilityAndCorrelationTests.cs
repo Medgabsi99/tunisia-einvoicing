@@ -212,6 +212,11 @@ public sealed class ObservabilityAndCorrelationTests
                 TunisiaEInvoicingTelemetry.RecordInvoiceSubmitted(submitAct);
             }
 
+            using (var resubmitAct = TunisiaEInvoicingTelemetry.StartSubmissionResubmit())
+            {
+                TunisiaEInvoicingTelemetry.RecordSubmissionResubmitted(resubmitAct, resubmitCount: 1);
+            }
+
             using (var claimAct = TunisiaEInvoicingTelemetry.StartSubmissionWorkerClaim())
             {
                 TunisiaEInvoicingTelemetry.RecordSubmissionWorkerBatch(claimAct, claimedCount: 2, reapedCount: 0);
@@ -241,6 +246,7 @@ public sealed class ObservabilityAndCorrelationTests
         Assert.Contains(domainSpans, s => s.OperationName == "Invoice.Issue");
         Assert.Contains(domainSpans, s => s.OperationName == "Invoice.Sign");
         Assert.Contains(domainSpans, s => s.OperationName == "Invoice.Submit");
+        Assert.Contains(domainSpans, s => s.OperationName == "Submission.Resubmit");
         Assert.Contains(domainSpans, s => s.OperationName == "Submission.Worker.Claim");
         Assert.Contains(domainSpans, s => s.OperationName == "Submission.Worker.Attempt");
         Assert.Contains(domainSpans, s => s.OperationName == "Audit.Chain.Verify");
@@ -261,6 +267,7 @@ public sealed class ObservabilityAndCorrelationTests
         Assert.Contains(exportedMetrics, m => m.Name == "einvoicing.invoices.issued");
         Assert.Contains(exportedMetrics, m => m.Name == "einvoicing.invoices.signed");
         Assert.Contains(exportedMetrics, m => m.Name == "einvoicing.invoices.submitted");
+        Assert.Contains(exportedMetrics, m => m.Name == "einvoicing.submission.resubmitted");
         Assert.Contains(exportedMetrics, m => m.Name == "einvoicing.submission.worker.claims");
         Assert.Contains(exportedMetrics, m => m.Name == "einvoicing.submission.attempts");
         Assert.Contains(exportedMetrics, m => m.Name == "einvoicing.audit.verifications");

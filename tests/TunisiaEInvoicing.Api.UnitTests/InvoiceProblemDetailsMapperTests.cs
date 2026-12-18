@@ -42,6 +42,20 @@ public sealed class InvoiceProblemDetailsMapperTests
     }
 
     [Fact]
+    public void FromException_SubmissionResubmitExceptions_MapTo409WithSpecificCodes()
+    {
+        var notResubmittable = InvoiceProblemDetailsMapper.FromException(
+            new SubmissionNotResubmittableException("Succeeded"));
+        Assert.Equal(StatusCodes.Status409Conflict, notResubmittable.StatusCode);
+        Assert.Equal("submission.not_resubmittable", notResubmittable.Code);
+
+        var maxExceeded = InvoiceProblemDetailsMapper.FromException(
+            new SubmissionMaxResubmitsExceededException(5));
+        Assert.Equal(StatusCodes.Status409Conflict, maxExceeded.StatusCode);
+        Assert.Equal("submission.max_resubmits_exceeded", maxExceeded.Code);
+    }
+
+    [Fact]
     public void FromException_NumberSequenceOverflow_MapsTo422WithOverflowCode()
     {
         var ex = new NumberSequenceOverflowException("FAC", 2026, 1_000_000, "Sequence overflow.");
@@ -340,6 +354,17 @@ public sealed class InvoiceProblemDetailsMapperTests
             Assert.Equal("An unexpected error occurred.", submitDoc.RootElement.GetProperty("detail").GetString());
         }
 
+        // POST /submission/resubmit -> 500 generic
+        var resubmitResp = await client.PostAsync($"/api/v1/invoices/{id}/submission/resubmit", null);
+        Assert.Equal(HttpStatusCode.InternalServerError, resubmitResp.StatusCode);
+        var resubmitBody = await resubmitResp.Content.ReadAsStringAsync();
+        Assert.DoesNotContain(secretMarker, resubmitBody, StringComparison.Ordinal);
+        using (var resubmitDoc = JsonDocument.Parse(resubmitBody))
+        {
+            Assert.Equal("server.internal_error", resubmitDoc.RootElement.GetProperty("code").GetString());
+            Assert.Equal("An unexpected error occurred.", resubmitDoc.RootElement.GetProperty("detail").GetString());
+        }
+
         // GET /submission -> 500 generic
         var statusResp = await client.GetAsync($"/api/v1/invoices/{id}/submission");
         Assert.Equal(HttpStatusCode.InternalServerError, statusResp.StatusCode);
@@ -390,6 +415,9 @@ public sealed class InvoiceProblemDetailsMapperTests
         public Task<SubmissionEnqueueResultDto> EnqueueAsync(Guid invoiceId, CancellationToken cancellationToken = default)
             => throw new InvalidOperationException(marker);
 
+        public Task<SubmissionResubmitResultDto> ResubmitAsync(Guid invoiceId, Guid actorUserId, CancellationToken cancellationToken = default)
+            => throw new InvalidOperationException(marker);
+
         public Task<SubmissionStatusDto?> GetStatusAsync(Guid invoiceId, CancellationToken cancellationToken = default)
             => throw new InvalidOperationException(marker);
     }
@@ -397,6 +425,9 @@ public sealed class InvoiceProblemDetailsMapperTests
     private sealed class ThrowingReceiptReader(string marker) : IInvoiceSubmissionStateService
     {
         public Task<SignedInvoiceSubmissionDocumentDto?> GetSignedDocumentForSubmissionAsync(Guid invoiceId, CancellationToken cancellationToken = default)
+            => throw new InvalidOperationException(marker);
+
+        public Task<string?> GetInvoiceStatusAsync(Guid invoiceId, CancellationToken cancellationToken = default)
             => throw new InvalidOperationException(marker);
 
         public Task MarkSubmittedAsync(Guid invoiceId, DateTimeOffset submittedAt, CancellationToken cancellationToken = default)

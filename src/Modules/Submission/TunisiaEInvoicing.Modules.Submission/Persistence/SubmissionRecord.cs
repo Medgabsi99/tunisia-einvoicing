@@ -14,6 +14,9 @@ internal sealed class SubmissionRecord
     public DateTimeOffset? LeaseExpiresAt { get; private set; }
     public Guid? ClaimToken { get; private set; }
     public string? LastErrorCode { get; private set; }
+    public int ResubmitCount { get; private set; }
+    public DateTimeOffset? LastResubmittedAt { get; private set; }
+    public Guid? LastResubmittedByUserId { get; private set; }
     public DateTimeOffset CreatedAt { get; private set; }
     public DateTimeOffset UpdatedAt { get; private set; }
 
@@ -35,6 +38,9 @@ internal sealed class SubmissionRecord
             LeaseExpiresAt = null,
             ClaimToken = null,
             LastErrorCode = null,
+            ResubmitCount = 0,
+            LastResubmittedAt = null,
+            LastResubmittedByUserId = null,
             CreatedAt = now,
             UpdatedAt = now
         };
@@ -83,6 +89,31 @@ internal sealed class SubmissionRecord
         LeaseExpiresAt = null;
         ClaimToken = null;
         LastErrorCode = TruncateCode(errorCode);
+        UpdatedAt = now;
+    }
+
+    public void RequeueFromDeadLetter(Guid actorUserId, DateTimeOffset now)
+    {
+        if (actorUserId == Guid.Empty)
+        {
+            throw new ArgumentException("Actor user ID is required.", nameof(actorUserId));
+        }
+
+        if (State != SubmissionState.DeadLettered)
+        {
+            throw new InvalidOperationException($"Submission cannot be resubmitted in '{State}' state.");
+        }
+
+        // Preserve Id (reused as gateway Idempotency-Key) and append-only attempt history in audit_logs.
+        State = SubmissionState.Pending;
+        AttemptCount = 0;
+        NextAttemptAt = now;
+        LeaseExpiresAt = null;
+        ClaimToken = null;
+        LastErrorCode = null;
+        ResubmitCount++;
+        LastResubmittedAt = now;
+        LastResubmittedByUserId = actorUserId;
         UpdatedAt = now;
     }
 

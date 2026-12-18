@@ -1,0 +1,83 @@
+name: Load Test (Manual k6 Smoke)
+
+on:
+  workflow_dispatch:
+    inputs:
+      duration:
+        description: 'k6 scenario duration (keep short on CI runners)'
+        required: false
+        default: '20s'
+        type: string
+      read_rate:
+        description: 'Read mix arrival rate (iterations/sec)'
+        required: false
+        default: '3'
+        type: string
+      write_rate:
+        description: 'Full write lifecycle arrival rate (flows/sec)'
+        required: false
+        default: '1'
+        type: string
+      replay_rate:
+        description: 'Idempotent replay arrival rate (req/sec)'
+        required: false
+        default: '1'
+        type: string
+
+permissions:
+  contents: read
+
+concurrency:
+  group: loadtest-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  k6-loadtest:
+    name: k6 Load & Integrity Check
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+
+    steps:
+      - name: Checkout Code
+        uses: actions/checkout@v5
+
+      - name: Create temporary docker/.env
+        shell: bash
+        run: |
+          cp .env.example docker/.env
+          LT_DB_PASSWORD=$(openssl rand -hex 24)
+          LT_DEV_SEED_PASSWORD="Aa1!$(openssl rand -hex 16)"
+          LT_MOCK_TTN_API_KEY=$(openssl rand -hex 24)
+          echo "::add-mask::${LT_DB_PASSWORD}"
+          echo "::add-mask::${LT_DEV_SEED_PASSWORD}"
+          echo "::add-mask::${LT_MOCK_TTN_API_KEY}"
+          sed -i "s/^POSTGRES_PASSWORD=.*/POSTGRES_PASSWORD=${LT_DB_PASSWORD}/" docker/.env
+          sed -i "s/^APPLY_MIGRATIONS=.*/APPLY_MIGRATIONS=true/" docker/.env
+          sed -i "s/^SEED_DEV_USERS=.*/SEED_DEV_USERS=true/" docker/.env
+          sed -i "s/^DEV_SEED_PASSWORD=.*/DEV_SEED_PASSWORD=${LT_DEV_SEED_PASSWORD}/" docker/.env
+          if grep -q "^MOCK_TTN_API_KEY=" docker/.env; then
+            sed -i "s/^MOCK_TTN_API_KEY=.*/MOCK_TTN_API_KEY=${LT_MOCK_TTN_API_KEY}/" docker/.env
+          else
+            echo "MOCK_TTN_API_KEY=${LT_MOCK_TTN_API_KEY}" >> docker/.env
+          fi
+
+      - name: Run k6 Load Test & Post-Run Integrity Verification
+        shell: pwsh
+        env:
+          LT_DURATION: ${{ inputs.duration }}
+          LT_READ_RATE: ${{ inputs.read_rate }}
+          LT_WRITE_RATE: ${{ inputs.write_rate }}
+          LT_REPLAY_RATE: ${{ inputs.replay_rate }}
+        run: |
+          ./loadtest/run-loadtest.ps1 `
+            -Duration $env:LT_DURATION `
+            -ReadRate ([int]$env:LT_READ_RATE) `
+            -WriteRate ([int]$env:LT_WRITE_RATE) `
+            -ReplayRate ([int]$env:LT_REPLAY_RATE)
+
+      - name: Cleanup Compose Stack and Temporary Environment
+        if: always()
+        shell: bash
+        run: |
+          docker compose -f docker/docker-compose.yml -f docker/docker-compose.loadtest.yml down -v || true
+          rm -f docker/.env

@@ -432,4 +432,22 @@ public sealed class SubmissionOptionsAndRetryTests
         Assert.Equal(GatewayOutcomeKind.Transient, networkOutcome.Kind);
         Assert.Equal("submission.gateway_unavailable", networkOutcome.ErrorCode);
     }
+
+    [Fact]
+    public void ResubmitOptionsValidator_EnforcesBoundsZeroToOneHundred()
+    {
+        var defaults = new SubmissionResubmitOptions();
+        Assert.Equal(5, defaults.MaxResubmits);
+
+        var validator = new SubmissionResubmitOptionsValidator();
+        Assert.True(validator.Validate(null, new SubmissionResubmitOptions { MaxResubmits = 0 }).Succeeded);
+        Assert.True(validator.Validate(null, new SubmissionResubmitOptions { MaxResubmits = 5 }).Succeeded);
+        Assert.True(validator.Validate(null, new SubmissionResubmitOptions { MaxResubmits = 100 }).Succeeded);
+
+        var belowMin = validator.Validate(null, new SubmissionResubmitOptions { MaxResubmits = -1 });
+        Assert.True(belowMin.Failed);
+
+        var aboveMax = validator.Validate(null, new SubmissionResubmitOptions { MaxResubmits = 101 });
+        Assert.True(aboveMax.Failed);
+    }
 }

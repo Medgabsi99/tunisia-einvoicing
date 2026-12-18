@@ -12,15 +12,18 @@ using System.Text;
 using System.Text.Json;
 using System.Threading;
 using System.Threading.Tasks;
+using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
 using Microsoft.Extensions.Logging;
 using Npgsql;
 using TunisiaEInvoicing.Infrastructure.Shared;
+using TunisiaEInvoicing.MockTtnGateway;
 using TunisiaEInvoicing.Modules.Audit.Contracts;
 using TunisiaEInvoicing.Modules.Invoicing.Contracts;
 using TunisiaEInvoicing.Modules.Submission;
 using TunisiaEInvoicing.Modules.Submission.Contracts;
+using TunisiaEInvoicing.Modules.Submission.Persistence;
 using Xunit;
 
 [Collection(SubmissionPostgresDatabaseTestDefinition.Name)]
@@ -659,6 +662,9 @@ INSERT INTO invoicing.invoices (
         public Task<SignedInvoiceSubmissionDocumentDto?> GetSignedDocumentForSubmissionAsync(Guid invoiceId, CancellationToken cancellationToken = default)
             => inner.GetSignedDocumentForSubmissionAsync(invoiceId, cancellationToken);
 
+        public Task<string?> GetInvoiceStatusAsync(Guid invoiceId, CancellationToken cancellationToken = default)
+            => inner.GetInvoiceStatusAsync(invoiceId, cancellationToken);
+
         public Task MarkSubmittedAsync(Guid invoiceId, DateTimeOffset submittedAt, CancellationToken cancellationToken = default)
             => inner.MarkSubmittedAsync(invoiceId, submittedAt, cancellationToken);
 
@@ -1230,6 +1236,9 @@ WHERE id = @id AND tenant_id = @tenantId;";
             return inner.GetSignedDocumentForSubmissionAsync(invoiceId, cancellationToken);
         }
 
+        public Task<string?> GetInvoiceStatusAsync(Guid invoiceId, CancellationToken cancellationToken = default)
+            => inner.GetInvoiceStatusAsync(invoiceId, cancellationToken);
+
         public Task MarkSubmittedAsync(Guid invoiceId, DateTimeOffset submittedAt, CancellationToken cancellationToken = default)
             => inner.MarkSubmittedAsync(invoiceId, submittedAt, cancellationToken);
 
@@ -1253,6 +1262,9 @@ WHERE id = @id AND tenant_id = @tenantId;";
             onCall();
             throw new InvalidOperationException("Simulated persistent state service failure.");
         }
+
+        public Task<string?> GetInvoiceStatusAsync(Guid invoiceId, CancellationToken cancellationToken = default)
+            => throw new InvalidOperationException("Simulated persistent state service failure.");
 
         public Task MarkSubmittedAsync(Guid invoiceId, DateTimeOffset submittedAt, CancellationToken cancellationToken = default)
             => throw new InvalidOperationException("Simulated persistent state service failure.");
@@ -1475,6 +1487,321 @@ WHERE tenant_id = @t AND entity_id = @id;";
         auditScope.ServiceProvider.GetRequiredService<BackgroundTenantContext>().SetTenant(tenantId);
         var chainVerify = await auditScope.ServiceProvider.GetRequiredService<IAuditChainVerificationService>().VerifyCurrentTenantAsync();
         Assert.True(chainVerify.IsValid, chainVerify.FailureReason);
+    }
+
+    [Fact]
+    public void SubmissionDbContext_HasNoPendingModelChanges()
+    {
+        var options = new DbContextOptionsBuilder<SubmissionDbContext>()
+            .UseNpgsql(_fixture.ConnectionString, n => n.MigrationsHistoryTable("__EFMigrationsHistory", "submission"))
+            .Options;
+
+        using var context = new SubmissionDbContext(options, new DevTenantContext());
+        Assert.False(context.Database.HasPendingModelChanges());
+    }
+
+    [Fact]
+    public async Task ResubmitAsync_AfterTransientDeadLetter_CompletesToRegistered_PreservingPriorAuditHistoryAndValidChain()
+    {
+        var clock = new MutableTestTimeProvider(DateTimeOffset.UtcNow);
+        await DeferPendingRowsAsync();
+
+        // Phase 1: 503 outage with MaxAttempts=2 drives submission to DeadLettered
+        await using var spOutage = _fixture.BuildServiceProvider(
+            clock,
+            gatewayHandlerFactory: () => new ClassificationScenarioHandler("503_UNAVAILABLE"),
+            maxAttempts: 2,
+            jitterSample: 0.0);
+
+        var tenantId = TenantId.New();
+        var actorUserId = Guid.NewGuid();
+        var invoiceId = await CreateSignedInvoiceAsync(spOutage, tenantId);
+        var queued = await EnqueueAsync(spOutage, tenantId, invoiceId);
+
+        var outageWorker = spOutage.GetRequiredService<SubmissionWorker>();
+        await outageWorker.ProcessSingleBatchAsync(CancellationToken.None);
+        clock.AdvanceBy(TimeSpan.FromSeconds(10));
+        await outageWorker.ProcessSingleBatchAsync(CancellationToken.None);
+
+        var dead = await GetStatusAsync(spOutage, tenantId, invoiceId);
+        Assert.NotNull(dead);
+        Assert.Equal("DeadLettered", dead!.State);
+        Assert.Equal(2, dead.AttemptCount);
+
+        // Phase 2: Admin explicitly resubmits -> requeues back to Pending with AttemptCount=0 and ResubmitCount=1
+        SubmissionResubmitResultDto resubmitted;
+        await using (var resubmitScope = spOutage.CreateAsyncScope())
+        {
+            resubmitScope.ServiceProvider.GetRequiredService<BackgroundTenantContext>().SetTenant(tenantId);
+            resubmitted = await resubmitScope.ServiceProvider.GetRequiredService<ISubmissionService>()
+                .ResubmitAsync(invoiceId, actorUserId);
+        }
+
+        Assert.Equal(queued.SubmissionId, resubmitted.SubmissionId);
+        Assert.Equal("Pending", resubmitted.State);
+        Assert.Equal(1, resubmitted.ResubmitCount);
+        Assert.Equal(actorUserId, resubmitted.ResubmittedByUserId);
+
+        // Phase 3: Healthy gateway + worker processes the requeued submission to Succeeded / Registered
+        var probe = new RecordingGatewayProbeHandler();
+        await using var spHealthy = _fixture.BuildServiceProvider(
+            clock,
+            gatewayHandlerFactory: () => probe,
+            maxAttempts: 2);
+
+        var healthyWorker = spHealthy.GetRequiredService<SubmissionWorker>();
+        var claimed = await healthyWorker.ProcessSingleBatchAsync(CancellationToken.None);
+        Assert.Equal(1, claimed);
+
+        var done = await GetStatusAsync(spHealthy, tenantId, invoiceId);
+        Assert.NotNull(done);
+        Assert.Equal("Succeeded", done!.State);
+        Assert.Equal(1, done.AttemptCount);
+        Assert.Equal(1, done.ResubmitCount);
+        Assert.Equal(actorUserId, done.LastResubmittedByUserId);
+        Assert.Null(done.LastErrorCode);
+
+        // Prior audit entries (SubmissionAttemptFailed, SubmissionDeadLettered) must remain intact alongside InvoiceSubmissionResubmitted and InvoiceRegistered
+        await using (var conn = new NpgsqlConnection(_fixture.ConnectionString))
+        {
+            await conn.OpenAsync();
+            await using var cmd = conn.CreateCommand();
+            cmd.CommandText = @"
+SELECT
+    COUNT(*) FILTER (WHERE action = 'SubmissionAttemptFailed'),
+    COUNT(*) FILTER (WHERE action = 'SubmissionDeadLettered'),
+    COUNT(*) FILTER (WHERE action = 'InvoiceSubmissionResubmitted'),
+    COUNT(*) FILTER (WHERE action = 'InvoiceRegistered')
+FROM audit.audit_logs
+WHERE tenant_id = @t AND entity_id = @id;";
+            cmd.Parameters.AddWithValue("@t", tenantId.Value);
+            cmd.Parameters.AddWithValue("@id", invoiceId.ToString());
+            await using var r = await cmd.ExecuteReaderAsync();
+            Assert.True(await r.ReadAsync());
+            Assert.Equal(2L, r.GetInt64(0));
+            Assert.Equal(1L, r.GetInt64(1));
+            Assert.Equal(1L, r.GetInt64(2));
+            Assert.Equal(1L, r.GetInt64(3));
+        }
+
+        await using var auditScope = spHealthy.CreateAsyncScope();
+        auditScope.ServiceProvider.GetRequiredService<BackgroundTenantContext>().SetTenant(tenantId);
+        var verify = await auditScope.ServiceProvider.GetRequiredService<IAuditChainVerificationService>().VerifyCurrentTenantAsync();
+        Assert.True(verify.IsValid, verify.FailureReason);
+    }
+
+    [Fact]
+    public async Task DeadLetterAfterAcceptedResponseLost_ThenAdminResubmit_ReusesSameIdempotencyKeyAndProducesSingleRegistration()
+    {
+        var clock = new MutableTestTimeProvider(DateTimeOffset.UtcNow);
+        await DeferPendingRowsAsync();
+
+        // Phase 1: MaxAttempts=1 + suffix 9997 -> MockTtnGateway registers invoice & returns 200 after delay,
+        // client times out at 350ms (ambiguous accepted-but-response-lost) and dead-letters the submission.
+        await using var spTimeout = _fixture.BuildServiceProvider(
+            clock,
+            attemptTimeoutMs: 350,
+            maxAttempts: 1,
+            jitterSample: 0.0);
+
+        var tenantId = TenantId.New();
+        var adminUserId = Guid.NewGuid();
+        var invoiceId = await CreateSignedInvoiceAsync(spTimeout, tenantId, seedLastSequenceBeforeIssue: 9996);
+
+        string docSha256;
+        await using (var docScope = spTimeout.CreateAsyncScope())
+        {
+            docScope.ServiceProvider.GetRequiredService<BackgroundTenantContext>().SetTenant(tenantId);
+            var doc = await docScope.ServiceProvider.GetRequiredService<IInvoiceSubmissionStateService>()
+                .GetSignedDocumentForSubmissionAsync(invoiceId);
+            Assert.NotNull(doc);
+            docSha256 = Convert.ToHexStringLower(SHA256.HashData(doc!.SignedDocumentBytes));
+        }
+
+        var queued = await EnqueueAsync(spTimeout, tenantId, invoiceId);
+        var workerTimeout = spTimeout.GetRequiredService<SubmissionWorker>();
+        await workerTimeout.ProcessSingleBatchAsync(CancellationToken.None);
+
+        var dead = await GetStatusAsync(spTimeout, tenantId, invoiceId);
+        Assert.NotNull(dead);
+        Assert.Equal("DeadLettered", dead!.State);
+        Assert.Equal(1, dead.AttemptCount);
+        Assert.Equal("submission.gateway_timeout", dead.LastErrorCode);
+
+        // MockTtnGateway MUST already hold exactly 1 issued registration for this signed document SHA-256
+        var store = _fixture.GatewayFactory.Services.GetRequiredService<MockTtnInMemoryStore>();
+        var issuedAfterTimeout = store.GetIssuedRegistrationsForDocument(docSha256);
+        var firstRegRef = Assert.Single(issuedAfterTimeout);
+        Assert.Equal(0, store.GetReplayCount(queued.SubmissionId.ToString("D")));
+
+        // Phase 2: Admin calls ResubmitAsync -> preserves SubmissionId as Idempotency-Key
+        await using (var resubmitScope = spTimeout.CreateAsyncScope())
+        {
+            resubmitScope.ServiceProvider.GetRequiredService<BackgroundTenantContext>().SetTenant(tenantId);
+            var resubmitted = await resubmitScope.ServiceProvider.GetRequiredService<ISubmissionService>()
+                .ResubmitAsync(invoiceId, adminUserId);
+            Assert.Equal(queued.SubmissionId, resubmitted.SubmissionId);
+            Assert.Equal("Pending", resubmitted.State);
+            Assert.Equal(1, resubmitted.ResubmitCount);
+        }
+
+        // Phase 3: Worker picks up the resubmitted row with full timeout and SAME SubmissionId
+        clock.AdvanceBy(TimeSpan.FromSeconds(5));
+        var probeHandler = new RecordingGatewayProbeHandler();
+        await using var spRecover = _fixture.BuildServiceProvider(
+            clock,
+            gatewayHandlerFactory: () => probeHandler,
+            attemptTimeoutMs: 10_000,
+            maxAttempts: 1);
+
+        var workerRecover = spRecover.GetRequiredService<SubmissionWorker>();
+        await workerRecover.ProcessSingleBatchAsync(CancellationToken.None);
+
+        var recovered = await GetStatusAsync(spRecover, tenantId, invoiceId);
+        Assert.NotNull(recovered);
+        Assert.Equal(queued.SubmissionId, recovered!.SubmissionId);
+        Assert.Equal("Succeeded", recovered.State);
+        Assert.Equal(1, recovered.ResubmitCount);
+
+        // Key safety proof: identical Idempotency-Key sent -> Mock gateway replayed stored outcome -> ZERO duplicate registration!
+        Assert.Equal([queued.SubmissionId.ToString("D")], probeHandler.SentIdempotencyKeys.ToArray());
+        Assert.Equal(1, probeHandler.ReplayedCount);
+        var issuedAfterResubmit = store.GetIssuedRegistrationsForDocument(docSha256);
+        var finalGatewayRegRef = Assert.Single(issuedAfterResubmit);
+        Assert.Equal(firstRegRef, finalGatewayRegRef);
+        Assert.True(store.GetReplayCount(queued.SubmissionId.ToString("D")) >= 1);
+
+        await using (var projScope = spRecover.CreateAsyncScope())
+        {
+            projScope.ServiceProvider.GetRequiredService<BackgroundTenantContext>().SetTenant(tenantId);
+            var proj = await projScope.ServiceProvider.GetRequiredService<IInvoiceSubmissionStateService>()
+                .GetSubmissionProjectionAsync(invoiceId);
+            Assert.NotNull(proj);
+            Assert.Equal(firstRegRef, proj!.RegistrationReference);
+
+            var chainVerify = await projScope.ServiceProvider.GetRequiredService<IAuditChainVerificationService>()
+                .VerifyCurrentTenantAsync();
+            Assert.True(chainVerify.IsValid, chainVerify.FailureReason);
+        }
+    }
+
+    [Fact]
+    public async Task ResubmitAsync_WaitsOnForUpdateRowLock_AndCompletesAfterBlockerRollsBack()
+    {
+        var clock = new MutableTestTimeProvider(DateTimeOffset.UtcNow);
+        await DeferPendingRowsAsync();
+        await using var sp = _fixture.BuildServiceProvider(
+            clock,
+            gatewayHandlerFactory: () => new ClassificationScenarioHandler("503_UNAVAILABLE"),
+            maxAttempts: 1,
+            jitterSample: 0.0);
+
+        var tenantId = TenantId.New();
+        var adminUserId = Guid.NewGuid();
+        var invoiceId = await CreateSignedInvoiceAsync(sp, tenantId);
+        var queued = await EnqueueAsync(sp, tenantId, invoiceId);
+        await sp.GetRequiredService<SubmissionWorker>().ProcessSingleBatchAsync(CancellationToken.None);
+
+        var dead = await GetStatusAsync(sp, tenantId, invoiceId);
+        Assert.Equal("DeadLettered", dead!.State);
+
+        await using var blockerConn = new NpgsqlConnection(_fixture.ConnectionString);
+        await blockerConn.OpenAsync();
+        await using var blockerTx = await blockerConn.BeginTransactionAsync();
+        await using (var lockCmd = blockerConn.CreateCommand())
+        {
+            lockCmd.Transaction = blockerTx;
+            lockCmd.CommandText = "SELECT id FROM submission.submissions WHERE tenant_id = @t AND invoice_id = @i FOR UPDATE;";
+            lockCmd.Parameters.AddWithValue("@t", tenantId.Value);
+            lockCmd.Parameters.AddWithValue("@i", invoiceId);
+            Assert.Equal(queued.SubmissionId, (Guid)(await lockCmd.ExecuteScalarAsync())!);
+        }
+
+        using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(15));
+        var started = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var resubmitTask = Task.Run(async () =>
+        {
+            await using var scope = sp.CreateAsyncScope();
+            scope.ServiceProvider.GetRequiredService<BackgroundTenantContext>().SetTenant(tenantId);
+            var svc = scope.ServiceProvider.GetRequiredService<ISubmissionService>();
+            started.TrySetResult();
+            return await svc.ResubmitAsync(invoiceId, adminUserId, cts.Token);
+        }, cts.Token);
+
+        await started.Task.WaitAsync(TimeSpan.FromSeconds(5));
+        var finishedWhileLocked = await Task.WhenAny(resubmitTask, Task.Delay(750)) == resubmitTask;
+        Assert.False(finishedWhileLocked, "ResubmitAsync must block on SELECT ... FOR UPDATE until blocker transaction ends.");
+
+        await blockerTx.RollbackAsync();
+
+        var result = await resubmitTask.WaitAsync(TimeSpan.FromSeconds(10));
+        Assert.Equal(queued.SubmissionId, result.SubmissionId);
+        Assert.Equal("Pending", result.State);
+        Assert.Equal(1, result.ResubmitCount);
+    }
+
+    [Fact]
+    public async Task ResubmitAsync_WaitsOnForUpdateRowLock_AndThrowsNotResubmittableAfterBlockerCommitsPending()
+    {
+        var clock = new MutableTestTimeProvider(DateTimeOffset.UtcNow);
+        await DeferPendingRowsAsync();
+        await using var sp = _fixture.BuildServiceProvider(
+            clock,
+            gatewayHandlerFactory: () => new ClassificationScenarioHandler("503_UNAVAILABLE"),
+            maxAttempts: 1,
+            jitterSample: 0.0);
+
+        var tenantId = TenantId.New();
+        var adminUserId = Guid.NewGuid();
+        var invoiceId = await CreateSignedInvoiceAsync(sp, tenantId);
+        var queued = await EnqueueAsync(sp, tenantId, invoiceId);
+        await sp.GetRequiredService<SubmissionWorker>().ProcessSingleBatchAsync(CancellationToken.None);
+
+        var dead = await GetStatusAsync(sp, tenantId, invoiceId);
+        Assert.Equal("DeadLettered", dead!.State);
+
+        await using var blockerConn = new NpgsqlConnection(_fixture.ConnectionString);
+        await blockerConn.OpenAsync();
+        await using var blockerTx = await blockerConn.BeginTransactionAsync();
+        await using (var lockCmd = blockerConn.CreateCommand())
+        {
+            lockCmd.Transaction = blockerTx;
+            lockCmd.CommandText = "SELECT id FROM submission.submissions WHERE tenant_id = @t AND invoice_id = @i FOR UPDATE;";
+            lockCmd.Parameters.AddWithValue("@t", tenantId.Value);
+            lockCmd.Parameters.AddWithValue("@i", invoiceId);
+            Assert.Equal(queued.SubmissionId, (Guid)(await lockCmd.ExecuteScalarAsync())!);
+        }
+
+        using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(15));
+        var started = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var resubmitTask = Task.Run(async () =>
+        {
+            await using var scope = sp.CreateAsyncScope();
+            scope.ServiceProvider.GetRequiredService<BackgroundTenantContext>().SetTenant(tenantId);
+            var svc = scope.ServiceProvider.GetRequiredService<ISubmissionService>();
+            started.TrySetResult();
+            return await svc.ResubmitAsync(invoiceId, adminUserId, cts.Token);
+        }, cts.Token);
+
+        await started.Task.WaitAsync(TimeSpan.FromSeconds(5));
+        var finishedWhileLocked = await Task.WhenAny(resubmitTask, Task.Delay(750)) == resubmitTask;
+        Assert.False(finishedWhileLocked, "ResubmitAsync must block on SELECT ... FOR UPDATE until blocker transaction ends.");
+
+        await using (var updateCmd = blockerConn.CreateCommand())
+        {
+            updateCmd.Transaction = blockerTx;
+            updateCmd.CommandText = "UPDATE submission.submissions SET state = 1, attempt_count = 0, updated_at = NOW() WHERE tenant_id = @t AND invoice_id = @i;";
+            updateCmd.Parameters.AddWithValue("@t", tenantId.Value);
+            updateCmd.Parameters.AddWithValue("@i", invoiceId);
+            Assert.Equal(1, await updateCmd.ExecuteNonQueryAsync());
+        }
+
+        await blockerTx.CommitAsync();
+
+        var ex = await Assert.ThrowsAsync<SubmissionNotResubmittableException>(
+            () => resubmitTask.WaitAsync(TimeSpan.FromSeconds(10)));
+        Assert.Equal("submission.not_resubmittable", ex.Code);
+        Assert.Equal("Pending", ex.CurrentState);
     }
 
     private sealed class FailOnAttemptFailedAuditWriter : IAuditLogWriter

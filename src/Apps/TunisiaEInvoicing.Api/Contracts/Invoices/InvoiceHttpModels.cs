@@ -131,6 +131,15 @@ public sealed record SubmitInvoiceResponse(
     string SubmissionState,
     DateTimeOffset QueuedAt);
 
+public sealed record ResubmitSubmissionResponse(
+    Guid InvoiceId,
+    Guid SubmissionId,
+    string Status,
+    string SubmissionState,
+    int ResubmitCount,
+    DateTimeOffset ResubmittedAt,
+    Guid ResubmittedByUserId);
+
 public sealed record SubmissionStatusResponse(
     Guid InvoiceId,
     Guid SubmissionId,
@@ -142,7 +151,10 @@ public sealed record SubmissionStatusResponse(
     DateTimeOffset UpdatedAt,
     string? RegistrationReference,
     DateTimeOffset? RegisteredAt,
-    string? RejectionCode);
+    string? RejectionCode,
+    int ResubmitCount = 0,
+    DateTimeOffset? LastResubmittedAt = null,
+    Guid? LastResubmittedByUserId = null);
 
 public sealed record RegistrationReceiptResponse(
     string RegistrationReference,

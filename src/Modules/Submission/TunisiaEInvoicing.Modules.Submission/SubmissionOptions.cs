@@ -32,6 +32,28 @@ internal sealed class SubmissionGatewayOptions
     public SubmissionReceiptVerificationOptions Receipt { get; set; } = new();
 }
 
+internal sealed class SubmissionResubmitOptions
+{
+    public const string SectionName = "Submission:Resubmit";
+
+    public int MaxResubmits { get; set; } = 5;
+}
+
+internal sealed class SubmissionResubmitOptionsValidator : IValidateOptions<SubmissionResubmitOptions>
+{
+    public ValidateOptionsResult Validate(string? name, SubmissionResubmitOptions options)
+    {
+        ArgumentNullException.ThrowIfNull(options);
+
+        if (options.MaxResubmits < 0 || options.MaxResubmits > 100)
+        {
+            return ValidateOptionsResult.Fail("Submission:Resubmit:MaxResubmits must be between 0 and 100.");
+        }
+
+        return ValidateOptionsResult.Success;
+    }
+}
+
 internal sealed class SubmissionReceiptVerificationOptions
 {
     public string PublicKeyPath { get; set; } = string.Empty;

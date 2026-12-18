@@ -213,6 +213,15 @@ export interface ReplaceDraftInvoiceHttpRequest {
     readonly vatRate: null | number | string;
   })[];
 }
+export interface ResubmitSubmissionResponse {
+  readonly invoiceId: string;
+  readonly submissionId: string;
+  readonly status: string;
+  readonly submissionState: string;
+  readonly resubmitCount: number | string;
+  readonly resubmittedAt: string;
+  readonly resubmittedByUserId: string;
+}
 export interface SignInvoiceResponse {
   readonly invoiceId: string;
   readonly status: string;
@@ -232,6 +241,9 @@ export interface SubmissionStatusResponse {
   readonly registrationReference: null | string;
   readonly registeredAt: null | string;
   readonly rejectionCode: null | string;
+  readonly resubmitCount?: number | string;
+  readonly lastResubmittedAt?: null | string;
+  readonly lastResubmittedByUserId?: null | string;
 }
 export interface SubmitInvoiceResponse {
   readonly invoiceId: string;
@@ -269,6 +281,7 @@ export interface OpenApiPaths {
   readonly "/api/v1/invoices/{id}/sign": "POST";
   readonly "/api/v1/invoices/{id}/signed-document": "GET";
   readonly "/api/v1/invoices/{id}/submission": "GET";
+  readonly "/api/v1/invoices/{id}/submission/resubmit": "POST";
   readonly "/api/v1/invoices/{id}/submit": "POST";
   readonly "/api/v1/tenant/profile": "GET" | "PUT";
   readonly "/api/v1/verification/no-policy": "GET";

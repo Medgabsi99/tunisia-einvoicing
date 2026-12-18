@@ -766,6 +766,12 @@ public sealed class LogHygieneTests
         var failedSubmitResp = await client.PostAsync($"/api/v1/invoices/{Guid.Empty}/submit", null);
         Assert.Equal(System.Net.HttpStatusCode.BadRequest, failedSubmitResp.StatusCode);
 
+        var resubmitResp = await client.PostAsync($"/api/v1/invoices/{invoiceId}/submission/resubmit", null);
+        Assert.Equal(System.Net.HttpStatusCode.Accepted, resubmitResp.StatusCode);
+
+        var failedResubmitResp = await client.PostAsync($"/api/v1/invoices/{Guid.NewGuid()}/submission/resubmit", null);
+        Assert.Equal(System.Net.HttpStatusCode.InternalServerError, failedResubmitResp.StatusCode);
+
         Assert.NotEmpty(sink.Events);
         foreach (var logEvent in sink.Events)
         {
@@ -944,6 +950,16 @@ public sealed class LogHygieneTests
             return Task.FromResult(new SubmissionEnqueueResultDto(submissionId, invoiceId, "Pending", DateTimeOffset.UtcNow));
         }
 
+        public Task<SubmissionResubmitResultDto> ResubmitAsync(Guid invoiceId, Guid actorUserId, CancellationToken cancellationToken = default)
+        {
+            if (invoiceId != expectedInvoiceId)
+            {
+                throw new InvalidOperationException(markerExceptionMessage);
+            }
+
+            return Task.FromResult(new SubmissionResubmitResultDto(submissionId, invoiceId, "Pending", 1, DateTimeOffset.UtcNow, actorUserId));
+        }
+
         public Task<SubmissionStatusDto?> GetStatusAsync(Guid invoiceId, CancellationToken cancellationToken = default)
             => Task.FromResult<SubmissionStatusDto?>(new SubmissionStatusDto(
                 submissionId,
@@ -962,6 +978,9 @@ public sealed class LogHygieneTests
         public Task<SignedInvoiceSubmissionDocumentDto?> GetSignedDocumentForSubmissionAsync(Guid invoiceId, CancellationToken cancellationToken = default)
             => Task.FromResult<SignedInvoiceSubmissionDocumentDto?>(new SignedInvoiceSubmissionDocumentDto(
                 invoiceId, "Submitted", "FAC-2026-000001", Encoding.UTF8.GetBytes(markerXml), DateTimeOffset.UtcNow, new string('a', 64), "Issuer"));
+
+        public Task<string?> GetInvoiceStatusAsync(Guid invoiceId, CancellationToken cancellationToken = default)
+            => Task.FromResult<string?>("Submitted");
 
         public Task MarkSubmittedAsync(Guid invoiceId, DateTimeOffset submittedAt, CancellationToken cancellationToken = default)
             => Task.CompletedTask;

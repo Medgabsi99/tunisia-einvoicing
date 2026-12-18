@@ -76,6 +76,7 @@ internal static class ApiOpenApiConfiguration
             typeof(InvoiceSummaryResponse),
             typeof(SignInvoiceResponse),
             typeof(SubmitInvoiceResponse),
+            typeof(ResubmitSubmissionResponse),
             typeof(SubmissionStatusResponse),
             typeof(RegistrationReceiptResponse),
             typeof(PagedResponse<InvoiceSummaryResponse>),

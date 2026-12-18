@@ -128,7 +128,7 @@
           "401": {
             "description": "Invalid credentials or locked account.",
             "content": {
-              "application/problem+json": {
+              "application/problem\u002Bjson": {
                 "schema": {
                   "type": "object",
                   "properties": {
@@ -171,17 +171,17 @@
             }
           },
           "429": {
-            "description": "Per-IP login or global API rate limit exceeded. Stable \"code\" values: rate_limit.exceeded.",
+            "description": "Per-IP login or global API rate limit exceeded. Stable \u0022code\u0022 values: rate_limit.exceeded.",
             "headers": {
               "Retry-After": {
-                "description": "Seconds to wait before retrying when an in-flight request holds the same Idempotency-Key lock (emits '1').",
+                "description": "Seconds to wait before retrying when an in-flight request holds the same Idempotency-Key lock (emits \u00271\u0027).",
                 "schema": {
                   "type": "string"
                 }
               }
             },
             "content": {
-              "application/problem+json": {
+              "application/problem\u002Bjson": {
                 "schema": {
                   "type": "object",
                   "properties": {
@@ -240,7 +240,7 @@
           "401": {
             "description": "Missing or invalid Bearer token.",
             "content": {
-              "application/problem+json": {
+              "application/problem\u002Bjson": {
                 "schema": {
                   "type": "object",
                   "properties": {
@@ -285,7 +285,7 @@
         },
         "security": [
           {
-            "Bearer": [ ]
+            "Bearer": []
           }
         ]
       }
@@ -295,7 +295,7 @@
         "tags": [
           "TunisiaEInvoicing.Api"
         ],
-        "summary": "Retrieves the authenticated tenant's legal supplier profile and strong ETag.",
+        "summary": "Retrieves the authenticated tenant\u0027s legal supplier profile and strong ETag.",
         "operationId": "GetTenantProfile",
         "responses": {
           "200": {
@@ -350,7 +350,7 @@
           "401": {
             "description": "Missing or invalid Bearer token.",
             "content": {
-              "application/problem+json": {
+              "application/problem\u002Bjson": {
                 "schema": {
                   "type": "object",
                   "properties": {
@@ -395,7 +395,7 @@
           "403": {
             "description": "Authenticated role lacks invoice:read policy.",
             "content": {
-              "application/problem+json": {
+              "application/problem\u002Bjson": {
                 "schema": {
                   "type": "object",
                   "properties": {
@@ -438,9 +438,9 @@
             }
           },
           "404": {
-            "description": "Tenant profile does not exist. Stable \"code\" values: tenant.profile_not_found.",
+            "description": "Tenant profile does not exist. Stable \u0022code\u0022 values: tenant.profile_not_found.",
             "content": {
-              "application/problem+json": {
+              "application/problem\u002Bjson": {
                 "schema": {
                   "type": "object",
                   "properties": {
@@ -485,7 +485,7 @@
         },
         "security": [
           {
-            "Bearer": [ ]
+            "Bearer": []
           }
         ]
       },
@@ -493,7 +493,7 @@
         "tags": [
           "TunisiaEInvoicing.Api"
         ],
-        "summary": "Creates or updates the authenticated tenant's legal supplier profile (If-Match required when profile exists; matricule_fiscal locks after first issued document).",
+        "summary": "Creates or updates the authenticated tenant\u0027s legal supplier profile (If-Match required when profile exists; matricule_fiscal locks after first issued document).",
         "operationId": "UpsertTenantProfile",
         "parameters": [
           {
@@ -502,7 +502,7 @@
             "description": "Strong quoted opaque ETag required when replacing an existing resource (428 if missing when resource exists; 412 if weak/wildcard/stale).",
             "schema": {
               "type": "string",
-              "description": "Strong quoted ETag token, e.g. \"AAAAAA\""
+              "description": "Strong quoted ETag token, e.g. \u0022AAAAAA\u0022"
             }
           }
         ],
@@ -649,9 +649,9 @@
             }
           },
           "400": {
-            "description": "Malformed JSON, unknown properties, or validation errors. Stable \"code\" values: request.malformed_json, request.unknown_property, request.validation_failed.",
+            "description": "Malformed JSON, unknown properties, or validation errors. Stable \u0022code\u0022 values: request.malformed_json, request.unknown_property, request.validation_failed.",
             "content": {
-              "application/problem+json": {
+              "application/problem\u002Bjson": {
                 "schema": {
                   "type": "object",
                   "properties": {
@@ -696,7 +696,7 @@
           "401": {
             "description": "Missing or invalid Bearer token.",
             "content": {
-              "application/problem+json": {
+              "application/problem\u002Bjson": {
                 "schema": {
                   "type": "object",
                   "properties": {
@@ -741,7 +741,7 @@
           "403": {
             "description": "Authenticated role lacks user:manage policy.",
             "content": {
-              "application/problem+json": {
+              "application/problem\u002Bjson": {
                 "schema": {
                   "type": "object",
                   "properties": {
@@ -784,9 +784,9 @@
             }
           },
           "409": {
-            "description": "Matricule fiscal is locked after issuance, or concurrent profile creation conflicted. Stable \"code\" values: tenant.matricule_locked, tenant.profile_conflict.",
+            "description": "Matricule fiscal is locked after issuance, or concurrent profile creation conflicted. Stable \u0022code\u0022 values: tenant.matricule_locked, tenant.profile_conflict.",
             "content": {
-              "application/problem+json": {
+              "application/problem\u002Bjson": {
                 "schema": {
                   "type": "object",
                   "properties": {
@@ -829,9 +829,9 @@
             }
           },
           "412": {
-            "description": "Invalid or stale If-Match ETag. Stable \"code\" values: invoice.precondition_failed.",
+            "description": "Invalid or stale If-Match ETag. Stable \u0022code\u0022 values: invoice.precondition_failed.",
             "content": {
-              "application/problem+json": {
+              "application/problem\u002Bjson": {
                 "schema": {
                   "type": "object",
                   "properties": {
@@ -874,9 +874,9 @@
             }
           },
           "413": {
-            "description": "Payload exceeds 64 KiB. Stable \"code\" values: request.payload_too_large.",
+            "description": "Payload exceeds 64 KiB. Stable \u0022code\u0022 values: request.payload_too_large.",
             "content": {
-              "application/problem+json": {
+              "application/problem\u002Bjson": {
                 "schema": {
                   "type": "object",
                   "properties": {
@@ -919,9 +919,9 @@
             }
           },
           "422": {
-            "description": "Invalid Matricule Fiscal format. Stable \"code\" values: invoice.invalid_matricule_fiscal.",
+            "description": "Invalid Matricule Fiscal format. Stable \u0022code\u0022 values: invoice.invalid_matricule_fiscal.",
             "content": {
-              "application/problem+json": {
+              "application/problem\u002Bjson": {
                 "schema": {
                   "type": "object",
                   "properties": {
@@ -964,9 +964,9 @@
             }
           },
           "428": {
-            "description": "Missing If-Match header when replacing an existing profile. Stable \"code\" values: invoice.precondition_required.",
+            "description": "Missing If-Match header when replacing an existing profile. Stable \u0022code\u0022 values: invoice.precondition_required.",
             "content": {
-              "application/problem+json": {
+              "application/problem\u002Bjson": {
                 "schema": {
                   "type": "object",
                   "properties": {
@@ -1011,7 +1011,7 @@
         },
         "security": [
           {
-            "Bearer": [ ]
+            "Bearer": []
           }
         ]
       }
@@ -1104,7 +1104,7 @@
                           ]
                         },
                         "quantity": {
-                          "pattern": "^-?(?:0|[1-9]\\d*)(?:\\.\\d+)?$",
+                          "pattern": "^-?(?:0|[1-9]\\d*)(?:\\.\\d\u002B)?$",
                           "type": [
                             "null",
                             "number",
@@ -1113,7 +1113,7 @@
                           "format": "double"
                         },
                         "unitPriceExclTax": {
-                          "pattern": "^-?(?:0|[1-9]\\d*)(?:\\.\\d+)?$",
+                          "pattern": "^-?(?:0|[1-9]\\d*)(?:\\.\\d\u002B)?$",
                           "type": [
                             "null",
                             "number",
@@ -1122,7 +1122,7 @@
                           "format": "double"
                         },
                         "vatRate": {
-                          "pattern": "^-?(?:0|[1-9]\\d*)(?:\\.\\d+)?$",
+                          "pattern": "^-?(?:0|[1-9]\\d*)(?:\\.\\d\u002B)?$",
                           "type": [
                             "null",
                             "number",
@@ -1162,7 +1162,7 @@
                 }
               },
               "Idempotent-Replayed": {
-                "description": "Emitted with value 'true' when the response replays an existing non-expired idempotency record (reflects current resource state).",
+                "description": "Emitted with value \u0027true\u0027 when the response replays an existing non-expired idempotency record (reflects current resource state).",
                 "schema": {
                   "type": "string"
                 }
@@ -1267,7 +1267,7 @@
                             "type": "string"
                           },
                           "quantity": {
-                            "pattern": "^-?(?:0|[1-9]\\d*)(?:\\.\\d+)?$",
+                            "pattern": "^-?(?:0|[1-9]\\d*)(?:\\.\\d\u002B)?$",
                             "type": [
                               "number",
                               "string"
@@ -1275,7 +1275,7 @@
                             "format": "double"
                           },
                           "unitPriceExclTax": {
-                            "pattern": "^-?(?:0|[1-9]\\d*)(?:\\.\\d+)?$",
+                            "pattern": "^-?(?:0|[1-9]\\d*)(?:\\.\\d\u002B)?$",
                             "type": [
                               "number",
                               "string"
@@ -1283,7 +1283,7 @@
                             "format": "double"
                           },
                           "vatRate": {
-                            "pattern": "^-?(?:0|[1-9]\\d*)(?:\\.\\d+)?$",
+                            "pattern": "^-?(?:0|[1-9]\\d*)(?:\\.\\d\u002B)?$",
                             "type": [
                               "number",
                               "string"
@@ -1291,7 +1291,7 @@
                             "format": "double"
                           },
                           "netAmount": {
-                            "pattern": "^-?(?:0|[1-9]\\d*)(?:\\.\\d+)?$",
+                            "pattern": "^-?(?:0|[1-9]\\d*)(?:\\.\\d\u002B)?$",
                             "type": [
                               "number",
                               "string"
@@ -1299,7 +1299,7 @@
                             "format": "double"
                           },
                           "vatAmount": {
-                            "pattern": "^-?(?:0|[1-9]\\d*)(?:\\.\\d+)?$",
+                            "pattern": "^-?(?:0|[1-9]\\d*)(?:\\.\\d\u002B)?$",
                             "type": [
                               "number",
                               "string"
@@ -1330,7 +1330,7 @@
                             "type": "object",
                             "properties": {
                               "vatRate": {
-                                "pattern": "^-?(?:0|[1-9]\\d*)(?:\\.\\d+)?$",
+                                "pattern": "^-?(?:0|[1-9]\\d*)(?:\\.\\d\u002B)?$",
                                 "type": [
                                   "number",
                                   "string"
@@ -1338,7 +1338,7 @@
                                 "format": "double"
                               },
                               "taxableAmount": {
-                                "pattern": "^-?(?:0|[1-9]\\d*)(?:\\.\\d+)?$",
+                                "pattern": "^-?(?:0|[1-9]\\d*)(?:\\.\\d\u002B)?$",
                                 "type": [
                                   "number",
                                   "string"
@@ -1346,7 +1346,7 @@
                                 "format": "double"
                               },
                               "vatAmount": {
-                                "pattern": "^-?(?:0|[1-9]\\d*)(?:\\.\\d+)?$",
+                                "pattern": "^-?(?:0|[1-9]\\d*)(?:\\.\\d\u002B)?$",
                                 "type": [
                                   "number",
                                   "string"
@@ -1357,7 +1357,7 @@
                           }
                         },
                         "totalExclTax": {
-                          "pattern": "^-?(?:0|[1-9]\\d*)(?:\\.\\d+)?$",
+                          "pattern": "^-?(?:0|[1-9]\\d*)(?:\\.\\d\u002B)?$",
                           "type": [
                             "number",
                             "string"
@@ -1365,7 +1365,7 @@
                           "format": "double"
                         },
                         "totalVat": {
-                          "pattern": "^-?(?:0|[1-9]\\d*)(?:\\.\\d+)?$",
+                          "pattern": "^-?(?:0|[1-9]\\d*)(?:\\.\\d\u002B)?$",
                           "type": [
                             "number",
                             "string"
@@ -1373,7 +1373,7 @@
                           "format": "double"
                         },
                         "fiscalStamp": {
-                          "pattern": "^-?(?:0|[1-9]\\d*)(?:\\.\\d+)?$",
+                          "pattern": "^-?(?:0|[1-9]\\d*)(?:\\.\\d\u002B)?$",
                           "type": [
                             "number",
                             "string"
@@ -1381,7 +1381,7 @@
                           "format": "double"
                         },
                         "totalPayable": {
-                          "pattern": "^-?(?:0|[1-9]\\d*)(?:\\.\\d+)?$",
+                          "pattern": "^-?(?:0|[1-9]\\d*)(?:\\.\\d\u002B)?$",
                           "type": [
                             "number",
                             "string"
@@ -1447,9 +1447,9 @@
             }
           },
           "400": {
-            "description": "Invalid JSON, unknown/forbidden properties, invalid Idempotency-Key format, or validation errors. Stable \"code\" values: request.malformed_json, request.unknown_property, request.invalid_idempotency_key, request.validation_failed.",
+            "description": "Invalid JSON, unknown/forbidden properties, invalid Idempotency-Key format, or validation errors. Stable \u0022code\u0022 values: request.malformed_json, request.unknown_property, request.invalid_idempotency_key, request.validation_failed.",
             "content": {
-              "application/problem+json": {
+              "application/problem\u002Bjson": {
                 "schema": {
                   "type": "object",
                   "properties": {
@@ -1494,7 +1494,7 @@
           "401": {
             "description": "Missing or invalid Bearer token.",
             "content": {
-              "application/problem+json": {
+              "application/problem\u002Bjson": {
                 "schema": {
                   "type": "object",
                   "properties": {
@@ -1539,7 +1539,7 @@
           "403": {
             "description": "Authenticated role lacks invoice:create policy.",
             "content": {
-              "application/problem+json": {
+              "application/problem\u002Bjson": {
                 "schema": {
                   "type": "object",
                   "properties": {
@@ -1582,17 +1582,17 @@
             }
           },
           "409": {
-            "description": "Request with identical Idempotency-Key is currently in progress (emits Retry-After: 1). Stable \"code\" values: idempotency.in_progress.",
+            "description": "Request with identical Idempotency-Key is currently in progress (emits Retry-After: 1). Stable \u0022code\u0022 values: idempotency.in_progress.",
             "headers": {
               "Retry-After": {
-                "description": "Seconds to wait before retrying when an in-flight request holds the same Idempotency-Key lock (emits '1').",
+                "description": "Seconds to wait before retrying when an in-flight request holds the same Idempotency-Key lock (emits \u00271\u0027).",
                 "schema": {
                   "type": "string"
                 }
               }
             },
             "content": {
-              "application/problem+json": {
+              "application/problem\u002Bjson": {
                 "schema": {
                   "type": "object",
                   "properties": {
@@ -1635,9 +1635,9 @@
             }
           },
           "413": {
-            "description": "Payload exceeds 64 KiB. Stable \"code\" values: request.payload_too_large.",
+            "description": "Payload exceeds 64 KiB. Stable \u0022code\u0022 values: request.payload_too_large.",
             "content": {
-              "application/problem+json": {
+              "application/problem\u002Bjson": {
                 "schema": {
                   "type": "object",
                   "properties": {
@@ -1680,9 +1680,9 @@
             }
           },
           "422": {
-            "description": "Missing tenant supplier profile, future issueDate beyond tolerance, invalid matricule fiscal, unknown VAT rate, or idempotency key mismatch. Stable \"code\" values: tenant.supplier_profile_missing, invoice.issue_date_in_future, invoice.invalid_matricule_fiscal, invoice.validation_failed, tax.calculation_failed, idempotency.key_reuse_mismatch.",
+            "description": "Missing tenant supplier profile, future issueDate beyond tolerance, invalid matricule fiscal, unknown VAT rate, or idempotency key mismatch. Stable \u0022code\u0022 values: tenant.supplier_profile_missing, invoice.issue_date_in_future, invoice.invalid_matricule_fiscal, invoice.validation_failed, tax.calculation_failed, idempotency.key_reuse_mismatch.",
             "content": {
-              "application/problem+json": {
+              "application/problem\u002Bjson": {
                 "schema": {
                   "type": "object",
                   "properties": {
@@ -1727,7 +1727,7 @@
         },
         "security": [
           {
-            "Bearer": [ ]
+            "Bearer": []
           }
         ]
       },
@@ -1847,7 +1847,7 @@
                                   "type": "object",
                                   "properties": {
                                     "vatRate": {
-                                      "pattern": "^-?(?:0|[1-9]\\d*)(?:\\.\\d+)?$",
+                                      "pattern": "^-?(?:0|[1-9]\\d*)(?:\\.\\d\u002B)?$",
                                       "type": [
                                         "number",
                                         "string"
@@ -1855,7 +1855,7 @@
                                       "format": "double"
                                     },
                                     "taxableAmount": {
-                                      "pattern": "^-?(?:0|[1-9]\\d*)(?:\\.\\d+)?$",
+                                      "pattern": "^-?(?:0|[1-9]\\d*)(?:\\.\\d\u002B)?$",
                                       "type": [
                                         "number",
                                         "string"
@@ -1863,7 +1863,7 @@
                                       "format": "double"
                                     },
                                     "vatAmount": {
-                                      "pattern": "^-?(?:0|[1-9]\\d*)(?:\\.\\d+)?$",
+                                      "pattern": "^-?(?:0|[1-9]\\d*)(?:\\.\\d\u002B)?$",
                                       "type": [
                                         "number",
                                         "string"
@@ -1874,7 +1874,7 @@
                                 }
                               },
                               "totalExclTax": {
-                                "pattern": "^-?(?:0|[1-9]\\d*)(?:\\.\\d+)?$",
+                                "pattern": "^-?(?:0|[1-9]\\d*)(?:\\.\\d\u002B)?$",
                                 "type": [
                                   "number",
                                   "string"
@@ -1882,7 +1882,7 @@
                                 "format": "double"
                               },
                               "totalVat": {
-                                "pattern": "^-?(?:0|[1-9]\\d*)(?:\\.\\d+)?$",
+                                "pattern": "^-?(?:0|[1-9]\\d*)(?:\\.\\d\u002B)?$",
                                 "type": [
                                   "number",
                                   "string"
@@ -1890,7 +1890,7 @@
                                 "format": "double"
                               },
                               "fiscalStamp": {
-                                "pattern": "^-?(?:0|[1-9]\\d*)(?:\\.\\d+)?$",
+                                "pattern": "^-?(?:0|[1-9]\\d*)(?:\\.\\d\u002B)?$",
                                 "type": [
                                   "number",
                                   "string"
@@ -1898,7 +1898,7 @@
                                 "format": "double"
                               },
                               "totalPayable": {
-                                "pattern": "^-?(?:0|[1-9]\\d*)(?:\\.\\d+)?$",
+                                "pattern": "^-?(?:0|[1-9]\\d*)(?:\\.\\d\u002B)?$",
                                 "type": [
                                   "number",
                                   "string"
@@ -1985,9 +1985,9 @@
             }
           },
           "400": {
-            "description": "Invalid paging or filter query parameters. Stable \"code\" values: request.validation_failed.",
+            "description": "Invalid paging or filter query parameters. Stable \u0022code\u0022 values: request.validation_failed.",
             "content": {
-              "application/problem+json": {
+              "application/problem\u002Bjson": {
                 "schema": {
                   "type": "object",
                   "properties": {
@@ -2032,7 +2032,7 @@
           "401": {
             "description": "Missing or invalid Bearer token.",
             "content": {
-              "application/problem+json": {
+              "application/problem\u002Bjson": {
                 "schema": {
                   "type": "object",
                   "properties": {
@@ -2077,7 +2077,7 @@
           "403": {
             "description": "Authenticated role lacks invoice:read policy.",
             "content": {
-              "application/problem+json": {
+              "application/problem\u002Bjson": {
                 "schema": {
                   "type": "object",
                   "properties": {
@@ -2122,7 +2122,7 @@
         },
         "security": [
           {
-            "Bearer": [ ]
+            "Bearer": []
           }
         ]
       }
@@ -2254,7 +2254,7 @@
                             "type": "string"
                           },
                           "quantity": {
-                            "pattern": "^-?(?:0|[1-9]\\d*)(?:\\.\\d+)?$",
+                            "pattern": "^-?(?:0|[1-9]\\d*)(?:\\.\\d\u002B)?$",
                             "type": [
                               "number",
                               "string"
@@ -2262,7 +2262,7 @@
                             "format": "double"
                           },
                           "unitPriceExclTax": {
-                            "pattern": "^-?(?:0|[1-9]\\d*)(?:\\.\\d+)?$",
+                            "pattern": "^-?(?:0|[1-9]\\d*)(?:\\.\\d\u002B)?$",
                             "type": [
                               "number",
                               "string"
@@ -2270,7 +2270,7 @@
                             "format": "double"
                           },
                           "vatRate": {
-                            "pattern": "^-?(?:0|[1-9]\\d*)(?:\\.\\d+)?$",
+                            "pattern": "^-?(?:0|[1-9]\\d*)(?:\\.\\d\u002B)?$",
                             "type": [
                               "number",
                               "string"
@@ -2278,7 +2278,7 @@
                             "format": "double"
                           },
                           "netAmount": {
-                            "pattern": "^-?(?:0|[1-9]\\d*)(?:\\.\\d+)?$",
+                            "pattern": "^-?(?:0|[1-9]\\d*)(?:\\.\\d\u002B)?$",
                             "type": [
                               "number",
                               "string"
@@ -2286,7 +2286,7 @@
                             "format": "double"
                           },
                           "vatAmount": {
-                            "pattern": "^-?(?:0|[1-9]\\d*)(?:\\.\\d+)?$",
+                            "pattern": "^-?(?:0|[1-9]\\d*)(?:\\.\\d\u002B)?$",
                             "type": [
                               "number",
                               "string"
@@ -2317,7 +2317,7 @@
                             "type": "object",
                             "properties": {
                               "vatRate": {
-                                "pattern": "^-?(?:0|[1-9]\\d*)(?:\\.\\d+)?$",
+                                "pattern": "^-?(?:0|[1-9]\\d*)(?:\\.\\d\u002B)?$",
                                 "type": [
                                   "number",
                                   "string"
@@ -2325,7 +2325,7 @@
                                 "format": "double"
                               },
                               "taxableAmount": {
-                                "pattern": "^-?(?:0|[1-9]\\d*)(?:\\.\\d+)?$",
+                                "pattern": "^-?(?:0|[1-9]\\d*)(?:\\.\\d\u002B)?$",
                                 "type": [
                                   "number",
                                   "string"
@@ -2333,7 +2333,7 @@
                                 "format": "double"
                               },
                               "vatAmount": {
-                                "pattern": "^-?(?:0|[1-9]\\d*)(?:\\.\\d+)?$",
+                                "pattern": "^-?(?:0|[1-9]\\d*)(?:\\.\\d\u002B)?$",
                                 "type": [
                                   "number",
                                   "string"
@@ -2344,7 +2344,7 @@
                           }
                         },
                         "totalExclTax": {
-                          "pattern": "^-?(?:0|[1-9]\\d*)(?:\\.\\d+)?$",
+                          "pattern": "^-?(?:0|[1-9]\\d*)(?:\\.\\d\u002B)?$",
                           "type": [
                             "number",
                             "string"
@@ -2352,7 +2352,7 @@
                           "format": "double"
                         },
                         "totalVat": {
-                          "pattern": "^-?(?:0|[1-9]\\d*)(?:\\.\\d+)?$",
+                          "pattern": "^-?(?:0|[1-9]\\d*)(?:\\.\\d\u002B)?$",
                           "type": [
                             "number",
                             "string"
@@ -2360,7 +2360,7 @@
                           "format": "double"
                         },
                         "fiscalStamp": {
-                          "pattern": "^-?(?:0|[1-9]\\d*)(?:\\.\\d+)?$",
+                          "pattern": "^-?(?:0|[1-9]\\d*)(?:\\.\\d\u002B)?$",
                           "type": [
                             "number",
                             "string"
@@ -2368,7 +2368,7 @@
                           "format": "double"
                         },
                         "totalPayable": {
-                          "pattern": "^-?(?:0|[1-9]\\d*)(?:\\.\\d+)?$",
+                          "pattern": "^-?(?:0|[1-9]\\d*)(?:\\.\\d\u002B)?$",
                           "type": [
                             "number",
                             "string"
@@ -2434,9 +2434,9 @@
             }
           },
           "400": {
-            "description": "Invalid invoice identifier. Stable \"code\" values: request.invalid_id.",
+            "description": "Invalid invoice identifier. Stable \u0022code\u0022 values: request.invalid_id.",
             "content": {
-              "application/problem+json": {
+              "application/problem\u002Bjson": {
                 "schema": {
                   "type": "object",
                   "properties": {
@@ -2481,7 +2481,7 @@
           "401": {
             "description": "Missing or invalid Bearer token.",
             "content": {
-              "application/problem+json": {
+              "application/problem\u002Bjson": {
                 "schema": {
                   "type": "object",
                   "properties": {
@@ -2526,7 +2526,7 @@
           "403": {
             "description": "Authenticated role lacks invoice:read policy.",
             "content": {
-              "application/problem+json": {
+              "application/problem\u002Bjson": {
                 "schema": {
                   "type": "object",
                   "properties": {
@@ -2569,9 +2569,9 @@
             }
           },
           "404": {
-            "description": "Invoice missing or belongs to another tenant. Stable \"code\" values: invoice.not_found.",
+            "description": "Invoice missing or belongs to another tenant. Stable \u0022code\u0022 values: invoice.not_found.",
             "content": {
-              "application/problem+json": {
+              "application/problem\u002Bjson": {
                 "schema": {
                   "type": "object",
                   "properties": {
@@ -2616,7 +2616,7 @@
         },
         "security": [
           {
-            "Bearer": [ ]
+            "Bearer": []
           }
         ]
       },
@@ -2642,7 +2642,7 @@
             "required": true,
             "schema": {
               "type": "string",
-              "description": "Strong quoted ETag token, e.g. \"AAAAAA\""
+              "description": "Strong quoted ETag token, e.g. \u0022AAAAAA\u0022"
             }
           }
         ],
@@ -2714,7 +2714,7 @@
                           ]
                         },
                         "quantity": {
-                          "pattern": "^-?(?:0|[1-9]\\d*)(?:\\.\\d+)?$",
+                          "pattern": "^-?(?:0|[1-9]\\d*)(?:\\.\\d\u002B)?$",
                           "type": [
                             "null",
                             "number",
@@ -2723,7 +2723,7 @@
                           "format": "double"
                         },
                         "unitPriceExclTax": {
-                          "pattern": "^-?(?:0|[1-9]\\d*)(?:\\.\\d+)?$",
+                          "pattern": "^-?(?:0|[1-9]\\d*)(?:\\.\\d\u002B)?$",
                           "type": [
                             "null",
                             "number",
@@ -2732,7 +2732,7 @@
                           "format": "double"
                         },
                         "vatRate": {
-                          "pattern": "^-?(?:0|[1-9]\\d*)(?:\\.\\d+)?$",
+                          "pattern": "^-?(?:0|[1-9]\\d*)(?:\\.\\d\u002B)?$",
                           "type": [
                             "null",
                             "number",
@@ -2861,7 +2861,7 @@
                             "type": "string"
                           },
                           "quantity": {
-                            "pattern": "^-?(?:0|[1-9]\\d*)(?:\\.\\d+)?$",
+                            "pattern": "^-?(?:0|[1-9]\\d*)(?:\\.\\d\u002B)?$",
                             "type": [
                               "number",
                               "string"
@@ -2869,7 +2869,7 @@
                             "format": "double"
                           },
                           "unitPriceExclTax": {
-                            "pattern": "^-?(?:0|[1-9]\\d*)(?:\\.\\d+)?$",
+                            "pattern": "^-?(?:0|[1-9]\\d*)(?:\\.\\d\u002B)?$",
                             "type": [
                               "number",
                               "string"
@@ -2877,7 +2877,7 @@
                             "format": "double"
                           },
                           "vatRate": {
-                            "pattern": "^-?(?:0|[1-9]\\d*)(?:\\.\\d+)?$",
+                            "pattern": "^-?(?:0|[1-9]\\d*)(?:\\.\\d\u002B)?$",
                             "type": [
                               "number",
                               "string"
@@ -2885,7 +2885,7 @@
                             "format": "double"
                           },
                           "netAmount": {
-                            "pattern": "^-?(?:0|[1-9]\\d*)(?:\\.\\d+)?$",
+                            "pattern": "^-?(?:0|[1-9]\\d*)(?:\\.\\d\u002B)?$",
                             "type": [
                               "number",
                               "string"
@@ -2893,7 +2893,7 @@
                             "format": "double"
                           },
                           "vatAmount": {
-                            "pattern": "^-?(?:0|[1-9]\\d*)(?:\\.\\d+)?$",
+                            "pattern": "^-?(?:0|[1-9]\\d*)(?:\\.\\d\u002B)?$",
                             "type": [
                               "number",
                               "string"
@@ -2924,7 +2924,7 @@
                             "type": "object",
                             "properties": {
                               "vatRate": {
-                                "pattern": "^-?(?:0|[1-9]\\d*)(?:\\.\\d+)?$",
+                                "pattern": "^-?(?:0|[1-9]\\d*)(?:\\.\\d\u002B)?$",
                                 "type": [
                                   "number",
                                   "string"
@@ -2932,7 +2932,7 @@
                                 "format": "double"
                               },
                               "taxableAmount": {
-                                "pattern": "^-?(?:0|[1-9]\\d*)(?:\\.\\d+)?$",
+                                "pattern": "^-?(?:0|[1-9]\\d*)(?:\\.\\d\u002B)?$",
                                 "type": [
                                   "number",
                                   "string"
@@ -2940,7 +2940,7 @@
                                 "format": "double"
                               },
                               "vatAmount": {
-                                "pattern": "^-?(?:0|[1-9]\\d*)(?:\\.\\d+)?$",
+                                "pattern": "^-?(?:0|[1-9]\\d*)(?:\\.\\d\u002B)?$",
                                 "type": [
                                   "number",
                                   "string"
@@ -2951,7 +2951,7 @@
                           }
                         },
                         "totalExclTax": {
-                          "pattern": "^-?(?:0|[1-9]\\d*)(?:\\.\\d+)?$",
+                          "pattern": "^-?(?:0|[1-9]\\d*)(?:\\.\\d\u002B)?$",
                           "type": [
                             "number",
                             "string"
@@ -2959,7 +2959,7 @@
                           "format": "double"
                         },
                         "totalVat": {
-                          "pattern": "^-?(?:0|[1-9]\\d*)(?:\\.\\d+)?$",
+                          "pattern": "^-?(?:0|[1-9]\\d*)(?:\\.\\d\u002B)?$",
                           "type": [
                             "number",
                             "string"
@@ -2967,7 +2967,7 @@
                           "format": "double"
                         },
                         "fiscalStamp": {
-                          "pattern": "^-?(?:0|[1-9]\\d*)(?:\\.\\d+)?$",
+                          "pattern": "^-?(?:0|[1-9]\\d*)(?:\\.\\d\u002B)?$",
                           "type": [
                             "number",
                             "string"
@@ -2975,7 +2975,7 @@
                           "format": "double"
                         },
                         "totalPayable": {
-                          "pattern": "^-?(?:0|[1-9]\\d*)(?:\\.\\d+)?$",
+                          "pattern": "^-?(?:0|[1-9]\\d*)(?:\\.\\d\u002B)?$",
                           "type": [
                             "number",
                             "string"
@@ -3041,9 +3041,9 @@
             }
           },
           "400": {
-            "description": "Invalid id, JSON, unknown properties, or validation errors. Stable \"code\" values: request.invalid_id, request.malformed_json, request.unknown_property, request.validation_failed.",
+            "description": "Invalid id, JSON, unknown properties, or validation errors. Stable \u0022code\u0022 values: request.invalid_id, request.malformed_json, request.unknown_property, request.validation_failed.",
             "content": {
-              "application/problem+json": {
+              "application/problem\u002Bjson": {
                 "schema": {
                   "type": "object",
                   "properties": {
@@ -3088,7 +3088,7 @@
           "401": {
             "description": "Missing or invalid Bearer token.",
             "content": {
-              "application/problem+json": {
+              "application/problem\u002Bjson": {
                 "schema": {
                   "type": "object",
                   "properties": {
@@ -3133,7 +3133,7 @@
           "403": {
             "description": "Authenticated role lacks invoice:create policy.",
             "content": {
-              "application/problem+json": {
+              "application/problem\u002Bjson": {
                 "schema": {
                   "type": "object",
                   "properties": {
@@ -3176,9 +3176,9 @@
             }
           },
           "404": {
-            "description": "Invoice missing or belongs to another tenant. Stable \"code\" values: invoice.not_found.",
+            "description": "Invoice missing or belongs to another tenant. Stable \u0022code\u0022 values: invoice.not_found.",
             "content": {
-              "application/problem+json": {
+              "application/problem\u002Bjson": {
                 "schema": {
                   "type": "object",
                   "properties": {
@@ -3221,9 +3221,9 @@
             }
           },
           "409": {
-            "description": "Invoice is no longer in Draft state. Stable \"code\" values: invoice.not_draft.",
+            "description": "Invoice is no longer in Draft state. Stable \u0022code\u0022 values: invoice.not_draft.",
             "content": {
-              "application/problem+json": {
+              "application/problem\u002Bjson": {
                 "schema": {
                   "type": "object",
                   "properties": {
@@ -3266,9 +3266,9 @@
             }
           },
           "412": {
-            "description": "Weak, wildcard, malformed, or stale If-Match ETag. Stable \"code\" values: invoice.precondition_failed.",
+            "description": "Weak, wildcard, malformed, or stale If-Match ETag. Stable \u0022code\u0022 values: invoice.precondition_failed.",
             "content": {
-              "application/problem+json": {
+              "application/problem\u002Bjson": {
                 "schema": {
                   "type": "object",
                   "properties": {
@@ -3311,9 +3311,9 @@
             }
           },
           "413": {
-            "description": "Payload exceeds 64 KiB. Stable \"code\" values: request.payload_too_large.",
+            "description": "Payload exceeds 64 KiB. Stable \u0022code\u0022 values: request.payload_too_large.",
             "content": {
-              "application/problem+json": {
+              "application/problem\u002Bjson": {
                 "schema": {
                   "type": "object",
                   "properties": {
@@ -3356,9 +3356,9 @@
             }
           },
           "422": {
-            "description": "Missing tenant supplier profile, future issueDate beyond tolerance, invalid matricule fiscal, or unknown VAT rate. Stable \"code\" values: tenant.supplier_profile_missing, invoice.issue_date_in_future, invoice.invalid_matricule_fiscal, invoice.validation_failed, tax.calculation_failed.",
+            "description": "Missing tenant supplier profile, future issueDate beyond tolerance, invalid matricule fiscal, or unknown VAT rate. Stable \u0022code\u0022 values: tenant.supplier_profile_missing, invoice.issue_date_in_future, invoice.invalid_matricule_fiscal, invoice.validation_failed, tax.calculation_failed.",
             "content": {
-              "application/problem+json": {
+              "application/problem\u002Bjson": {
                 "schema": {
                   "type": "object",
                   "properties": {
@@ -3401,9 +3401,9 @@
             }
           },
           "428": {
-            "description": "Missing If-Match header. Stable \"code\" values: invoice.precondition_required.",
+            "description": "Missing If-Match header. Stable \u0022code\u0022 values: invoice.precondition_required.",
             "content": {
-              "application/problem+json": {
+              "application/problem\u002Bjson": {
                 "schema": {
                   "type": "object",
                   "properties": {
@@ -3448,7 +3448,7 @@
         },
         "security": [
           {
-            "Bearer": [ ]
+            "Bearer": []
           }
         ]
       }
@@ -3590,7 +3590,7 @@
                             "type": "string"
                           },
                           "quantity": {
-                            "pattern": "^-?(?:0|[1-9]\\d*)(?:\\.\\d+)?$",
+                            "pattern": "^-?(?:0|[1-9]\\d*)(?:\\.\\d\u002B)?$",
                             "type": [
                               "number",
                               "string"
@@ -3598,7 +3598,7 @@
                             "format": "double"
                           },
                           "unitPriceExclTax": {
-                            "pattern": "^-?(?:0|[1-9]\\d*)(?:\\.\\d+)?$",
+                            "pattern": "^-?(?:0|[1-9]\\d*)(?:\\.\\d\u002B)?$",
                             "type": [
                               "number",
                               "string"
@@ -3606,7 +3606,7 @@
                             "format": "double"
                           },
                           "vatRate": {
-                            "pattern": "^-?(?:0|[1-9]\\d*)(?:\\.\\d+)?$",
+                            "pattern": "^-?(?:0|[1-9]\\d*)(?:\\.\\d\u002B)?$",
                             "type": [
                               "number",
                               "string"
@@ -3614,7 +3614,7 @@
                             "format": "double"
                           },
                           "netAmount": {
-                            "pattern": "^-?(?:0|[1-9]\\d*)(?:\\.\\d+)?$",
+                            "pattern": "^-?(?:0|[1-9]\\d*)(?:\\.\\d\u002B)?$",
                             "type": [
                               "number",
                               "string"
@@ -3622,7 +3622,7 @@
                             "format": "double"
                           },
                           "vatAmount": {
-                            "pattern": "^-?(?:0|[1-9]\\d*)(?:\\.\\d+)?$",
+                            "pattern": "^-?(?:0|[1-9]\\d*)(?:\\.\\d\u002B)?$",
                             "type": [
                               "number",
                               "string"
@@ -3653,7 +3653,7 @@
                             "type": "object",
                             "properties": {
                               "vatRate": {
-                                "pattern": "^-?(?:0|[1-9]\\d*)(?:\\.\\d+)?$",
+                                "pattern": "^-?(?:0|[1-9]\\d*)(?:\\.\\d\u002B)?$",
                                 "type": [
                                   "number",
                                   "string"
@@ -3661,7 +3661,7 @@
                                 "format": "double"
                               },
                               "taxableAmount": {
-                                "pattern": "^-?(?:0|[1-9]\\d*)(?:\\.\\d+)?$",
+                                "pattern": "^-?(?:0|[1-9]\\d*)(?:\\.\\d\u002B)?$",
                                 "type": [
                                   "number",
                                   "string"
@@ -3669,7 +3669,7 @@
                                 "format": "double"
                               },
                               "vatAmount": {
-                                "pattern": "^-?(?:0|[1-9]\\d*)(?:\\.\\d+)?$",
+                                "pattern": "^-?(?:0|[1-9]\\d*)(?:\\.\\d\u002B)?$",
                                 "type": [
                                   "number",
                                   "string"
@@ -3680,7 +3680,7 @@
                           }
                         },
                         "totalExclTax": {
-                          "pattern": "^-?(?:0|[1-9]\\d*)(?:\\.\\d+)?$",
+                          "pattern": "^-?(?:0|[1-9]\\d*)(?:\\.\\d\u002B)?$",
                           "type": [
                             "number",
                             "string"
@@ -3688,7 +3688,7 @@
                           "format": "double"
                         },
                         "totalVat": {
-                          "pattern": "^-?(?:0|[1-9]\\d*)(?:\\.\\d+)?$",
+                          "pattern": "^-?(?:0|[1-9]\\d*)(?:\\.\\d\u002B)?$",
                           "type": [
                             "number",
                             "string"
@@ -3696,7 +3696,7 @@
                           "format": "double"
                         },
                         "fiscalStamp": {
-                          "pattern": "^-?(?:0|[1-9]\\d*)(?:\\.\\d+)?$",
+                          "pattern": "^-?(?:0|[1-9]\\d*)(?:\\.\\d\u002B)?$",
                           "type": [
                             "number",
                             "string"
@@ -3704,7 +3704,7 @@
                           "format": "double"
                         },
                         "totalPayable": {
-                          "pattern": "^-?(?:0|[1-9]\\d*)(?:\\.\\d+)?$",
+                          "pattern": "^-?(?:0|[1-9]\\d*)(?:\\.\\d\u002B)?$",
                           "type": [
                             "number",
                             "string"
@@ -3770,9 +3770,9 @@
             }
           },
           "400": {
-            "description": "Invalid id or non-empty request payload. Stable \"code\" values: request.invalid_id, request.unknown_property, request.malformed_json.",
+            "description": "Invalid id or non-empty request payload. Stable \u0022code\u0022 values: request.invalid_id, request.unknown_property, request.malformed_json.",
             "content": {
-              "application/problem+json": {
+              "application/problem\u002Bjson": {
                 "schema": {
                   "type": "object",
                   "properties": {
@@ -3817,7 +3817,7 @@
           "401": {
             "description": "Missing or invalid Bearer token.",
             "content": {
-              "application/problem+json": {
+              "application/problem\u002Bjson": {
                 "schema": {
                   "type": "object",
                   "properties": {
@@ -3862,7 +3862,7 @@
           "403": {
             "description": "Authenticated role lacks invoice:issue policy.",
             "content": {
-              "application/problem+json": {
+              "application/problem\u002Bjson": {
                 "schema": {
                   "type": "object",
                   "properties": {
@@ -3905,9 +3905,9 @@
             }
           },
           "404": {
-            "description": "Invoice missing or belongs to another tenant. Stable \"code\" values: invoice.not_found.",
+            "description": "Invoice missing or belongs to another tenant. Stable \u0022code\u0022 values: invoice.not_found.",
             "content": {
-              "application/problem+json": {
+              "application/problem\u002Bjson": {
                 "schema": {
                   "type": "object",
                   "properties": {
@@ -3950,9 +3950,9 @@
             }
           },
           "409": {
-            "description": "Invoice is already issued or concurrently modified. Stable \"code\" values: invoice.not_draft, invoice.concurrency_conflict.",
+            "description": "Invoice is already issued or concurrently modified. Stable \u0022code\u0022 values: invoice.not_draft, invoice.concurrency_conflict.",
             "content": {
-              "application/problem+json": {
+              "application/problem\u002Bjson": {
                 "schema": {
                   "type": "object",
                   "properties": {
@@ -3995,9 +3995,9 @@
             }
           },
           "413": {
-            "description": "Payload exceeds 64 KiB. Stable \"code\" values: request.payload_too_large.",
+            "description": "Payload exceeds 64 KiB. Stable \u0022code\u0022 values: request.payload_too_large.",
             "content": {
-              "application/problem+json": {
+              "application/problem\u002Bjson": {
                 "schema": {
                   "type": "object",
                   "properties": {
@@ -4040,9 +4040,9 @@
             }
           },
           "422": {
-            "description": "Missing tenant supplier profile, domain invariant, tax, sequence overflow (> 999,999), or credit-note balance violation. Stable \"code\" values: tenant.supplier_profile_missing, invoice.invalid_matricule_fiscal, invoice.validation_failed, invoice.number_sequence_overflow, tax.calculation_failed, credit_note.exceeds_balance, credit_note.invalid_original_status, credit_note.original_is_credit_note, credit_note.original_not_found, credit_note.validation_failed.",
+            "description": "Missing tenant supplier profile, domain invariant, tax, sequence overflow (\u003E 999,999), or credit-note balance violation. Stable \u0022code\u0022 values: tenant.supplier_profile_missing, invoice.invalid_matricule_fiscal, invoice.validation_failed, invoice.number_sequence_overflow, tax.calculation_failed, credit_note.exceeds_balance, credit_note.invalid_original_status, credit_note.original_is_credit_note, credit_note.original_not_found, credit_note.validation_failed.",
             "content": {
-              "application/problem+json": {
+              "application/problem\u002Bjson": {
                 "schema": {
                   "type": "object",
                   "properties": {
@@ -4087,7 +4087,7 @@
         },
         "security": [
           {
-            "Bearer": [ ]
+            "Bearer": []
           }
         ]
       }
@@ -4158,7 +4158,7 @@
                           ]
                         },
                         "quantity": {
-                          "pattern": "^-?(?:0|[1-9]\\d*)(?:\\.\\d+)?$",
+                          "pattern": "^-?(?:0|[1-9]\\d*)(?:\\.\\d\u002B)?$",
                           "type": [
                             "null",
                             "number",
@@ -4167,7 +4167,7 @@
                           "format": "double"
                         },
                         "unitPriceExclTax": {
-                          "pattern": "^-?(?:0|[1-9]\\d*)(?:\\.\\d+)?$",
+                          "pattern": "^-?(?:0|[1-9]\\d*)(?:\\.\\d\u002B)?$",
                           "type": [
                             "null",
                             "number",
@@ -4176,7 +4176,7 @@
                           "format": "double"
                         },
                         "vatRate": {
-                          "pattern": "^-?(?:0|[1-9]\\d*)(?:\\.\\d+)?$",
+                          "pattern": "^-?(?:0|[1-9]\\d*)(?:\\.\\d\u002B)?$",
                           "type": [
                             "null",
                             "number",
@@ -4216,7 +4216,7 @@
                 }
               },
               "Idempotent-Replayed": {
-                "description": "Emitted with value 'true' when the response replays an existing non-expired idempotency record (reflects current resource state).",
+                "description": "Emitted with value \u0027true\u0027 when the response replays an existing non-expired idempotency record (reflects current resource state).",
                 "schema": {
                   "type": "string"
                 }
@@ -4321,7 +4321,7 @@
                             "type": "string"
                           },
                           "quantity": {
-                            "pattern": "^-?(?:0|[1-9]\\d*)(?:\\.\\d+)?$",
+                            "pattern": "^-?(?:0|[1-9]\\d*)(?:\\.\\d\u002B)?$",
                             "type": [
                               "number",
                               "string"
@@ -4329,7 +4329,7 @@
                             "format": "double"
                           },
                           "unitPriceExclTax": {
-                            "pattern": "^-?(?:0|[1-9]\\d*)(?:\\.\\d+)?$",
+                            "pattern": "^-?(?:0|[1-9]\\d*)(?:\\.\\d\u002B)?$",
                             "type": [
                               "number",
                               "string"
@@ -4337,7 +4337,7 @@
                             "format": "double"
                           },
                           "vatRate": {
-                            "pattern": "^-?(?:0|[1-9]\\d*)(?:\\.\\d+)?$",
+                            "pattern": "^-?(?:0|[1-9]\\d*)(?:\\.\\d\u002B)?$",
                             "type": [
                               "number",
                               "string"
@@ -4345,7 +4345,7 @@
                             "format": "double"
                           },
                           "netAmount": {
-                            "pattern": "^-?(?:0|[1-9]\\d*)(?:\\.\\d+)?$",
+                            "pattern": "^-?(?:0|[1-9]\\d*)(?:\\.\\d\u002B)?$",
                             "type": [
                               "number",
                               "string"
@@ -4353,7 +4353,7 @@
                             "format": "double"
                           },
                           "vatAmount": {
-                            "pattern": "^-?(?:0|[1-9]\\d*)(?:\\.\\d+)?$",
+                            "pattern": "^-?(?:0|[1-9]\\d*)(?:\\.\\d\u002B)?$",
                             "type": [
                               "number",
                               "string"
@@ -4384,7 +4384,7 @@
                             "type": "object",
                             "properties": {
                               "vatRate": {
-                                "pattern": "^-?(?:0|[1-9]\\d*)(?:\\.\\d+)?$",
+                                "pattern": "^-?(?:0|[1-9]\\d*)(?:\\.\\d\u002B)?$",
                                 "type": [
                                   "number",
                                   "string"
@@ -4392,7 +4392,7 @@
                                 "format": "double"
                               },
                               "taxableAmount": {
-                                "pattern": "^-?(?:0|[1-9]\\d*)(?:\\.\\d+)?$",
+                                "pattern": "^-?(?:0|[1-9]\\d*)(?:\\.\\d\u002B)?$",
                                 "type": [
                                   "number",
                                   "string"
@@ -4400,7 +4400,7 @@
                                 "format": "double"
                               },
                               "vatAmount": {
-                                "pattern": "^-?(?:0|[1-9]\\d*)(?:\\.\\d+)?$",
+                                "pattern": "^-?(?:0|[1-9]\\d*)(?:\\.\\d\u002B)?$",
                                 "type": [
                                   "number",
                                   "string"
@@ -4411,7 +4411,7 @@
                           }
                         },
                         "totalExclTax": {
-                          "pattern": "^-?(?:0|[1-9]\\d*)(?:\\.\\d+)?$",
+                          "pattern": "^-?(?:0|[1-9]\\d*)(?:\\.\\d\u002B)?$",
                           "type": [
                             "number",
                             "string"
@@ -4419,7 +4419,7 @@
                           "format": "double"
                         },
                         "totalVat": {
-                          "pattern": "^-?(?:0|[1-9]\\d*)(?:\\.\\d+)?$",
+                          "pattern": "^-?(?:0|[1-9]\\d*)(?:\\.\\d\u002B)?$",
                           "type": [
                             "number",
                             "string"
@@ -4427,7 +4427,7 @@
                           "format": "double"
                         },
                         "fiscalStamp": {
-                          "pattern": "^-?(?:0|[1-9]\\d*)(?:\\.\\d+)?$",
+                          "pattern": "^-?(?:0|[1-9]\\d*)(?:\\.\\d\u002B)?$",
                           "type": [
                             "number",
                             "string"
@@ -4435,7 +4435,7 @@
                           "format": "double"
                         },
                         "totalPayable": {
-                          "pattern": "^-?(?:0|[1-9]\\d*)(?:\\.\\d+)?$",
+                          "pattern": "^-?(?:0|[1-9]\\d*)(?:\\.\\d\u002B)?$",
                           "type": [
                             "number",
                             "string"
@@ -4501,9 +4501,9 @@
             }
           },
           "400": {
-            "description": "Invalid id, JSON, unknown properties, invalid Idempotency-Key format, or validation errors. Stable \"code\" values: request.invalid_id, request.malformed_json, request.unknown_property, request.invalid_idempotency_key, request.validation_failed.",
+            "description": "Invalid id, JSON, unknown properties, invalid Idempotency-Key format, or validation errors. Stable \u0022code\u0022 values: request.invalid_id, request.malformed_json, request.unknown_property, request.invalid_idempotency_key, request.validation_failed.",
             "content": {
-              "application/problem+json": {
+              "application/problem\u002Bjson": {
                 "schema": {
                   "type": "object",
                   "properties": {
@@ -4548,7 +4548,7 @@
           "401": {
             "description": "Missing or invalid Bearer token.",
             "content": {
-              "application/problem+json": {
+              "application/problem\u002Bjson": {
                 "schema": {
                   "type": "object",
                   "properties": {
@@ -4593,7 +4593,7 @@
           "403": {
             "description": "Authenticated role lacks invoice:create policy.",
             "content": {
-              "application/problem+json": {
+              "application/problem\u002Bjson": {
                 "schema": {
                   "type": "object",
                   "properties": {
@@ -4636,9 +4636,9 @@
             }
           },
           "404": {
-            "description": "Original invoice missing or belongs to another tenant. Stable \"code\" values: invoice.not_found.",
+            "description": "Original invoice missing or belongs to another tenant. Stable \u0022code\u0022 values: invoice.not_found.",
             "content": {
-              "application/problem+json": {
+              "application/problem\u002Bjson": {
                 "schema": {
                   "type": "object",
                   "properties": {
@@ -4681,17 +4681,17 @@
             }
           },
           "409": {
-            "description": "Request with identical Idempotency-Key is currently in progress (emits Retry-After: 1). Stable \"code\" values: idempotency.in_progress.",
+            "description": "Request with identical Idempotency-Key is currently in progress (emits Retry-After: 1). Stable \u0022code\u0022 values: idempotency.in_progress.",
             "headers": {
               "Retry-After": {
-                "description": "Seconds to wait before retrying when an in-flight request holds the same Idempotency-Key lock (emits '1').",
+                "description": "Seconds to wait before retrying when an in-flight request holds the same Idempotency-Key lock (emits \u00271\u0027).",
                 "schema": {
                   "type": "string"
                 }
               }
             },
             "content": {
-              "application/problem+json": {
+              "application/problem\u002Bjson": {
                 "schema": {
                   "type": "object",
                   "properties": {
@@ -4734,9 +4734,9 @@
             }
           },
           "413": {
-            "description": "Payload exceeds 64 KiB. Stable \"code\" values: request.payload_too_large.",
+            "description": "Payload exceeds 64 KiB. Stable \u0022code\u0022 values: request.payload_too_large.",
             "content": {
-              "application/problem+json": {
+              "application/problem\u002Bjson": {
                 "schema": {
                   "type": "object",
                   "properties": {
@@ -4779,9 +4779,9 @@
             }
           },
           "422": {
-            "description": "Invalid original status/kind, future issueDate beyond tolerance, unknown VAT rate, or idempotency key mismatch. Stable \"code\" values: credit_note.invalid_original_status, credit_note.original_is_credit_note, invoice.issue_date_in_future, tax.calculation_failed, idempotency.key_reuse_mismatch.",
+            "description": "Invalid original status/kind, future issueDate beyond tolerance, unknown VAT rate, or idempotency key mismatch. Stable \u0022code\u0022 values: credit_note.invalid_original_status, credit_note.original_is_credit_note, invoice.issue_date_in_future, tax.calculation_failed, idempotency.key_reuse_mismatch.",
             "content": {
-              "application/problem+json": {
+              "application/problem\u002Bjson": {
                 "schema": {
                   "type": "object",
                   "properties": {
@@ -4826,7 +4826,7 @@
         },
         "security": [
           {
-            "Bearer": [ ]
+            "Bearer": []
           }
         ]
       }
@@ -4904,9 +4904,9 @@
             }
           },
           "400": {
-            "description": "Invalid id or non-empty request payload. Stable \"code\" values: request.invalid_id, request.unknown_property, request.malformed_json.",
+            "description": "Invalid id or non-empty request payload. Stable \u0022code\u0022 values: request.invalid_id, request.unknown_property, request.malformed_json.",
             "content": {
-              "application/problem+json": {
+              "application/problem\u002Bjson": {
                 "schema": {
                   "type": "object",
                   "properties": {
@@ -4951,7 +4951,7 @@
           "401": {
             "description": "Missing or invalid Bearer token.",
             "content": {
-              "application/problem+json": {
+              "application/problem\u002Bjson": {
                 "schema": {
                   "type": "object",
                   "properties": {
@@ -4996,7 +4996,7 @@
           "403": {
             "description": "Authenticated role lacks invoice:issue policy.",
             "content": {
-              "application/problem+json": {
+              "application/problem\u002Bjson": {
                 "schema": {
                   "type": "object",
                   "properties": {
@@ -5039,9 +5039,9 @@
             }
           },
           "404": {
-            "description": "Invoice missing or belongs to another tenant. Stable \"code\" values: invoice.not_found.",
+            "description": "Invoice missing or belongs to another tenant. Stable \u0022code\u0022 values: invoice.not_found.",
             "content": {
-              "application/problem+json": {
+              "application/problem\u002Bjson": {
                 "schema": {
                   "type": "object",
                   "properties": {
@@ -5084,9 +5084,9 @@
             }
           },
           "409": {
-            "description": "Invoice is not in Issued state (including already-signed invoices; no Idempotency-Key replay). Stable \"code\" values: invoice.not_issued.",
+            "description": "Invoice is not in Issued state (including already-signed invoices; no Idempotency-Key replay). Stable \u0022code\u0022 values: invoice.not_issued.",
             "content": {
-              "application/problem+json": {
+              "application/problem\u002Bjson": {
                 "schema": {
                   "type": "object",
                   "properties": {
@@ -5129,9 +5129,9 @@
             }
           },
           "413": {
-            "description": "Payload exceeds 64 KiB. Stable \"code\" values: request.payload_too_large.",
+            "description": "Payload exceeds 64 KiB. Stable \u0022code\u0022 values: request.payload_too_large.",
             "content": {
-              "application/problem+json": {
+              "application/problem\u002Bjson": {
                 "schema": {
                   "type": "object",
                   "properties": {
@@ -5174,9 +5174,9 @@
             }
           },
           "500": {
-            "description": "Signing execution or sealed business content integrity check failed. Stable \"code\" values: signing.failed, invoice.integrity_check_failed.",
+            "description": "Signing execution or sealed business content integrity check failed. Stable \u0022code\u0022 values: signing.failed, invoice.integrity_check_failed.",
             "content": {
-              "application/problem+json": {
+              "application/problem\u002Bjson": {
                 "schema": {
                   "type": "object",
                   "properties": {
@@ -5219,9 +5219,9 @@
             }
           },
           "503": {
-            "description": "Signing key is unavailable for the authenticated tenant. Stable \"code\" values: signing.key_unavailable.",
+            "description": "Signing key is unavailable for the authenticated tenant. Stable \u0022code\u0022 values: signing.key_unavailable.",
             "content": {
-              "application/problem+json": {
+              "application/problem\u002Bjson": {
                 "schema": {
                   "type": "object",
                   "properties": {
@@ -5266,7 +5266,7 @@
         },
         "security": [
           {
-            "Bearer": [ ]
+            "Bearer": []
           }
         ]
       }
@@ -5293,25 +5293,25 @@
             "description": "OK",
             "headers": {
               "Content-Disposition": {
-                "description": "Attachment filename derived solely from the allocated invoice number ('attachment; filename=\"<invoiceNumber>.xml\"' or '.pdf').",
+                "description": "Attachment filename derived solely from the allocated invoice number (\u0027attachment; filename=\u0022\u003CinvoiceNumber\u003E.xml\u0022\u0027 or \u0027.pdf\u0027).",
                 "schema": {
                   "type": "string"
                 }
               },
               "Cache-Control": {
-                "description": "Cache control directive ('no-store') prohibiting caching of signed XML documents, submission statuses, or MOCK receipts.",
+                "description": "Cache control directive (\u0027no-store\u0027) prohibiting caching of signed XML documents, submission statuses, or MOCK receipts.",
                 "schema": {
                   "type": "string"
                 }
               },
               "X-Content-Type-Options": {
-                "description": "Fixed 'nosniff' header preventing browser MIME type sniffing.",
+                "description": "Fixed \u0027nosniff\u0027 header preventing browser MIME type sniffing.",
                 "schema": {
                   "type": "string"
                 }
               },
               "X-Document-Profile": {
-                "description": "Profile label ('placeholder-v0; interim-xmldsig') explicitly denoting placeholder XML that is NOT TEIF-compliant, NOT XAdES, NOT qualified, and NOT TTN-accepted.",
+                "description": "Profile label (\u0027placeholder-v0; interim-xmldsig\u0027) explicitly denoting placeholder XML that is NOT TEIF-compliant, NOT XAdES, NOT qualified, and NOT TTN-accepted.",
                 "schema": {
                   "type": "string"
                 }
@@ -5327,9 +5327,9 @@
             }
           },
           "400": {
-            "description": "Invalid invoice identifier format. Stable \"code\" values: request.invalid_id.",
+            "description": "Invalid invoice identifier format. Stable \u0022code\u0022 values: request.invalid_id.",
             "content": {
-              "application/problem+json": {
+              "application/problem\u002Bjson": {
                 "schema": {
                   "type": "object",
                   "properties": {
@@ -5374,7 +5374,7 @@
           "401": {
             "description": "Missing or invalid Bearer token.",
             "content": {
-              "application/problem+json": {
+              "application/problem\u002Bjson": {
                 "schema": {
                   "type": "object",
                   "properties": {
@@ -5419,7 +5419,7 @@
           "403": {
             "description": "Authenticated role lacks invoice:read policy.",
             "content": {
-              "application/problem+json": {
+              "application/problem\u002Bjson": {
                 "schema": {
                   "type": "object",
                   "properties": {
@@ -5462,9 +5462,9 @@
             }
           },
           "404": {
-            "description": "Invoice missing or belongs to another tenant. Stable \"code\" values: invoice.not_found.",
+            "description": "Invoice missing or belongs to another tenant. Stable \u0022code\u0022 values: invoice.not_found.",
             "content": {
-              "application/problem+json": {
+              "application/problem\u002Bjson": {
                 "schema": {
                   "type": "object",
                   "properties": {
@@ -5507,9 +5507,9 @@
             }
           },
           "409": {
-            "description": "Invoice has not been signed yet (Draft or Issued). Stable \"code\" values: invoice.not_signed.",
+            "description": "Invoice has not been signed yet (Draft or Issued). Stable \u0022code\u0022 values: invoice.not_signed.",
             "content": {
-              "application/problem+json": {
+              "application/problem\u002Bjson": {
                 "schema": {
                   "type": "object",
                   "properties": {
@@ -5552,9 +5552,9 @@
             }
           },
           "500": {
-            "description": "Unexpected failure while retrieving the signed document. Stable \"code\" values: server.internal_error.",
+            "description": "Unexpected failure while retrieving the signed document. Stable \u0022code\u0022 values: server.internal_error.",
             "content": {
-              "application/problem+json": {
+              "application/problem\u002Bjson": {
                 "schema": {
                   "type": "object",
                   "properties": {
@@ -5599,7 +5599,7 @@
         },
         "security": [
           {
-            "Bearer": [ ]
+            "Bearer": []
           }
         ]
       }
@@ -5688,9 +5688,9 @@
             }
           },
           "400": {
-            "description": "Invalid id or non-empty request payload. Stable \"code\" values: request.invalid_id, request.unknown_property, request.malformed_json.",
+            "description": "Invalid id or non-empty request payload. Stable \u0022code\u0022 values: request.invalid_id, request.unknown_property, request.malformed_json.",
             "content": {
-              "application/problem+json": {
+              "application/problem\u002Bjson": {
                 "schema": {
                   "type": "object",
                   "properties": {
@@ -5735,7 +5735,7 @@
           "401": {
             "description": "Missing or invalid Bearer token.",
             "content": {
-              "application/problem+json": {
+              "application/problem\u002Bjson": {
                 "schema": {
                   "type": "object",
                   "properties": {
@@ -5780,7 +5780,7 @@
           "403": {
             "description": "Authenticated role lacks invoice:issue policy.",
             "content": {
-              "application/problem+json": {
+              "application/problem\u002Bjson": {
                 "schema": {
                   "type": "object",
                   "properties": {
@@ -5823,9 +5823,9 @@
             }
           },
           "404": {
-            "description": "Invoice missing or belongs to another tenant. Stable \"code\" values: invoice.not_found.",
+            "description": "Invoice missing or belongs to another tenant. Stable \u0022code\u0022 values: invoice.not_found.",
             "content": {
-              "application/problem+json": {
+              "application/problem\u002Bjson": {
                 "schema": {
                   "type": "object",
                   "properties": {
@@ -5868,9 +5868,9 @@
             }
           },
           "409": {
-            "description": "Invoice is not Signed, is missing persisted signer identity, or has already been submitted (no Idempotency-Key replay). Stable \"code\" values: submission.not_signed, submission.already_submitted, submission.signer_identity_missing.",
+            "description": "Invoice is not Signed, is missing persisted signer identity, or has already been submitted (no Idempotency-Key replay). Stable \u0022code\u0022 values: submission.not_signed, submission.already_submitted, submission.signer_identity_missing.",
             "content": {
-              "application/problem+json": {
+              "application/problem\u002Bjson": {
                 "schema": {
                   "type": "object",
                   "properties": {
@@ -5913,9 +5913,9 @@
             }
           },
           "413": {
-            "description": "Payload exceeds 64 KiB. Stable \"code\" values: request.payload_too_large.",
+            "description": "Payload exceeds 64 KiB. Stable \u0022code\u0022 values: request.payload_too_large.",
             "content": {
-              "application/problem+json": {
+              "application/problem\u002Bjson": {
                 "schema": {
                   "type": "object",
                   "properties": {
@@ -5958,17 +5958,17 @@
             }
           },
           "429": {
-            "description": "Rate limit exceeded for expensive submission enqueue endpoint. Stable \"code\" values: rate_limit.exceeded.",
+            "description": "Rate limit exceeded for expensive submission enqueue endpoint. Stable \u0022code\u0022 values: rate_limit.exceeded.",
             "headers": {
               "Retry-After": {
-                "description": "Seconds to wait before retrying when an in-flight request holds the same Idempotency-Key lock (emits '1').",
+                "description": "Seconds to wait before retrying when an in-flight request holds the same Idempotency-Key lock (emits \u00271\u0027).",
                 "schema": {
                   "type": "string"
                 }
               }
             },
             "content": {
-              "application/problem+json": {
+              "application/problem\u002Bjson": {
                 "schema": {
                   "type": "object",
                   "properties": {
@@ -6011,9 +6011,9 @@
             }
           },
           "500": {
-            "description": "Unexpected failure while queuing submission. Stable \"code\" values: server.internal_error.",
+            "description": "Unexpected failure while queuing submission. Stable \u0022code\u0022 values: server.internal_error.",
             "content": {
-              "application/problem+json": {
+              "application/problem\u002Bjson": {
                 "schema": {
                   "type": "object",
                   "properties": {
@@ -6056,9 +6056,9 @@
             }
           },
           "503": {
-            "description": "Submission gateway service is unavailable. Stable \"code\" values: submission.gateway_unavailable.",
+            "description": "Submission gateway service is unavailable. Stable \u0022code\u0022 values: submission.gateway_unavailable.",
             "content": {
-              "application/problem+json": {
+              "application/problem\u002Bjson": {
                 "schema": {
                   "type": "object",
                   "properties": {
@@ -6103,7 +6103,474 @@
         },
         "security": [
           {
-            "Bearer": [ ]
+            "Bearer": []
+          }
+        ]
+      }
+    },
+    "/api/v1/invoices/{id}/submission/resubmit": {
+      "post": {
+        "tags": [
+          "TunisiaEInvoicing.Api"
+        ],
+        "summary": "Admin-only endpoint to re-queue a DeadLettered submission back to Pending while reusing the existing Idempotency-Key (MOCK gateway, NOT real El Fatoora/TTN).",
+        "operationId": "ResubmitInvoiceSubmission",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "additionalProperties": false
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "OK"
+          },
+          "202": {
+            "description": "Accepted",
+            "headers": {
+              "Location": {
+                "description": "Relative URI of the created resource.",
+                "schema": {
+                  "type": "string",
+                  "format": "uri-reference"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "required": [
+                    "invoiceId",
+                    "submissionId",
+                    "status",
+                    "submissionState",
+                    "resubmitCount",
+                    "resubmittedAt",
+                    "resubmittedByUserId"
+                  ],
+                  "type": "object",
+                  "properties": {
+                    "invoiceId": {
+                      "type": "string",
+                      "format": "uuid"
+                    },
+                    "submissionId": {
+                      "type": "string",
+                      "format": "uuid"
+                    },
+                    "status": {
+                      "type": "string"
+                    },
+                    "submissionState": {
+                      "type": "string"
+                    },
+                    "resubmitCount": {
+                      "pattern": "^-?(?:0|[1-9]\\d*)$",
+                      "type": [
+                        "integer",
+                        "string"
+                      ],
+                      "format": "int32"
+                    },
+                    "resubmittedAt": {
+                      "type": "string",
+                      "format": "date-time"
+                    },
+                    "resubmittedByUserId": {
+                      "type": "string",
+                      "format": "uuid"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid id or non-empty request payload. Stable \u0022code\u0022 values: request.invalid_id, request.unknown_property, request.malformed_json.",
+            "content": {
+              "application/problem\u002Bjson": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "type": {
+                      "type": [
+                        "null",
+                        "string"
+                      ]
+                    },
+                    "title": {
+                      "type": [
+                        "null",
+                        "string"
+                      ]
+                    },
+                    "status": {
+                      "pattern": "^-?(?:0|[1-9]\\d*)$",
+                      "type": [
+                        "null",
+                        "integer",
+                        "string"
+                      ],
+                      "format": "int32"
+                    },
+                    "detail": {
+                      "type": [
+                        "null",
+                        "string"
+                      ]
+                    },
+                    "instance": {
+                      "type": [
+                        "null",
+                        "string"
+                      ]
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing or invalid Bearer token.",
+            "content": {
+              "application/problem\u002Bjson": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "type": {
+                      "type": [
+                        "null",
+                        "string"
+                      ]
+                    },
+                    "title": {
+                      "type": [
+                        "null",
+                        "string"
+                      ]
+                    },
+                    "status": {
+                      "pattern": "^-?(?:0|[1-9]\\d*)$",
+                      "type": [
+                        "null",
+                        "integer",
+                        "string"
+                      ],
+                      "format": "int32"
+                    },
+                    "detail": {
+                      "type": [
+                        "null",
+                        "string"
+                      ]
+                    },
+                    "instance": {
+                      "type": [
+                        "null",
+                        "string"
+                      ]
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Authenticated role lacks submission:resubmit policy (Admin only).",
+            "content": {
+              "application/problem\u002Bjson": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "type": {
+                      "type": [
+                        "null",
+                        "string"
+                      ]
+                    },
+                    "title": {
+                      "type": [
+                        "null",
+                        "string"
+                      ]
+                    },
+                    "status": {
+                      "pattern": "^-?(?:0|[1-9]\\d*)$",
+                      "type": [
+                        "null",
+                        "integer",
+                        "string"
+                      ],
+                      "format": "int32"
+                    },
+                    "detail": {
+                      "type": [
+                        "null",
+                        "string"
+                      ]
+                    },
+                    "instance": {
+                      "type": [
+                        "null",
+                        "string"
+                      ]
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Invoice missing or belongs to another tenant. Stable \u0022code\u0022 values: invoice.not_found.",
+            "content": {
+              "application/problem\u002Bjson": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "type": {
+                      "type": [
+                        "null",
+                        "string"
+                      ]
+                    },
+                    "title": {
+                      "type": [
+                        "null",
+                        "string"
+                      ]
+                    },
+                    "status": {
+                      "pattern": "^-?(?:0|[1-9]\\d*)$",
+                      "type": [
+                        "null",
+                        "integer",
+                        "string"
+                      ],
+                      "format": "int32"
+                    },
+                    "detail": {
+                      "type": [
+                        "null",
+                        "string"
+                      ]
+                    },
+                    "instance": {
+                      "type": [
+                        "null",
+                        "string"
+                      ]
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Submission is not DeadLettered (Pending, InFlight, Succeeded, Rejected, or never submitted) or manual resubmit limit exceeded. Stable \u0022code\u0022 values: submission.not_resubmittable, submission.max_resubmits_exceeded.",
+            "content": {
+              "application/problem\u002Bjson": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "type": {
+                      "type": [
+                        "null",
+                        "string"
+                      ]
+                    },
+                    "title": {
+                      "type": [
+                        "null",
+                        "string"
+                      ]
+                    },
+                    "status": {
+                      "pattern": "^-?(?:0|[1-9]\\d*)$",
+                      "type": [
+                        "null",
+                        "integer",
+                        "string"
+                      ],
+                      "format": "int32"
+                    },
+                    "detail": {
+                      "type": [
+                        "null",
+                        "string"
+                      ]
+                    },
+                    "instance": {
+                      "type": [
+                        "null",
+                        "string"
+                      ]
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "Payload exceeds 64 KiB. Stable \u0022code\u0022 values: request.payload_too_large.",
+            "content": {
+              "application/problem\u002Bjson": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "type": {
+                      "type": [
+                        "null",
+                        "string"
+                      ]
+                    },
+                    "title": {
+                      "type": [
+                        "null",
+                        "string"
+                      ]
+                    },
+                    "status": {
+                      "pattern": "^-?(?:0|[1-9]\\d*)$",
+                      "type": [
+                        "null",
+                        "integer",
+                        "string"
+                      ],
+                      "format": "int32"
+                    },
+                    "detail": {
+                      "type": [
+                        "null",
+                        "string"
+                      ]
+                    },
+                    "instance": {
+                      "type": [
+                        "null",
+                        "string"
+                      ]
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Rate limit exceeded for expensive submission resubmit endpoint. Stable \u0022code\u0022 values: rate_limit.exceeded.",
+            "headers": {
+              "Retry-After": {
+                "description": "Seconds to wait before retrying when an in-flight request holds the same Idempotency-Key lock (emits \u00271\u0027).",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/problem\u002Bjson": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "type": {
+                      "type": [
+                        "null",
+                        "string"
+                      ]
+                    },
+                    "title": {
+                      "type": [
+                        "null",
+                        "string"
+                      ]
+                    },
+                    "status": {
+                      "pattern": "^-?(?:0|[1-9]\\d*)$",
+                      "type": [
+                        "null",
+                        "integer",
+                        "string"
+                      ],
+                      "format": "int32"
+                    },
+                    "detail": {
+                      "type": [
+                        "null",
+                        "string"
+                      ]
+                    },
+                    "instance": {
+                      "type": [
+                        "null",
+                        "string"
+                      ]
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "Unexpected failure while resubmitting the submission. Stable \u0022code\u0022 values: server.internal_error.",
+            "content": {
+              "application/problem\u002Bjson": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "type": {
+                      "type": [
+                        "null",
+                        "string"
+                      ]
+                    },
+                    "title": {
+                      "type": [
+                        "null",
+                        "string"
+                      ]
+                    },
+                    "status": {
+                      "pattern": "^-?(?:0|[1-9]\\d*)$",
+                      "type": [
+                        "null",
+                        "integer",
+                        "string"
+                      ],
+                      "format": "int32"
+                    },
+                    "detail": {
+                      "type": [
+                        "null",
+                        "string"
+                      ]
+                    },
+                    "instance": {
+                      "type": [
+                        "null",
+                        "string"
+                      ]
+                    }
+                  }
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "Bearer": []
           }
         ]
       }
@@ -6130,7 +6597,7 @@
             "description": "OK",
             "headers": {
               "Cache-Control": {
-                "description": "Cache control directive ('no-store') prohibiting caching of signed XML documents, submission statuses, or MOCK receipts.",
+                "description": "Cache control directive (\u0027no-store\u0027) prohibiting caching of signed XML documents, submission statuses, or MOCK receipts.",
                 "schema": {
                   "type": "string"
                 }
@@ -6212,6 +6679,29 @@
                         "null",
                         "string"
                       ]
+                    },
+                    "resubmitCount": {
+                      "pattern": "^-?(?:0|[1-9]\\d*)$",
+                      "type": [
+                        "integer",
+                        "string"
+                      ],
+                      "format": "int32",
+                      "default": 0
+                    },
+                    "lastResubmittedAt": {
+                      "type": [
+                        "null",
+                        "string"
+                      ],
+                      "format": "date-time"
+                    },
+                    "lastResubmittedByUserId": {
+                      "type": [
+                        "null",
+                        "string"
+                      ],
+                      "format": "uuid"
                     }
                   }
                 }
@@ -6219,9 +6709,9 @@
             }
           },
           "400": {
-            "description": "Invalid invoice identifier format. Stable \"code\" values: request.invalid_id.",
+            "description": "Invalid invoice identifier format. Stable \u0022code\u0022 values: request.invalid_id.",
             "content": {
-              "application/problem+json": {
+              "application/problem\u002Bjson": {
                 "schema": {
                   "type": "object",
                   "properties": {
@@ -6266,7 +6756,7 @@
           "401": {
             "description": "Missing or invalid Bearer token.",
             "content": {
-              "application/problem+json": {
+              "application/problem\u002Bjson": {
                 "schema": {
                   "type": "object",
                   "properties": {
@@ -6311,7 +6801,7 @@
           "403": {
             "description": "Authenticated role lacks invoice:read policy.",
             "content": {
-              "application/problem+json": {
+              "application/problem\u002Bjson": {
                 "schema": {
                   "type": "object",
                   "properties": {
@@ -6354,9 +6844,9 @@
             }
           },
           "404": {
-            "description": "Submission record missing or belongs to another tenant. Stable \"code\" values: submission.not_found.",
+            "description": "Submission record missing or belongs to another tenant. Stable \u0022code\u0022 values: submission.not_found.",
             "content": {
-              "application/problem+json": {
+              "application/problem\u002Bjson": {
                 "schema": {
                   "type": "object",
                   "properties": {
@@ -6399,9 +6889,9 @@
             }
           },
           "500": {
-            "description": "Unexpected failure while retrieving submission status. Stable \"code\" values: server.internal_error.",
+            "description": "Unexpected failure while retrieving submission status. Stable \u0022code\u0022 values: server.internal_error.",
             "content": {
-              "application/problem+json": {
+              "application/problem\u002Bjson": {
                 "schema": {
                   "type": "object",
                   "properties": {
@@ -6446,7 +6936,7 @@
         },
         "security": [
           {
-            "Bearer": [ ]
+            "Bearer": []
           }
         ]
       }
@@ -6473,25 +6963,25 @@
             "description": "OK",
             "headers": {
               "X-Mock-Ttn-Profile": {
-                "description": "Mock gateway profile label ('mock-v0') explicitly denoting a local MOCK TTN simulation protocol, NOT real El Fatoora/TTN.",
+                "description": "Mock gateway profile label (\u0027mock-v0\u0027) explicitly denoting a local MOCK TTN simulation protocol, NOT real El Fatoora/TTN.",
                 "schema": {
                   "type": "string"
                 }
               },
               "X-Mock-Ttn-Notice": {
-                "description": "Honesty notice ('MOCK receipt, not a TTN countersignature') clarifying that the payload is a MOCK test receipt and NOT a TTN countersignature.",
+                "description": "Honesty notice (\u0027MOCK receipt, not a TTN countersignature\u0027) clarifying that the payload is a MOCK test receipt and NOT a TTN countersignature.",
                 "schema": {
                   "type": "string"
                 }
               },
               "Cache-Control": {
-                "description": "Cache control directive ('no-store') prohibiting caching of signed XML documents, submission statuses, or MOCK receipts.",
+                "description": "Cache control directive (\u0027no-store\u0027) prohibiting caching of signed XML documents, submission statuses, or MOCK receipts.",
                 "schema": {
                   "type": "string"
                 }
               },
               "X-Content-Type-Options": {
-                "description": "Fixed 'nosniff' header preventing browser MIME type sniffing.",
+                "description": "Fixed \u0027nosniff\u0027 header preventing browser MIME type sniffing.",
                 "schema": {
                   "type": "string"
                 }
@@ -6531,9 +7021,9 @@
             }
           },
           "400": {
-            "description": "Invalid invoice identifier format. Stable \"code\" values: request.invalid_id.",
+            "description": "Invalid invoice identifier format. Stable \u0022code\u0022 values: request.invalid_id.",
             "content": {
-              "application/problem+json": {
+              "application/problem\u002Bjson": {
                 "schema": {
                   "type": "object",
                   "properties": {
@@ -6578,7 +7068,7 @@
           "401": {
             "description": "Missing or invalid Bearer token.",
             "content": {
-              "application/problem+json": {
+              "application/problem\u002Bjson": {
                 "schema": {
                   "type": "object",
                   "properties": {
@@ -6623,7 +7113,7 @@
           "403": {
             "description": "Authenticated role lacks invoice:read policy.",
             "content": {
-              "application/problem+json": {
+              "application/problem\u002Bjson": {
                 "schema": {
                   "type": "object",
                   "properties": {
@@ -6666,9 +7156,9 @@
             }
           },
           "404": {
-            "description": "Invoice missing or belongs to another tenant. Stable \"code\" values: invoice.not_found.",
+            "description": "Invoice missing or belongs to another tenant. Stable \u0022code\u0022 values: invoice.not_found.",
             "content": {
-              "application/problem+json": {
+              "application/problem\u002Bjson": {
                 "schema": {
                   "type": "object",
                   "properties": {
@@ -6711,9 +7201,9 @@
             }
           },
           "409": {
-            "description": "Invoice is not in Registered state. Stable \"code\" values: invoice.not_registered.",
+            "description": "Invoice is not in Registered state. Stable \u0022code\u0022 values: invoice.not_registered.",
             "content": {
-              "application/problem+json": {
+              "application/problem\u002Bjson": {
                 "schema": {
                   "type": "object",
                   "properties": {
@@ -6756,9 +7246,9 @@
             }
           },
           "500": {
-            "description": "Unexpected failure while retrieving registration receipt. Stable \"code\" values: server.internal_error.",
+            "description": "Unexpected failure while retrieving registration receipt. Stable \u0022code\u0022 values: server.internal_error.",
             "content": {
-              "application/problem+json": {
+              "application/problem\u002Bjson": {
                 "schema": {
                   "type": "object",
                   "properties": {
@@ -6803,7 +7293,7 @@
         },
         "security": [
           {
-            "Bearer": [ ]
+            "Bearer": []
           }
         ]
       }
@@ -6830,19 +7320,19 @@
             "description": "OK",
             "headers": {
               "Content-Disposition": {
-                "description": "Attachment filename derived solely from the allocated invoice number ('attachment; filename=\"<invoiceNumber>.xml\"' or '.pdf').",
+                "description": "Attachment filename derived solely from the allocated invoice number (\u0027attachment; filename=\u0022\u003CinvoiceNumber\u003E.xml\u0022\u0027 or \u0027.pdf\u0027).",
                 "schema": {
                   "type": "string"
                 }
               },
               "Cache-Control": {
-                "description": "Cache control directive ('no-store') prohibiting caching of signed XML documents, submission statuses, or MOCK receipts.",
+                "description": "Cache control directive (\u0027no-store\u0027) prohibiting caching of signed XML documents, submission statuses, or MOCK receipts.",
                 "schema": {
                   "type": "string"
                 }
               },
               "X-Content-Type-Options": {
-                "description": "Fixed 'nosniff' header preventing browser MIME type sniffing.",
+                "description": "Fixed \u0027nosniff\u0027 header preventing browser MIME type sniffing.",
                 "schema": {
                   "type": "string"
                 }
@@ -6852,16 +7342,16 @@
               "application/pdf": {
                 "schema": {
                   "type": "string",
-                  "description": "On-demand PDF informative copy with a clearly labelled MOCK QR payload (mock-v0) and visible notice 'Document informatif – non validé par TTN / MOCK' (NOT TEIF-compliant and NOT validated by TTN).",
+                  "description": "On-demand PDF informative copy with a clearly labelled MOCK QR payload (mock-v0) and visible notice \u0027Document informatif \u2013 non valid\u00E9 par TTN / MOCK\u0027 (NOT TEIF-compliant and NOT validated by TTN).",
                   "format": "binary"
                 }
               }
             }
           },
           "400": {
-            "description": "Invalid invoice identifier format. Stable \"code\" values: request.invalid_id.",
+            "description": "Invalid invoice identifier format. Stable \u0022code\u0022 values: request.invalid_id.",
             "content": {
-              "application/problem+json": {
+              "application/problem\u002Bjson": {
                 "schema": {
                   "type": "object",
                   "properties": {
@@ -6906,7 +7396,7 @@
           "401": {
             "description": "Missing or invalid Bearer token.",
             "content": {
-              "application/problem+json": {
+              "application/problem\u002Bjson": {
                 "schema": {
                   "type": "object",
                   "properties": {
@@ -6951,7 +7441,7 @@
           "403": {
             "description": "Authenticated role lacks invoice:read policy.",
             "content": {
-              "application/problem+json": {
+              "application/problem\u002Bjson": {
                 "schema": {
                   "type": "object",
                   "properties": {
@@ -6994,9 +7484,9 @@
             }
           },
           "404": {
-            "description": "Invoice missing or belongs to another tenant. Stable \"code\" values: invoice.not_found.",
+            "description": "Invoice missing or belongs to another tenant. Stable \u0022code\u0022 values: invoice.not_found.",
             "content": {
-              "application/problem+json": {
+              "application/problem\u002Bjson": {
                 "schema": {
                   "type": "object",
                   "properties": {
@@ -7039,9 +7529,9 @@
             }
           },
           "409": {
-            "description": "Invoice is still in Draft status and has no legal number allocated. Stable \"code\" values: invoice.draft_pdf_not_allowed.",
+            "description": "Invoice is still in Draft status and has no legal number allocated. Stable \u0022code\u0022 values: invoice.draft_pdf_not_allowed.",
             "content": {
-              "application/problem+json": {
+              "application/problem\u002Bjson": {
                 "schema": {
                   "type": "object",
                   "properties": {
@@ -7084,9 +7574,9 @@
             }
           },
           "422": {
-            "description": "Invoice line count exceeds configured PDF line limit. Stable \"code\" values: documents.pdf_line_limit_exceeded.",
+            "description": "Invoice line count exceeds configured PDF line limit. Stable \u0022code\u0022 values: documents.pdf_line_limit_exceeded.",
             "content": {
-              "application/problem+json": {
+              "application/problem\u002Bjson": {
                 "schema": {
                   "type": "object",
                   "properties": {
@@ -7129,17 +7619,17 @@
             }
           },
           "429": {
-            "description": "Rate limit exceeded for expensive PDF rendering endpoint. Stable \"code\" values: rate_limit.exceeded.",
+            "description": "Rate limit exceeded for expensive PDF rendering endpoint. Stable \u0022code\u0022 values: rate_limit.exceeded.",
             "headers": {
               "Retry-After": {
-                "description": "Seconds to wait before retrying when an in-flight request holds the same Idempotency-Key lock (emits '1').",
+                "description": "Seconds to wait before retrying when an in-flight request holds the same Idempotency-Key lock (emits \u00271\u0027).",
                 "schema": {
                   "type": "string"
                 }
               }
             },
             "content": {
-              "application/problem+json": {
+              "application/problem\u002Bjson": {
                 "schema": {
                   "type": "object",
                   "properties": {
@@ -7182,9 +7672,9 @@
             }
           },
           "500": {
-            "description": "Unexpected failure or integrity mismatch while generating the PDF document. Stable \"code\" values: server.internal_error, invoice.integrity_check_failed.",
+            "description": "Unexpected failure or integrity mismatch while generating the PDF document. Stable \u0022code\u0022 values: server.internal_error, invoice.integrity_check_failed.",
             "content": {
-              "application/problem+json": {
+              "application/problem\u002Bjson": {
                 "schema": {
                   "type": "object",
                   "properties": {
@@ -7229,7 +7719,7 @@
         },
         "security": [
           {
-            "Bearer": [ ]
+            "Bearer": []
           }
         ]
       }
@@ -7324,9 +7814,9 @@
             }
           },
           "400": {
-            "description": "Invalid paging or filter query parameters. Stable \"code\" values: request.validation_failed.",
+            "description": "Invalid paging or filter query parameters. Stable \u0022code\u0022 values: request.validation_failed.",
             "content": {
-              "application/problem+json": {
+              "application/problem\u002Bjson": {
                 "schema": {
                   "type": "object",
                   "properties": {
@@ -7371,7 +7861,7 @@
           "401": {
             "description": "Missing or invalid Bearer token.",
             "content": {
-              "application/problem+json": {
+              "application/problem\u002Bjson": {
                 "schema": {
                   "type": "object",
                   "properties": {
@@ -7416,7 +7906,7 @@
           "403": {
             "description": "Authenticated role lacks audit:read policy.",
             "content": {
-              "application/problem+json": {
+              "application/problem\u002Bjson": {
                 "schema": {
                   "type": "object",
                   "properties": {
@@ -7461,7 +7951,7 @@
         },
         "security": [
           {
-            "Bearer": [ ]
+            "Bearer": []
           }
         ]
       }
@@ -7471,14 +7961,14 @@
         "tags": [
           "TunisiaEInvoicing.Api"
         ],
-        "summary": "Verifies the authenticated tenant's per-tenant SHA-256 audit log hash chain.",
+        "summary": "Verifies the authenticated tenant\u0027s per-tenant SHA-256 audit log hash chain.",
         "operationId": "VerifyAuditChain",
         "responses": {
           "200": {
             "description": "OK",
             "headers": {
               "Cache-Control": {
-                "description": "Cache control directive ('no-store') prohibiting caching of signed XML documents, submission statuses, or MOCK receipts.",
+                "description": "Cache control directive (\u0027no-store\u0027) prohibiting caching of signed XML documents, submission statuses, or MOCK receipts.",
                 "schema": {
                   "type": "string"
                 }
@@ -7561,7 +8051,7 @@
           "401": {
             "description": "Missing or invalid Bearer token.",
             "content": {
-              "application/problem+json": {
+              "application/problem\u002Bjson": {
                 "schema": {
                   "type": "object",
                   "properties": {
@@ -7606,7 +8096,7 @@
           "403": {
             "description": "Authenticated role lacks audit:read policy.",
             "content": {
-              "application/problem+json": {
+              "application/problem\u002Bjson": {
                 "schema": {
                   "type": "object",
                   "properties": {
@@ -7649,17 +8139,17 @@
             }
           },
           "429": {
-            "description": "Rate limit exceeded for expensive audit chain verification. Stable \"code\" values: rate_limit.exceeded.",
+            "description": "Rate limit exceeded for expensive audit chain verification. Stable \u0022code\u0022 values: rate_limit.exceeded.",
             "headers": {
               "Retry-After": {
-                "description": "Seconds to wait before retrying when an in-flight request holds the same Idempotency-Key lock (emits '1').",
+                "description": "Seconds to wait before retrying when an in-flight request holds the same Idempotency-Key lock (emits \u00271\u0027).",
                 "schema": {
                   "type": "string"
                 }
               }
             },
             "content": {
-              "application/problem+json": {
+              "application/problem\u002Bjson": {
                 "schema": {
                   "type": "object",
                   "properties": {
@@ -7702,9 +8192,9 @@
             }
           },
           "500": {
-            "description": "Unexpected failure while verifying audit hash chain. Stable \"code\" values: server.internal_error.",
+            "description": "Unexpected failure while verifying audit hash chain. Stable \u0022code\u0022 values: server.internal_error.",
             "content": {
-              "application/problem+json": {
+              "application/problem\u002Bjson": {
                 "schema": {
                   "type": "object",
                   "properties": {
@@ -7749,7 +8239,7 @@
         },
         "security": [
           {
-            "Bearer": [ ]
+            "Bearer": []
           }
         ]
       }
@@ -7767,7 +8257,7 @@
         },
         "security": [
           {
-            "Bearer": [ ]
+            "Bearer": []
           }
         ]
       }
@@ -7785,7 +8275,7 @@
         },
         "security": [
           {
-            "Bearer": [ ]
+            "Bearer": []
           }
         ]
       }
@@ -7803,7 +8293,7 @@
         },
         "security": [
           {
-            "Bearer": [ ]
+            "Bearer": []
           }
         ]
       }
@@ -7821,7 +8311,7 @@
         },
         "security": [
           {
-            "Bearer": [ ]
+            "Bearer": []
           }
         ]
       }
@@ -7839,7 +8329,7 @@
         },
         "security": [
           {
-            "Bearer": [ ]
+            "Bearer": []
           }
         ]
       }
@@ -7857,7 +8347,7 @@
         },
         "security": [
           {
-            "Bearer": [ ]
+            "Bearer": []
           }
         ]
       }
@@ -7891,7 +8381,7 @@
         },
         "security": [
           {
-            "Bearer": [ ]
+            "Bearer": []
           }
         ]
       },
@@ -7939,7 +8429,7 @@
         },
         "security": [
           {
-            "Bearer": [ ]
+            "Bearer": []
           }
         ]
       }
@@ -7968,7 +8458,7 @@
         },
         "security": [
           {
-            "Bearer": [ ]
+            "Bearer": []
           }
         ]
       }
@@ -8027,7 +8517,7 @@
         },
         "security": [
           {
-            "Bearer": [ ]
+            "Bearer": []
           }
         ]
       }
@@ -8161,7 +8651,7 @@
                   ]
                 },
                 "quantity": {
-                  "pattern": "^-?(?:0|[1-9]\\d*)(?:\\.\\d+)?$",
+                  "pattern": "^-?(?:0|[1-9]\\d*)(?:\\.\\d\u002B)?$",
                   "type": [
                     "null",
                     "number",
@@ -8170,7 +8660,7 @@
                   "format": "double"
                 },
                 "unitPriceExclTax": {
-                  "pattern": "^-?(?:0|[1-9]\\d*)(?:\\.\\d+)?$",
+                  "pattern": "^-?(?:0|[1-9]\\d*)(?:\\.\\d\u002B)?$",
                   "type": [
                     "null",
                     "number",
@@ -8179,7 +8669,7 @@
                   "format": "double"
                 },
                 "vatRate": {
-                  "pattern": "^-?(?:0|[1-9]\\d*)(?:\\.\\d+)?$",
+                  "pattern": "^-?(?:0|[1-9]\\d*)(?:\\.\\d\u002B)?$",
                   "type": [
                     "null",
                     "number",
@@ -8259,7 +8749,7 @@
                   ]
                 },
                 "quantity": {
-                  "pattern": "^-?(?:0|[1-9]\\d*)(?:\\.\\d+)?$",
+                  "pattern": "^-?(?:0|[1-9]\\d*)(?:\\.\\d\u002B)?$",
                   "type": [
                     "null",
                     "number",
@@ -8268,7 +8758,7 @@
                   "format": "double"
                 },
                 "unitPriceExclTax": {
-                  "pattern": "^-?(?:0|[1-9]\\d*)(?:\\.\\d+)?$",
+                  "pattern": "^-?(?:0|[1-9]\\d*)(?:\\.\\d\u002B)?$",
                   "type": [
                     "null",
                     "number",
@@ -8277,7 +8767,7 @@
                   "format": "double"
                 },
                 "vatRate": {
-                  "pattern": "^-?(?:0|[1-9]\\d*)(?:\\.\\d+)?$",
+                  "pattern": "^-?(?:0|[1-9]\\d*)(?:\\.\\d\u002B)?$",
                   "type": [
                     "null",
                     "number",
@@ -8389,7 +8879,7 @@
                   "type": "string"
                 },
                 "quantity": {
-                  "pattern": "^-?(?:0|[1-9]\\d*)(?:\\.\\d+)?$",
+                  "pattern": "^-?(?:0|[1-9]\\d*)(?:\\.\\d\u002B)?$",
                   "type": [
                     "number",
                     "string"
@@ -8397,7 +8887,7 @@
                   "format": "double"
                 },
                 "unitPriceExclTax": {
-                  "pattern": "^-?(?:0|[1-9]\\d*)(?:\\.\\d+)?$",
+                  "pattern": "^-?(?:0|[1-9]\\d*)(?:\\.\\d\u002B)?$",
                   "type": [
                     "number",
                     "string"
@@ -8405,7 +8895,7 @@
                   "format": "double"
                 },
                 "vatRate": {
-                  "pattern": "^-?(?:0|[1-9]\\d*)(?:\\.\\d+)?$",
+                  "pattern": "^-?(?:0|[1-9]\\d*)(?:\\.\\d\u002B)?$",
                   "type": [
                     "number",
                     "string"
@@ -8413,7 +8903,7 @@
                   "format": "double"
                 },
                 "netAmount": {
-                  "pattern": "^-?(?:0|[1-9]\\d*)(?:\\.\\d+)?$",
+                  "pattern": "^-?(?:0|[1-9]\\d*)(?:\\.\\d\u002B)?$",
                   "type": [
                     "number",
                     "string"
@@ -8421,7 +8911,7 @@
                   "format": "double"
                 },
                 "vatAmount": {
-                  "pattern": "^-?(?:0|[1-9]\\d*)(?:\\.\\d+)?$",
+                  "pattern": "^-?(?:0|[1-9]\\d*)(?:\\.\\d\u002B)?$",
                   "type": [
                     "number",
                     "string"
@@ -8452,7 +8942,7 @@
                   "type": "object",
                   "properties": {
                     "vatRate": {
-                      "pattern": "^-?(?:0|[1-9]\\d*)(?:\\.\\d+)?$",
+                      "pattern": "^-?(?:0|[1-9]\\d*)(?:\\.\\d\u002B)?$",
                       "type": [
                         "number",
                         "string"
@@ -8460,7 +8950,7 @@
                       "format": "double"
                     },
                     "taxableAmount": {
-                      "pattern": "^-?(?:0|[1-9]\\d*)(?:\\.\\d+)?$",
+                      "pattern": "^-?(?:0|[1-9]\\d*)(?:\\.\\d\u002B)?$",
                       "type": [
                         "number",
                         "string"
@@ -8468,7 +8958,7 @@
                       "format": "double"
                     },
                     "vatAmount": {
-                      "pattern": "^-?(?:0|[1-9]\\d*)(?:\\.\\d+)?$",
+                      "pattern": "^-?(?:0|[1-9]\\d*)(?:\\.\\d\u002B)?$",
                       "type": [
                         "number",
                         "string"
@@ -8479,7 +8969,7 @@
                 }
               },
               "totalExclTax": {
-                "pattern": "^-?(?:0|[1-9]\\d*)(?:\\.\\d+)?$",
+                "pattern": "^-?(?:0|[1-9]\\d*)(?:\\.\\d\u002B)?$",
                 "type": [
                   "number",
                   "string"
@@ -8487,7 +8977,7 @@
                 "format": "double"
               },
               "totalVat": {
-                "pattern": "^-?(?:0|[1-9]\\d*)(?:\\.\\d+)?$",
+                "pattern": "^-?(?:0|[1-9]\\d*)(?:\\.\\d\u002B)?$",
                 "type": [
                   "number",
                   "string"
@@ -8495,7 +8985,7 @@
                 "format": "double"
               },
               "fiscalStamp": {
-                "pattern": "^-?(?:0|[1-9]\\d*)(?:\\.\\d+)?$",
+                "pattern": "^-?(?:0|[1-9]\\d*)(?:\\.\\d\u002B)?$",
                 "type": [
                   "number",
                   "string"
@@ -8503,7 +8993,7 @@
                 "format": "double"
               },
               "totalPayable": {
-                "pattern": "^-?(?:0|[1-9]\\d*)(?:\\.\\d+)?$",
+                "pattern": "^-?(?:0|[1-9]\\d*)(?:\\.\\d\u002B)?$",
                 "type": [
                   "number",
                   "string"
@@ -8659,7 +9149,7 @@
                   "type": "object",
                   "properties": {
                     "vatRate": {
-                      "pattern": "^-?(?:0|[1-9]\\d*)(?:\\.\\d+)?$",
+                      "pattern": "^-?(?:0|[1-9]\\d*)(?:\\.\\d\u002B)?$",
                       "type": [
                         "number",
                         "string"
@@ -8667,7 +9157,7 @@
                       "format": "double"
                     },
                     "taxableAmount": {
-                      "pattern": "^-?(?:0|[1-9]\\d*)(?:\\.\\d+)?$",
+                      "pattern": "^-?(?:0|[1-9]\\d*)(?:\\.\\d\u002B)?$",
                       "type": [
                         "number",
                         "string"
@@ -8675,7 +9165,7 @@
                       "format": "double"
                     },
                     "vatAmount": {
-                      "pattern": "^-?(?:0|[1-9]\\d*)(?:\\.\\d+)?$",
+                      "pattern": "^-?(?:0|[1-9]\\d*)(?:\\.\\d\u002B)?$",
                       "type": [
                         "number",
                         "string"
@@ -8686,7 +9176,7 @@
                 }
               },
               "totalExclTax": {
-                "pattern": "^-?(?:0|[1-9]\\d*)(?:\\.\\d+)?$",
+                "pattern": "^-?(?:0|[1-9]\\d*)(?:\\.\\d\u002B)?$",
                 "type": [
                   "number",
                   "string"
@@ -8694,7 +9184,7 @@
                 "format": "double"
               },
               "totalVat": {
-                "pattern": "^-?(?:0|[1-9]\\d*)(?:\\.\\d+)?$",
+                "pattern": "^-?(?:0|[1-9]\\d*)(?:\\.\\d\u002B)?$",
                 "type": [
                   "number",
                   "string"
@@ -8702,7 +9192,7 @@
                 "format": "double"
               },
               "fiscalStamp": {
-                "pattern": "^-?(?:0|[1-9]\\d*)(?:\\.\\d+)?$",
+                "pattern": "^-?(?:0|[1-9]\\d*)(?:\\.\\d\u002B)?$",
                 "type": [
                   "number",
                   "string"
@@ -8710,7 +9200,7 @@
                 "format": "double"
               },
               "totalPayable": {
-                "pattern": "^-?(?:0|[1-9]\\d*)(?:\\.\\d+)?$",
+                "pattern": "^-?(?:0|[1-9]\\d*)(?:\\.\\d\u002B)?$",
                 "type": [
                   "number",
                   "string"
@@ -9023,7 +9513,7 @@
                         "type": "object",
                         "properties": {
                           "vatRate": {
-                            "pattern": "^-?(?:0|[1-9]\\d*)(?:\\.\\d+)?$",
+                            "pattern": "^-?(?:0|[1-9]\\d*)(?:\\.\\d\u002B)?$",
                             "type": [
                               "number",
                               "string"
@@ -9031,7 +9521,7 @@
                             "format": "double"
                           },
                           "taxableAmount": {
-                            "pattern": "^-?(?:0|[1-9]\\d*)(?:\\.\\d+)?$",
+                            "pattern": "^-?(?:0|[1-9]\\d*)(?:\\.\\d\u002B)?$",
                             "type": [
                               "number",
                               "string"
@@ -9039,7 +9529,7 @@
                             "format": "double"
                           },
                           "vatAmount": {
-                            "pattern": "^-?(?:0|[1-9]\\d*)(?:\\.\\d+)?$",
+                            "pattern": "^-?(?:0|[1-9]\\d*)(?:\\.\\d\u002B)?$",
                             "type": [
                               "number",
                               "string"
@@ -9050,7 +9540,7 @@
                       }
                     },
                     "totalExclTax": {
-                      "pattern": "^-?(?:0|[1-9]\\d*)(?:\\.\\d+)?$",
+                      "pattern": "^-?(?:0|[1-9]\\d*)(?:\\.\\d\u002B)?$",
                       "type": [
                         "number",
                         "string"
@@ -9058,7 +9548,7 @@
                       "format": "double"
                     },
                     "totalVat": {
-                      "pattern": "^-?(?:0|[1-9]\\d*)(?:\\.\\d+)?$",
+                      "pattern": "^-?(?:0|[1-9]\\d*)(?:\\.\\d\u002B)?$",
                       "type": [
                         "number",
                         "string"
@@ -9066,7 +9556,7 @@
                       "format": "double"
                     },
                     "fiscalStamp": {
-                      "pattern": "^-?(?:0|[1-9]\\d*)(?:\\.\\d+)?$",
+                      "pattern": "^-?(?:0|[1-9]\\d*)(?:\\.\\d\u002B)?$",
                       "type": [
                         "number",
                         "string"
@@ -9074,7 +9564,7 @@
                       "format": "double"
                     },
                     "totalPayable": {
-                      "pattern": "^-?(?:0|[1-9]\\d*)(?:\\.\\d+)?$",
+                      "pattern": "^-?(?:0|[1-9]\\d*)(?:\\.\\d\u002B)?$",
                       "type": [
                         "number",
                         "string"
@@ -9288,7 +9778,7 @@
                   ]
                 },
                 "quantity": {
-                  "pattern": "^-?(?:0|[1-9]\\d*)(?:\\.\\d+)?$",
+                  "pattern": "^-?(?:0|[1-9]\\d*)(?:\\.\\d\u002B)?$",
                   "type": [
                     "null",
                     "number",
@@ -9297,7 +9787,7 @@
                   "format": "double"
                 },
                 "unitPriceExclTax": {
-                  "pattern": "^-?(?:0|[1-9]\\d*)(?:\\.\\d+)?$",
+                  "pattern": "^-?(?:0|[1-9]\\d*)(?:\\.\\d\u002B)?$",
                   "type": [
                     "null",
                     "number",
@@ -9306,7 +9796,7 @@
                   "format": "double"
                 },
                 "vatRate": {
-                  "pattern": "^-?(?:0|[1-9]\\d*)(?:\\.\\d+)?$",
+                  "pattern": "^-?(?:0|[1-9]\\d*)(?:\\.\\d\u002B)?$",
                   "type": [
                     "null",
                     "number",
@@ -9320,6 +9810,50 @@
           }
         },
         "additionalProperties": false
+      },
+      "ResubmitSubmissionResponse": {
+        "required": [
+          "invoiceId",
+          "submissionId",
+          "status",
+          "submissionState",
+          "resubmitCount",
+          "resubmittedAt",
+          "resubmittedByUserId"
+        ],
+        "type": "object",
+        "properties": {
+          "invoiceId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "submissionId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "status": {
+            "type": "string"
+          },
+          "submissionState": {
+            "type": "string"
+          },
+          "resubmitCount": {
+            "pattern": "^-?(?:0|[1-9]\\d*)$",
+            "type": [
+              "integer",
+              "string"
+            ],
+            "format": "int32"
+          },
+          "resubmittedAt": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "resubmittedByUserId": {
+            "type": "string",
+            "format": "uuid"
+          }
+        }
       },
       "SignInvoiceResponse": {
         "required": [
@@ -9424,6 +9958,29 @@
               "null",
               "string"
             ]
+          },
+          "resubmitCount": {
+            "pattern": "^-?(?:0|[1-9]\\d*)$",
+            "type": [
+              "integer",
+              "string"
+            ],
+            "format": "int32",
+            "default": 0
+          },
+          "lastResubmittedAt": {
+            "type": [
+              "null",
+              "string"
+            ],
+            "format": "date-time"
+          },
+          "lastResubmittedByUserId": {
+            "type": [
+              "null",
+              "string"
+            ],
+            "format": "uuid"
           }
         }
       },

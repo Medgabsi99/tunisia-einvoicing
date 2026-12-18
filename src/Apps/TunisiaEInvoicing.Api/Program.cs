@@ -144,6 +144,9 @@ try
         options.AddPolicy("user:manage", policy =>
             policy.RequireRole("Admin"));
 
+        options.AddPolicy("submission:resubmit", policy =>
+            policy.RequireRole("Admin"));
+
         options.AddPolicy("auth:me", policy =>
             policy.RequireAuthenticatedUser());
     });

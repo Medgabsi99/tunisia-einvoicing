@@ -71,6 +71,7 @@ public sealed class OpenApiDocumentTests
             "InvoiceDetailResponse",
             "SignInvoiceResponse",
             "SubmitInvoiceResponse",
+            "ResubmitSubmissionResponse",
             "SubmissionStatusResponse",
             "RegistrationReceiptResponse",
             "TenantProfileResponse",
@@ -225,6 +226,21 @@ public sealed class OpenApiDocumentTests
         }
         Assert.Contains("submission.already_submitted", submitResponses.GetProperty("409").GetProperty("description").GetString()!, StringComparison.Ordinal);
         Assert.True(submitResponses.GetProperty("429").GetProperty("headers").TryGetProperty("Retry-After", out _));
+
+        var postResubmitOp = pathsElement.GetProperty("/api/v1/invoices/{id}/submission/resubmit").GetProperty("post");
+        Assert.Contains("Admin", postResubmitOp.GetProperty("summary").GetString()!, StringComparison.OrdinalIgnoreCase);
+        var resubmitResponses = postResubmitOp.GetProperty("responses");
+        Assert.True(resubmitResponses.GetProperty("202").GetProperty("content").TryGetProperty("application/json", out _));
+        Assert.True(resubmitResponses.GetProperty("202").GetProperty("headers").TryGetProperty("Location", out _));
+        foreach (var status in new[] { "400", "401", "403", "404", "409", "413", "429", "500" })
+        {
+            Assert.True(resubmitResponses.TryGetProperty(status, out var respObj), $"Expected status '{status}' on POST /api/v1/invoices/{{id}}/submission/resubmit.");
+            Assert.True(respObj.GetProperty("content").TryGetProperty("application/problem+json", out _));
+        }
+        var resubmit409Desc = resubmitResponses.GetProperty("409").GetProperty("description").GetString()!;
+        Assert.Contains("submission.not_resubmittable", resubmit409Desc, StringComparison.Ordinal);
+        Assert.Contains("submission.max_resubmits_exceeded", resubmit409Desc, StringComparison.Ordinal);
+        Assert.True(resubmitResponses.GetProperty("429").GetProperty("headers").TryGetProperty("Retry-After", out _));
 
         var getSubmissionOp = pathsElement.GetProperty("/api/v1/invoices/{id}/submission").GetProperty("get");
         Assert.Contains("MOCK", getSubmissionOp.GetProperty("summary").GetString()!, StringComparison.OrdinalIgnoreCase);

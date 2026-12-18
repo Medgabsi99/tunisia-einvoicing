@@ -49,6 +49,10 @@ public interface IInvoiceSubmissionStateService
         Guid invoiceId,
         CancellationToken cancellationToken = default);
 
+    Task<string?> GetInvoiceStatusAsync(
+        Guid invoiceId,
+        CancellationToken cancellationToken = default);
+
     Task MarkSubmittedAsync(
         Guid invoiceId,
         DateTimeOffset submittedAt,

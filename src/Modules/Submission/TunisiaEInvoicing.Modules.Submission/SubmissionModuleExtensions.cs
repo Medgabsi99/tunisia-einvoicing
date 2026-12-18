@@ -38,6 +38,15 @@ public static class SubmissionModuleExtensions
         gatewayOptionsBuilder.ValidateOnStart();
         services.AddSingleton<IValidateOptions<SubmissionGatewayOptions>, SubmissionGatewayOptionsValidator>();
 
+        var resubmitOptionsBuilder = services.AddOptions<SubmissionResubmitOptions>();
+        if (configuration is not null)
+        {
+            resubmitOptionsBuilder.Bind(configuration.GetSection(SubmissionResubmitOptions.SectionName));
+        }
+
+        resubmitOptionsBuilder.ValidateOnStart();
+        services.AddSingleton<IValidateOptions<SubmissionResubmitOptions>, SubmissionResubmitOptionsValidator>();
+
         services.TryAddSingleton(TimeProvider.System);
         services.TryAddSingleton<ISubmissionRandom, SystemSubmissionRandom>();
         services.TryAddSingleton<ISubmissionWorkerHooks, NoOpSubmissionWorkerHooks>();

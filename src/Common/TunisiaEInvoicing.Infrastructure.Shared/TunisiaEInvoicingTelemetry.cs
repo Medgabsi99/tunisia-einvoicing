@@ -31,6 +31,11 @@ public static class TunisiaEInvoicingTelemetry
         unit: "invoices",
         description: "Total invoices enqueued for TTN submission.");
 
+    private static readonly Counter<long> SubmissionResubmittedCounter = Meter.CreateCounter<long>(
+        "einvoicing.submission.resubmitted",
+        unit: "resubmissions",
+        description: "Total dead-lettered submissions manually resubmitted.");
+
     private static readonly Counter<long> SubmissionWorkerClaimsCounter = Meter.CreateCounter<long>(
         "einvoicing.submission.worker.claims",
         unit: "claims",
@@ -54,6 +59,9 @@ public static class TunisiaEInvoicingTelemetry
 
     public static Activity? StartInvoiceSubmit() =>
         ActivitySource.StartActivity("Invoice.Submit", ActivityKind.Internal);
+
+    public static Activity? StartSubmissionResubmit() =>
+        ActivitySource.StartActivity("Submission.Resubmit", ActivityKind.Internal);
 
     public static Activity? StartSubmissionWorkerClaim() =>
         ActivitySource.StartActivity("Submission.Worker.Claim", ActivityKind.Internal);
@@ -111,6 +119,31 @@ public static class TunisiaEInvoicingTelemetry
         activity?.SetStatus(ActivityStatusCode.Ok);
 
         InvoicesSubmittedCounter.Add(1, new KeyValuePair<string, object?>("outcome", "queued"));
+    }
+
+    public static void RecordSubmissionResubmitted(Activity? activity, int resubmitCount)
+    {
+        activity?.SetTag("submission.outcome", "resubmitted");
+        activity?.SetTag("submission.resubmit_count", resubmitCount);
+        activity?.SetStatus(ActivityStatusCode.Ok);
+
+        SubmissionResubmittedCounter.Add(
+            1,
+            new KeyValuePair<string, object?>("outcome", "resubmitted"),
+            new KeyValuePair<string, object?>("error.code", "none"));
+    }
+
+    public static void RecordSubmissionResubmitRejected(Activity? activity, string errorCode)
+    {
+        var normalizedCode = string.IsNullOrWhiteSpace(errorCode) ? "submission.not_resubmittable" : errorCode;
+        activity?.SetTag("submission.outcome", "rejected");
+        activity?.SetTag("error.code", normalizedCode);
+        activity?.SetStatus(ActivityStatusCode.Error, normalizedCode);
+
+        SubmissionResubmittedCounter.Add(
+            1,
+            new KeyValuePair<string, object?>("outcome", "rejected"),
+            new KeyValuePair<string, object?>("error.code", normalizedCode));
     }
 
     public static void RecordSubmissionWorkerBatch(Activity? activity, int claimedCount, int reapedCount)

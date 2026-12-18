@@ -4,6 +4,7 @@ using System;
 using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.Globalization;
+using System.Linq;
 using System.Net;
 using System.Net.Http;
 using System.Net.Http.Headers;
@@ -466,6 +467,244 @@ public sealed class InvoiceSubmissionApiIntegrationTests
         Assert.Null(deadStatus.RegisteredAt);
         Assert.Null(deadStatus.RejectionCode);
     }
+
+    [Fact]
+    public async Task PostResubmit_EnforcesAdminRbacStatesMaxCapValidationTenantIsolationAndAuditChain()
+    {
+        var (tenantA, adminA, accountantA, auditorA, adminB, password) = await SeedTwoTenantUsersWithAccountantAsync();
+
+        using var factory = _fixture.CreateApiFactory(builder =>
+        {
+            builder.UseSetting("Submission:Resubmit:MaxResubmits", "2");
+        });
+
+        var unauthClient = factory.CreateClient();
+        var clientAdminA = factory.CreateClient();
+        var clientAcctA = factory.CreateClient();
+        var clientAudA = factory.CreateClient();
+        var clientAdminB = factory.CreateClient();
+
+        clientAdminA.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", await LoginAsync(clientAdminA, adminA, password));
+        clientAcctA.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", await LoginAsync(clientAcctA, accountantA, password));
+        clientAudA.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", await LoginAsync(clientAudA, auditorA, password));
+        clientAdminB.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", await LoginAsync(clientAdminB, adminB, password));
+
+        // 1. Unanon -> 401; non-Admin -> 403; invalid id -> 400; missing -> 404
+        Assert.Equal(HttpStatusCode.Unauthorized, (await unauthClient.PostAsync($"/api/v1/invoices/{Guid.NewGuid()}/submission/resubmit", null)).StatusCode);
+        Assert.Equal(HttpStatusCode.Forbidden, (await clientAcctA.PostAsync($"/api/v1/invoices/{Guid.NewGuid()}/submission/resubmit", null)).StatusCode);
+        Assert.Equal(HttpStatusCode.Forbidden, (await clientAudA.PostAsync($"/api/v1/invoices/{Guid.NewGuid()}/submission/resubmit", null)).StatusCode);
+        await AssertProblemDetailsAsync(await clientAdminA.PostAsync("/api/v1/invoices/not-a-guid/submission/resubmit", null), HttpStatusCode.BadRequest, "request.invalid_id");
+        await AssertProblemDetailsAsync(await clientAdminA.PostAsync($"/api/v1/invoices/{Guid.NewGuid()}/submission/resubmit", null), HttpStatusCode.NotFound, "invoice.not_found");
+
+        // 2. Draft, Issued, Signed (never submitted) -> 409 submission.not_resubmittable
+        var draftCreate = await clientAdminA.PostAsJsonAsync("/api/v1/invoices", ValidDraftPayload());
+        Assert.Equal(HttpStatusCode.Created, draftCreate.StatusCode);
+        var draftOnly = (await draftCreate.Content.ReadFromJsonAsync<InvoiceDetailResponse>())!;
+        await AssertProblemDetailsAsync(
+            await clientAdminA.PostAsync($"/api/v1/invoices/{draftOnly.Id}/submission/resubmit", null),
+            HttpStatusCode.Conflict,
+            "submission.not_resubmittable");
+
+        var (signedNotSubmittedId, _, _) = await CreateSignedInvoiceAsync(clientAdminA);
+        await AssertProblemDetailsAsync(
+            await clientAdminA.PostAsync($"/api/v1/invoices/{signedNotSubmittedId}/submission/resubmit", null),
+            HttpStatusCode.Conflict,
+            "submission.not_resubmittable");
+
+        // Cross-tenant access by Tenant B Admin -> 404 invoice.not_found
+        await AssertProblemDetailsAsync(
+            await clientAdminB.PostAsync($"/api/v1/invoices/{signedNotSubmittedId}/submission/resubmit", null),
+            HttpStatusCode.NotFound,
+            "invoice.not_found");
+
+        // 3. Pending & InFlight -> 409 submission.not_resubmittable
+        var submitResp = await clientAdminA.PostAsync($"/api/v1/invoices/{signedNotSubmittedId}/submit", null);
+        Assert.Equal(HttpStatusCode.Accepted, submitResp.StatusCode);
+        await AssertProblemDetailsAsync(
+            await clientAdminA.PostAsync($"/api/v1/invoices/{signedNotSubmittedId}/submission/resubmit", null),
+            HttpStatusCode.Conflict,
+            "submission.not_resubmittable");
+
+        // Simulate InFlight (state=2) -> still 409 submission.not_resubmittable
+        await SetSubmissionStateSqlAsync(signedNotSubmittedId, state: 2, attemptCount: 1, lastErrorCode: null);
+        await AssertProblemDetailsAsync(
+            await clientAdminA.PostAsync($"/api/v1/invoices/{signedNotSubmittedId}/submission/resubmit", null),
+            HttpStatusCode.Conflict,
+            "submission.not_resubmittable");
+
+        // Simulate Succeeded (state=3) and Rejected (state=4) -> 409 submission.not_resubmittable
+        await SetSubmissionStateSqlAsync(signedNotSubmittedId, state: 3, attemptCount: 1, lastErrorCode: null);
+        await AssertProblemDetailsAsync(
+            await clientAdminA.PostAsync($"/api/v1/invoices/{signedNotSubmittedId}/submission/resubmit", null),
+            HttpStatusCode.Conflict,
+            "submission.not_resubmittable");
+
+        await SetSubmissionStateSqlAsync(signedNotSubmittedId, state: 4, attemptCount: 1, lastErrorCode: "mock_ttn.rejected_invalid_supplier");
+        await AssertProblemDetailsAsync(
+            await clientAdminA.PostAsync($"/api/v1/invoices/{signedNotSubmittedId}/submission/resubmit", null),
+            HttpStatusCode.Conflict,
+            "submission.not_resubmittable");
+
+        // 4. Transition to DeadLettered (state=5): reject strict invalid body shapes first, then succeed
+        await SetSubmissionStateSqlAsync(signedNotSubmittedId, state: 5, attemptCount: 6, lastErrorCode: "submission.max_attempts_exceeded");
+
+        var unknownProp = await clientAdminA.PostAsync(
+            $"/api/v1/invoices/{signedNotSubmittedId}/submission/resubmit",
+            new StringContent("{\"extra\":1}", Encoding.UTF8, "application/json"));
+        await AssertProblemDetailsAsync(unknownProp, HttpStatusCode.BadRequest, "request.unknown_property");
+
+        var resubmit1 = await clientAdminA.PostAsync($"/api/v1/invoices/{signedNotSubmittedId}/submission/resubmit", null);
+        Assert.Equal(HttpStatusCode.Accepted, resubmit1.StatusCode);
+        Assert.Equal($"/api/v1/invoices/{signedNotSubmittedId}/submission", resubmit1.Headers.Location?.ToString());
+
+        var body1 = (await resubmit1.Content.ReadFromJsonAsync<ResubmitSubmissionResponse>())!;
+        Assert.Equal(signedNotSubmittedId, body1.InvoiceId);
+        Assert.Equal("Submitted", body1.Status);
+        Assert.Equal("Pending", body1.SubmissionState);
+        Assert.Equal(1, body1.ResubmitCount);
+        Assert.NotEqual(Guid.Empty, body1.ResubmittedByUserId);
+
+        var statusAfter1 = (await (await clientAudA.GetAsync($"/api/v1/invoices/{signedNotSubmittedId}/submission"))
+            .Content.ReadFromJsonAsync<SubmissionStatusResponse>())!;
+        Assert.Equal("Pending", statusAfter1.State);
+        Assert.Equal(0, statusAfter1.AttemptCount);
+        Assert.Null(statusAfter1.LastErrorCode);
+        Assert.Equal(1, statusAfter1.ResubmitCount);
+        Assert.NotNull(statusAfter1.LastResubmittedAt);
+        Assert.True((body1.ResubmittedAt - statusAfter1.LastResubmittedAt!.Value).Duration() < TimeSpan.FromMilliseconds(1));
+        Assert.Equal(body1.ResubmittedByUserId, statusAfter1.LastResubmittedByUserId);
+
+        // 5. Dead-letter again -> 2nd resubmit succeeds; dead-letter again -> 3rd hits MaxResubmits=2 -> 409 submission.max_resubmits_exceeded
+        await SetSubmissionStateSqlAsync(signedNotSubmittedId, state: 5, attemptCount: 6, lastErrorCode: "submission.gateway_timeout");
+        var resubmit2 = await clientAdminA.PostAsync($"/api/v1/invoices/{signedNotSubmittedId}/submission/resubmit", null);
+        Assert.Equal(HttpStatusCode.Accepted, resubmit2.StatusCode);
+        var body2 = (await resubmit2.Content.ReadFromJsonAsync<ResubmitSubmissionResponse>())!;
+        Assert.Equal(2, body2.ResubmitCount);
+        Assert.Equal(body1.SubmissionId, body2.SubmissionId);
+
+        await SetSubmissionStateSqlAsync(signedNotSubmittedId, state: 5, attemptCount: 6, lastErrorCode: "submission.gateway_timeout");
+        await AssertProblemDetailsAsync(
+            await clientAdminA.PostAsync($"/api/v1/invoices/{signedNotSubmittedId}/submission/resubmit", null),
+            HttpStatusCode.Conflict,
+            "submission.max_resubmits_exceeded");
+
+        // 6. Verify audit log & hash chain remain intact with non-sensitive details
+        var auditResp = await clientAudA.GetFromJsonAsync<AuditLogPageDto>($"/api/v1/audit?entityId={signedNotSubmittedId}&pageSize=50");
+        Assert.NotNull(auditResp);
+        var resubmitAudits = auditResp!.Items.Where(i => i.Action == "InvoiceSubmissionResubmitted").ToList();
+        Assert.Equal(2, resubmitAudits.Count);
+        Assert.All(resubmitAudits, a =>
+        {
+            Assert.Contains($"SubmissionId={body1.SubmissionId}", a.Details ?? string.Empty, StringComparison.Ordinal);
+            Assert.DoesNotContain(adminA, a.Details ?? string.Empty, StringComparison.OrdinalIgnoreCase);
+            Assert.DoesNotContain(password, a.Details ?? string.Empty, StringComparison.Ordinal);
+        });
+
+        var verify = await clientAudA.GetFromJsonAsync<AuditChainVerifyResultDto>("/api/v1/audit/verify");
+        Assert.NotNull(verify);
+        Assert.Equal(tenantA.Value, verify!.TenantId);
+        Assert.True(verify.IsValid, verify.FailureReason);
+    }
+
+    [Fact]
+    public async Task PostResubmit_ConcurrentDoubleClick_AllowsOnlyOneTransition()
+    {
+        var (_, adminEmail, _, _, _, password) = await SeedTwoTenantUsersWithAccountantAsync();
+
+        using var factory = _fixture.CreateApiFactory();
+        var client1 = factory.CreateClient();
+        var client2 = factory.CreateClient();
+        var token = await LoginAsync(client1, adminEmail, password);
+        client1.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", token);
+        client2.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", token);
+
+        var (invoiceId, _, _) = await CreateSignedInvoiceAsync(client1);
+        Assert.Equal(HttpStatusCode.Accepted, (await client1.PostAsync($"/api/v1/invoices/{invoiceId}/submit", null)).StatusCode);
+        await SetSubmissionStateSqlAsync(invoiceId, state: 5, attemptCount: 6, lastErrorCode: "submission.max_attempts_exceeded");
+
+        using var gate = new ManualResetEventSlim(false);
+        var t1 = Task.Run(async () =>
+        {
+            gate.Wait();
+            return await client1.PostAsync($"/api/v1/invoices/{invoiceId}/submission/resubmit", null);
+        });
+        var t2 = Task.Run(async () =>
+        {
+            gate.Wait();
+            return await client2.PostAsync($"/api/v1/invoices/{invoiceId}/submission/resubmit", null);
+        });
+
+        gate.Set();
+        var responses = await Task.WhenAll(t1, t2);
+        var statuses = responses.Select(r => r.StatusCode).OrderBy(s => (int)s).ToArray();
+        Assert.Equal([HttpStatusCode.Accepted, HttpStatusCode.Conflict], statuses);
+
+        var conflictResp = responses.Single(r => r.StatusCode == HttpStatusCode.Conflict);
+        await AssertProblemDetailsAsync(conflictResp, HttpStatusCode.Conflict, "submission.not_resubmittable");
+
+        var statusAfter = (await (await client1.GetAsync($"/api/v1/invoices/{invoiceId}/submission"))
+            .Content.ReadFromJsonAsync<SubmissionStatusResponse>())!;
+        Assert.Equal(1, statusAfter.ResubmitCount);
+        Assert.Equal("Pending", statusAfter.State);
+    }
+
+    private async Task SetSubmissionStateSqlAsync(Guid invoiceId, short state, int attemptCount, string? lastErrorCode)
+    {
+        await using var conn = new NpgsqlConnection(_fixture.ConnectionString);
+        await conn.OpenAsync();
+        await using var cmd = new NpgsqlCommand(
+            @"UPDATE submission.submissions
+              SET state = @state,
+                  attempt_count = @attemptCount,
+                  next_attempt_at = NOW(),
+                  claim_token = CASE WHEN @state = 2 THEN gen_random_uuid() ELSE NULL END,
+                  lease_expires_at = CASE WHEN @state = 2 THEN NOW() + interval '2 minutes' ELSE NULL END,
+                  last_error_code = @err,
+                  updated_at = NOW()
+              WHERE invoice_id = @id;",
+            conn);
+        cmd.Parameters.AddWithValue("state", state);
+        cmd.Parameters.AddWithValue("attemptCount", attemptCount);
+        cmd.Parameters.AddWithValue("err", (object?)lastErrorCode ?? DBNull.Value);
+        cmd.Parameters.AddWithValue("id", invoiceId);
+        Assert.Equal(1, await cmd.ExecuteNonQueryAsync());
+    }
+
+    private async Task<(TenantId TenantA, string AdminA, string AccountantA, string AuditorA, string AdminB, string Password)> SeedTwoTenantUsersWithAccountantAsync()
+    {
+        var tenantA = TenantId.New();
+        var tenantB = TenantId.New();
+        var hasher = new PasswordHasher<User>();
+        const string password = "StrongSubMultiP@ss#2026!";
+
+        var adminA = $"resub-adm-a-{Guid.NewGuid():N}@a.tn";
+        var accountantA = $"resub-acct-a-{Guid.NewGuid():N}@a.tn";
+        var auditorA = $"resub-aud-a-{Guid.NewGuid():N}@a.tn";
+        var adminB = $"resub-adm-b-{Guid.NewGuid():N}@b.tn";
+        var now = DateTimeOffset.UtcNow;
+
+        await using var db = _fixture.CreateIdentityContext();
+        db.Users.AddRange(
+            new User(Guid.NewGuid(), tenantA, adminA, hasher.HashPassword(null!, password), UserRole.Admin, now, true),
+            new User(Guid.NewGuid(), tenantA, accountantA, hasher.HashPassword(null!, password), UserRole.Accountant, now, true),
+            new User(Guid.NewGuid(), tenantA, auditorA, hasher.HashPassword(null!, password), UserRole.Auditor, now, true),
+            new User(Guid.NewGuid(), tenantB, adminB, hasher.HashPassword(null!, password), UserRole.Admin, now, true));
+        await db.SaveChangesAsync();
+
+        await using var invDbA = _fixture.CreateInvoicingContext(new FixedTenantContext(tenantA));
+        invDbA.TenantProfiles.Add(new TenantProfile(tenantA, "Tenant A Resub SARL", "1234567/A/A/M/000", "Tunis A", now));
+        await invDbA.SaveChangesAsync();
+
+        await using var invDbB = _fixture.CreateInvoicingContext(new FixedTenantContext(tenantB));
+        invDbB.TenantProfiles.Add(new TenantProfile(tenantB, "Tenant B Resub SARL", "2234567/B/B/M/000", "Tunis B", now));
+        await invDbB.SaveChangesAsync();
+
+        return (tenantA, adminA, accountantA, auditorA, adminB, password);
+    }
+
+    private sealed record AuditLogPageDto(List<AuditLogEntryDto> Items, int Total);
+    private sealed record AuditLogEntryDto(Guid Id, string Action, string EntityType, string EntityId, string? Details);
+    private sealed record AuditChainVerifyResultDto(Guid TenantId, bool IsValid, string? FailureReason);
 
     private async Task<(TenantId TenantId, string Email, string Password)> SeedUserWithProfileAsync(UserRole role)
     {

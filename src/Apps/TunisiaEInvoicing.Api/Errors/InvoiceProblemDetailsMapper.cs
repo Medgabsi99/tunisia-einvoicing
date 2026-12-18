@@ -181,6 +181,20 @@ public static class InvoiceProblemDetailsMapper
                 "Submission gateway service is currently unavailable.",
                 SubmissionGatewayUnavailableException.ErrorCode),
 
+            SubmissionNotResubmittableException => new MappedProblem(
+                StatusCodes.Status409Conflict,
+                "https://tools.ietf.org/html/rfc9110#section-15.5.10",
+                "Conflict",
+                "Submission cannot be resubmitted because it is not in DeadLettered state.",
+                SubmissionNotResubmittableException.ErrorCode),
+
+            SubmissionMaxResubmitsExceededException => new MappedProblem(
+                StatusCodes.Status409Conflict,
+                "https://tools.ietf.org/html/rfc9110#section-15.5.10",
+                "Conflict",
+                "Maximum number of manual resubmits for this invoice has been exceeded.",
+                SubmissionMaxResubmitsExceededException.ErrorCode),
+
             InvoiceNotRegisteredException => new MappedProblem(
                 StatusCodes.Status409Conflict,
                 "https://tools.ietf.org/html/rfc9110#section-15.5.10",

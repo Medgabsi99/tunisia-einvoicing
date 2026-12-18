@@ -86,6 +86,12 @@ public sealed class EndpointAuthorizationPolicyTests
                  && (e.Metadata.GetMetadata<HttpMethodMetadata>()?.HttpMethods.Contains("POST", StringComparer.OrdinalIgnoreCase) ?? false));
         Assert.Contains(submitEndpoint.Metadata.GetOrderedMetadata<IAuthorizeData>(), a => a.Policy == "invoice:issue");
 
+        var resubmitEndpoint = Assert.Single(
+            protectedAppEndpoints,
+            e => NormalizeRoute(e.RoutePattern.RawText).Equals("/api/v1/invoices/{id}/submission/resubmit", StringComparison.OrdinalIgnoreCase)
+                 && (e.Metadata.GetMetadata<HttpMethodMetadata>()?.HttpMethods.Contains("POST", StringComparer.OrdinalIgnoreCase) ?? false));
+        Assert.Contains(resubmitEndpoint.Metadata.GetOrderedMetadata<IAuthorizeData>(), a => a.Policy == "submission:resubmit");
+
         var submissionStatusEndpoint = Assert.Single(
             protectedAppEndpoints,
             e => NormalizeRoute(e.RoutePattern.RawText).Equals("/api/v1/invoices/{id}/submission", StringComparison.OrdinalIgnoreCase)

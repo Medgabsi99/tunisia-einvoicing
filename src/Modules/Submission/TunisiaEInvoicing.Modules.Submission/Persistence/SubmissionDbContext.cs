@@ -32,6 +32,7 @@ internal sealed class SubmissionDbContext : DbContext
             {
                 t.HasCheckConstraint("CK_submissions_state", "state IN (1, 2, 3, 4, 5)");
                 t.HasCheckConstraint("CK_submissions_attempt_count", "attempt_count >= 0");
+                t.HasCheckConstraint("CK_submissions_resubmit_count", "resubmit_count >= 0");
                 t.HasCheckConstraint("CK_submissions_inflight_lease", "state <> 2 OR (lease_expires_at IS NOT NULL AND claim_token IS NOT NULL)");
             });
 
@@ -66,6 +67,19 @@ internal sealed class SubmissionDbContext : DbContext
             b.Property(x => x.LastErrorCode)
                 .HasColumnName("last_error_code")
                 .HasMaxLength(128);
+
+            b.Property(x => x.ResubmitCount)
+                .HasColumnName("resubmit_count")
+                .HasDefaultValue(0)
+                .IsRequired();
+
+            b.Property(x => x.LastResubmittedAt)
+                .HasColumnName("last_resubmitted_at")
+                .HasColumnType("timestamptz");
+
+            b.Property(x => x.LastResubmittedByUserId)
+                .HasColumnName("last_resubmitted_by_user_id")
+                .HasColumnType("uuid");
 
             b.Property(x => x.CreatedAt)
                 .HasColumnName("created_at")

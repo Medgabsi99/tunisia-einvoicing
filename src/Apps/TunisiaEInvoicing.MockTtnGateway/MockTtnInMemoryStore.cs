@@ -22,6 +22,8 @@ internal sealed class MockTtnInMemoryStore
     private readonly object _gate = new();
     private readonly Dictionary<string, Entry> _entries = new(StringComparer.Ordinal);
     private readonly Queue<string> _insertionOrder = new();
+    private readonly Dictionary<string, List<string>> _issuedRegistrationsByDocumentSha256 = new(StringComparer.Ordinal);
+    private readonly Queue<string> _documentOrder = new();
     private readonly MockTtnReceiptFactory _receiptFactory;
 
     public MockTtnInMemoryStore(MockTtnReceiptFactory receiptFactory)
@@ -51,6 +53,7 @@ internal sealed class MockTtnInMemoryStore
 
                 if (existing.StoredOutcome is not null)
                 {
+                    existing.ReplayCount++;
                     return new MockTtnDispatchResult(
                         StatusCode: existing.StoredOutcome.StatusCode,
                         RegisteredResponse: existing.StoredOutcome.RegisteredResponse,
@@ -96,6 +99,7 @@ internal sealed class MockTtnInMemoryStore
                 }
 
                 var registeredAfterRetry = _receiptFactory.CreateRegisteredResponse(parsed.DocumentSha256);
+                RecordIssuedRegistration(parsed.DocumentSha256, registeredAfterRetry.RegistrationReference);
                 existing.StoredOutcome = new StoredOutcome(200, registeredAfterRetry, null);
                 return new MockTtnDispatchResult(
                     StatusCode: 200,
@@ -110,6 +114,7 @@ internal sealed class MockTtnInMemoryStore
             {
                 // Persist result BEFORE delaying so retry with the same key deterministically replays Registered.
                 var registeredBeforeTimeout = _receiptFactory.CreateRegisteredResponse(parsed.DocumentSha256);
+                RecordIssuedRegistration(parsed.DocumentSha256, registeredBeforeTimeout.RegistrationReference);
                 existing.StoredOutcome = new StoredOutcome(200, registeredBeforeTimeout, null);
                 return new MockTtnDispatchResult(
                     StatusCode: 200,
@@ -132,6 +137,7 @@ internal sealed class MockTtnInMemoryStore
             }
 
             var registered = _receiptFactory.CreateRegisteredResponse(parsed.DocumentSha256);
+            RecordIssuedRegistration(parsed.DocumentSha256, registered.RegistrationReference);
             existing.StoredOutcome = new StoredOutcome(200, registered, null);
             return new MockTtnDispatchResult(
                 StatusCode: 200,
@@ -141,6 +147,48 @@ internal sealed class MockTtnInMemoryStore
                 DelayBeforeResponding: false,
                 RetryAfterSeconds: null);
         }
+    }
+
+    public IReadOnlyList<string> GetIssuedRegistrationsForDocument(string documentSha256)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(documentSha256);
+
+        lock (_gate)
+        {
+            return _issuedRegistrationsByDocumentSha256.TryGetValue(documentSha256, out var list)
+                ? [.. list]
+                : [];
+        }
+    }
+
+    public int GetReplayCount(string normalizedIdempotencyKey)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(normalizedIdempotencyKey);
+
+        lock (_gate)
+        {
+            return _entries.TryGetValue(normalizedIdempotencyKey, out var entry)
+                ? entry.ReplayCount
+                : 0;
+        }
+    }
+
+    private void RecordIssuedRegistration(string documentSha256, string registrationReference)
+    {
+        if (!_issuedRegistrationsByDocumentSha256.TryGetValue(documentSha256, out var list))
+        {
+            while (_issuedRegistrationsByDocumentSha256.Count >= MockTtnProtocolConstants.MaxStoredEntries && _documentOrder.Count > 0)
+            {
+                var oldestDoc = _documentOrder.Dequeue();
+                _issuedRegistrationsByDocumentSha256.Remove(oldestDoc);
+            }
+
+            list = [];
+            _issuedRegistrationsByDocumentSha256[documentSha256] = list;
+            _documentOrder.Enqueue(documentSha256);
+        }
+
+        list.Add(registrationReference);
     }
 
     private void EvictIfFull()
@@ -163,6 +211,7 @@ internal sealed class MockTtnInMemoryStore
     {
         public string BodySha256 { get; } = bodySha256;
         public int TransientAttemptCount { get; set; }
+        public int ReplayCount { get; set; }
         public StoredOutcome? StoredOutcome { get; set; }
     }
 

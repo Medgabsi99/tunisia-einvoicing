@@ -3,6 +3,7 @@ namespace TunisiaEInvoicing.Api.Endpoints;
 using System;
 using System.Collections.Generic;
 using System.Linq;
+using System.Security.Claims;
 using System.Text.RegularExpressions;
 using System.Threading;
 using System.Threading.Tasks;
@@ -111,6 +112,15 @@ public static partial class InvoiceEndpoints
 
     private static readonly Action<ILogger, Guid, Guid, int, string, Exception?> LogPdfDownloadFailed =
         LoggerMessage.Define<Guid, Guid, int, string>(LogLevel.Error, new EventId(328, "PdfDownloadFailed"), "PDF download failed for invoice {InvoiceId} tenant {TenantId} with status {StatusCode} code {Code}");
+
+    private static readonly Action<ILogger, Guid, Guid, Guid, int, Exception?> LogResubmitSucceeded =
+        LoggerMessage.Define<Guid, Guid, Guid, int>(LogLevel.Information, new EventId(329, "ResubmitSucceeded"), "Resubmitted submission {SubmissionId} for invoice {InvoiceId} tenant {TenantId} (resubmit #{ResubmitCount})");
+
+    private static readonly Action<ILogger, Guid, Guid, int, string, Exception?> LogResubmitRejected =
+        LoggerMessage.Define<Guid, Guid, int, string>(LogLevel.Warning, new EventId(330, "ResubmitRejected"), "Submission resubmit rejected for invoice {InvoiceId} tenant {TenantId} with status {StatusCode} code {Code}");
+
+    private static readonly Action<ILogger, Guid, Guid, int, string, Exception?> LogResubmitFailed =
+        LoggerMessage.Define<Guid, Guid, int, string>(LogLevel.Error, new EventId(331, "ResubmitFailed"), "Submission resubmit failed for invoice {InvoiceId} tenant {TenantId} with status {StatusCode} code {Code}");
 
     public static IEndpointRouteBuilder MapInvoiceEndpoints(this IEndpointRouteBuilder endpoints)
     {
@@ -880,6 +890,101 @@ public static partial class InvoiceEndpoints
                 [503] = ("Submission gateway service is unavailable.", ["submission.gateway_unavailable"])
             }));
 
+        // 9b. POST /api/v1/invoices/{id}/submission/resubmit
+        group.MapPost("/{id}/submission/resubmit", async (
+            string id,
+            HttpContext httpContext,
+            ITenantContext tenantContext,
+            ISubmissionService submissionService,
+            ILoggerFactory loggerFactory,
+            CancellationToken cancellationToken) =>
+        {
+            if (!Guid.TryParse(id, out var invoiceId) || invoiceId == Guid.Empty)
+            {
+                return InvalidIdProblem(httpContext.Request.Path);
+            }
+
+            var rawUserId = httpContext.User.FindFirst("sub")?.Value
+                ?? httpContext.User.FindFirst(ClaimTypes.NameIdentifier)?.Value;
+
+            if (!Guid.TryParse(rawUserId, out var actorUserId) || actorUserId == Guid.Empty)
+            {
+                return Results.Problem(
+                    statusCode: StatusCodes.Status401Unauthorized,
+                    title: "Unauthorized",
+                    detail: "Authenticated user identity is missing.",
+                    instance: httpContext.Request.Path,
+                    type: "https://tools.ietf.org/html/rfc9110#section-15.5.2");
+            }
+
+            var bodyCheck = await StrictJsonBodyParser.ParseOptionalEmptyObjectAsync(
+                httpContext.Request,
+                cancellationToken);
+
+            if (!bodyCheck.IsSuccess)
+            {
+                return BuildParseError(bodyCheck, httpContext.Request.Path);
+            }
+
+            var tenantId = tenantContext.CurrentTenantId.Value;
+            var logger = loggerFactory.CreateLogger(LoggerCategory);
+
+            SubmissionResubmitResultDto resubmitResult;
+            try
+            {
+                resubmitResult = await submissionService.ResubmitAsync(invoiceId, actorUserId, cancellationToken);
+            }
+            catch (Exception ex) when (ex is not OperationCanceledException)
+            {
+                var mapped = InvoiceProblemDetailsMapper.FromException(ex);
+                if (mapped.StatusCode >= StatusCodes.Status500InternalServerError)
+                {
+                    LogResubmitFailed(logger, invoiceId, tenantId, mapped.StatusCode, mapped.Code, null);
+                }
+                else
+                {
+                    LogResubmitRejected(logger, invoiceId, tenantId, mapped.StatusCode, mapped.Code, null);
+                }
+
+                return InvoiceProblemDetailsMapper.ToHttpResult(mapped, httpContext.Request.Path);
+            }
+
+            LogResubmitSucceeded(logger, resubmitResult.SubmissionId, resubmitResult.InvoiceId, tenantId, resubmitResult.ResubmitCount, null);
+
+            var response = new ResubmitSubmissionResponse(
+                resubmitResult.InvoiceId,
+                resubmitResult.SubmissionId,
+                "Submitted",
+                resubmitResult.State,
+                resubmitResult.ResubmitCount,
+                resubmitResult.ResubmittedAt.ToUniversalTime(),
+                resubmitResult.ResubmittedByUserId);
+
+            return Results.Accepted($"/api/v1/invoices/{resubmitResult.InvoiceId}/submission", response);
+        })
+        .RequireAuthorization("submission:resubmit")
+        .RequireRateLimiting(TunisiaEInvoicing.Api.Security.ApiRateLimitingPolicyNames.Expensive)
+        .WithMetadata(new RequestSizeLimitAttribute(StrictJsonBodyParser.MaxInvoiceRequestBodyBytes))
+        .WithName("ResubmitInvoiceSubmission")
+        .WithSummary("Admin-only endpoint to re-queue a DeadLettered submission back to Pending while reusing the existing Idempotency-Key (MOCK gateway, NOT real El Fatoora/TTN).")
+        .WithMetadata(new ApiEndpointOpenApiMetadata(
+            RequestBodyType: typeof(EmptyIssueHttpRequest),
+            RequestBodyOptional: true,
+            SuccessStatusCode: 202,
+            SuccessResponseType: typeof(ResubmitSubmissionResponse),
+            ResponseHeaders: ["Location"],
+            ProblemResponses: new Dictionary<int, (string, string[])>
+            {
+                [400] = ("Invalid id or non-empty request payload.", ["request.invalid_id", "request.unknown_property", "request.malformed_json"]),
+                [401] = ("Missing or invalid Bearer token.", []),
+                [403] = ("Authenticated role lacks submission:resubmit policy (Admin only).", []),
+                [404] = ("Invoice missing or belongs to another tenant.", ["invoice.not_found"]),
+                [409] = ("Submission is not DeadLettered (Pending, InFlight, Succeeded, Rejected, or never submitted) or manual resubmit limit exceeded.", ["submission.not_resubmittable", "submission.max_resubmits_exceeded"]),
+                [413] = ("Payload exceeds 64 KiB.", ["request.payload_too_large"]),
+                [429] = ("Rate limit exceeded for expensive submission resubmit endpoint.", [TunisiaEInvoicing.Api.Security.ApiRateLimitingServiceCollectionExtensions.ExceededErrorCode]),
+                [500] = ("Unexpected failure while resubmitting the submission.", ["server.internal_error"])
+            }));
+
         // 10. GET /api/v1/invoices/{id}/submission
         group.MapGet("/{id}/submission", async (
             string id,
@@ -924,7 +1029,10 @@ public static partial class InvoiceEndpoints
                     status.UpdatedAt.ToUniversalTime(),
                     projection?.RegistrationReference,
                     projection?.RegisteredAt?.ToUniversalTime(),
-                    projection?.RejectionCode));
+                    projection?.RejectionCode,
+                    status.ResubmitCount,
+                    status.LastResubmittedAt?.ToUniversalTime(),
+                    status.LastResubmittedByUserId));
             }
             catch (Exception ex) when (ex is not OperationCanceledException)
             {

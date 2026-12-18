@@ -190,6 +190,14 @@ export const PROBLEM_CODE_MESSAGES: Readonly<Record<string, LocalizedText>> = {
     fr: 'La passerelle de soumission est temporairement indisponible.',
     en: 'The submission gateway is currently unavailable.',
   },
+  'submission.not_resubmittable': {
+    fr: 'Cette soumission ne peut pas être relancée car elle n’est pas en échec définitif.',
+    en: 'This submission cannot be resubmitted because it is not in DeadLettered state.',
+  },
+  'submission.max_resubmits_exceeded': {
+    fr: 'Le nombre maximal de relances manuelles a été atteint pour cette facture.',
+    en: 'The maximum number of manual resubmits has been exceeded for this invoice.',
+  },
   'rate_limit.exceeded': {
     fr: 'Trop de requêtes. Veuillez patienter avant de réessayer.',
     en: 'Too many requests. Please wait before trying again.',

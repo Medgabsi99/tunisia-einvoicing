@@ -19,6 +19,14 @@ public sealed record SubmissionEnqueueResultDto(
     string State,
     DateTimeOffset CreatedAt);
 
+public sealed record SubmissionResubmitResultDto(
+    Guid SubmissionId,
+    Guid InvoiceId,
+    string State,
+    int ResubmitCount,
+    DateTimeOffset ResubmittedAt,
+    Guid ResubmittedByUserId);
+
 public sealed record SubmissionStatusDto(
     Guid SubmissionId,
     Guid InvoiceId,
@@ -28,7 +36,10 @@ public sealed record SubmissionStatusDto(
     DateTimeOffset? LeaseExpiresAt,
     string? LastErrorCode,
     DateTimeOffset CreatedAt,
-    DateTimeOffset UpdatedAt);
+    DateTimeOffset UpdatedAt,
+    int ResubmitCount = 0,
+    DateTimeOffset? LastResubmittedAt = null,
+    Guid? LastResubmittedByUserId = null);
 
 public sealed record ReceiptVerificationResult(
     bool IsValid,
@@ -53,6 +64,11 @@ public interface ISubmissionService
 {
     Task<SubmissionEnqueueResultDto> EnqueueAsync(
         Guid invoiceId,
+        CancellationToken cancellationToken = default);
+
+    Task<SubmissionResubmitResultDto> ResubmitAsync(
+        Guid invoiceId,
+        Guid actorUserId,
         CancellationToken cancellationToken = default);
 
     Task<SubmissionStatusDto?> GetStatusAsync(
