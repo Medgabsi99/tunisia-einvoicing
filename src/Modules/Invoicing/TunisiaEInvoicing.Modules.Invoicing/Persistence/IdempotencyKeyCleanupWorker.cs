@@ -111,7 +111,7 @@ internal sealed class IdempotencyKeyCleanupWorker : BackgroundService
     {
         await using var scope = _scopeFactory.CreateAsyncScope();
         var dataSource = scope.ServiceProvider.GetService<NpgsqlDataSource>();
-        var connStr = _configuration?.GetConnectionString("DefaultConnection");
+        var connStr = _configuration?.GetConnectionString("Runtime");
 
         NpgsqlConnection? lockConnection = null;
         if (dataSource is not null)
@@ -147,7 +147,7 @@ internal sealed class IdempotencyKeyCleanupWorker : BackgroundService
                 if (string.IsNullOrWhiteSpace(connStr))
                 {
                     throw new InvalidOperationException(
-                        "Unable to resolve IUnitOfWork or ConnectionStrings:DefaultConnection for idempotency cleanup batches.");
+                        "Unable to resolve IUnitOfWork or ConnectionStrings:Runtime for idempotency cleanup batches.");
                 }
 
                 ownedUnitOfWork = new UnitOfWork(connStr);

@@ -31,9 +31,8 @@ public static class IdentityModuleExtensions
             }
 
             var config = sp.GetService<IConfiguration>() ?? configuration;
-            var connectionString = config?.GetConnectionString("DefaultConnection")
-                ?? Environment.GetEnvironmentVariable("ConnectionStrings__DefaultConnection")
-                ?? Environment.GetEnvironmentVariable("DATABASE_URL");
+            var connectionString = config?.GetConnectionString("Runtime")
+                ?? Environment.GetEnvironmentVariable("ConnectionStrings__Runtime");
 
             if (!string.IsNullOrWhiteSpace(connectionString))
             {

@@ -13,6 +13,7 @@ using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
 using Microsoft.Extensions.FileProviders;
 using Microsoft.Extensions.Hosting;
+using Npgsql;
 using Testcontainers.PostgreSql;
 using TunisiaEInvoicing.Infrastructure.Shared;
 using TunisiaEInvoicing.Modules.Audit;
@@ -35,8 +36,12 @@ public sealed class SubmissionPostgresFixture : IAsyncLifetime
         .Build();
 
     private string? _pinnedJwksDir;
+    private readonly string _runtimePassword = $"Rt_{Guid.NewGuid():N}!";
 
     public string ConnectionString => _container.GetConnectionString();
+    public string AdminConnectionString => _container.GetConnectionString();
+    public const string RuntimeRoleName = DatabaseRuntimeRoleProvisioner.DefaultRuntimeRoleName;
+    public string RuntimeConnectionString { get; private set; } = string.Empty;
     internal WebApplicationFactory<TunisiaEInvoicing.MockTtnGateway.Program> GatewayFactory { get; private set; } = null!;
     public string PinnedJwksPath { get; private set; } = null!;
 
@@ -52,7 +57,7 @@ public sealed class SubmissionPostgresFixture : IAsyncLifetime
         var migrationConfig = new ConfigurationBuilder()
             .AddInMemoryCollection(new Dictionary<string, string?>
             {
-                ["ConnectionStrings:DefaultConnection"] = ConnectionString,
+                ["ConnectionStrings:Migrations"] = ConnectionString,
                 ["Invoicing:Idempotency:Cleanup:Enabled"] = "false",
                 ["Submission:Worker:Enabled"] = "false"
             })
@@ -75,6 +80,18 @@ public sealed class SubmissionPostgresFixture : IAsyncLifetime
                 await runner.MigrateAsync();
             }
         }
+
+        await DatabaseRuntimeRoleProvisioner.ApplyAsync(
+            AdminConnectionString,
+            RuntimeRoleName,
+            _runtimePassword,
+            requireAllModuleSchemas: false);
+
+        RuntimeConnectionString = new NpgsqlConnectionStringBuilder(AdminConnectionString)
+        {
+            Username = RuntimeRoleName,
+            Password = _runtimePassword
+        }.ConnectionString;
 
         Environment.SetEnvironmentVariable(MockApiKeyEnvVar, MockApiKey);
         GatewayFactory = new WebApplicationFactory<TunisiaEInvoicing.MockTtnGateway.Program>()
@@ -123,7 +140,7 @@ public sealed class SubmissionPostgresFixture : IAsyncLifetime
 
         var configDict = new Dictionary<string, string?>
         {
-            ["ConnectionStrings:DefaultConnection"] = ConnectionString,
+            ["ConnectionStrings:Runtime"] = RuntimeConnectionString,
             ["Invoicing:Idempotency:Cleanup:Enabled"] = "false",
             ["Submission:Worker:Enabled"] = "false",
             ["Submission:Worker:MaxAttempts"] = maxAttempts.ToString(CultureInfo.InvariantCulture),
@@ -142,7 +159,7 @@ public sealed class SubmissionPostgresFixture : IAsyncLifetime
         services.AddSingleton<IConfiguration>(config);
         services.AddSingleton<IHostEnvironment>(hostEnv);
 
-        services.AddInfrastructureShared(ConnectionString);
+        services.AddInfrastructureShared(RuntimeConnectionString);
         services.RemoveAll<ISystemClock>();
         services.AddSingleton<ISystemClock>(new TimeProviderSystemClock(clock));
         services.RemoveAll<TimeProvider>();

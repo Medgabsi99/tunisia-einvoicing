@@ -11,12 +11,14 @@ using Microsoft.AspNetCore.Mvc;
 using Microsoft.AspNetCore.RateLimiting;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection.Extensions;
+using Microsoft.Extensions.Hosting;
 using Serilog;
 using Serilog.Events;
 using TunisiaEInvoicing.Api.Endpoints;
 using TunisiaEInvoicing.Api.Logging;
 using TunisiaEInvoicing.Api.Observability;
 using TunisiaEInvoicing.Api.OpenApi;
+using TunisiaEInvoicing.Api.Persistence;
 using TunisiaEInvoicing.Api.Security;
 using TunisiaEInvoicing.Infrastructure.Shared;
 using TunisiaEInvoicing.Modules.Audit;
@@ -34,6 +36,7 @@ Log.Logger = new LoggerConfiguration()
     .MinimumLevel.Override("Microsoft.AspNetCore.Hosting.Diagnostics", LogEventLevel.Warning)
     .MinimumLevel.Override("Microsoft.AspNetCore.HttpLogging", LogEventLevel.Warning)
     .MinimumLevel.Override("Microsoft.AspNetCore.Server.Kestrel", LogEventLevel.Warning)
+    .Filter.ByExcluding(MigrationLogFilter.IsHarmlessInitialMigrationsHistoryMissingError)
     .Enrich.FromLogContext()
     .Enrich.With<TraceContextEnricher>()
     .Enrich.With<SensitiveDataEnricher>()
@@ -45,16 +48,24 @@ Log.Logger = new LoggerConfiguration()
 static LoggerConfiguration ConfigureHostSerilog(
     LoggerConfiguration configuration,
     IConfiguration appConfiguration,
-    IServiceProvider services)
+    IServiceProvider? services = null)
 {
-    return configuration
-        .ReadFrom.Configuration(appConfiguration)
-        .ReadFrom.Services(services)
-        // Suppress framework URL/query logs (e.g. "Request starting ... GET ...?customerName=...")
-        // while preserving Serilog request logging without query strings.
+    var configured = configuration
+        .ReadFrom.Configuration(appConfiguration);
+
+    if (services is not null)
+    {
+        configured = configured.ReadFrom.Services(services);
+    }
+
+    // Suppress framework URL/query logs (e.g. "Request starting ... GET ...?customerName=...")
+    // while preserving Serilog request logging without query strings, and filter harmless
+    // first-migration __EFMigrationsHistory probe errors without hiding real SQL failures.
+    return configured
         .MinimumLevel.Override("Microsoft.AspNetCore.Hosting.Diagnostics", LogEventLevel.Warning)
         .MinimumLevel.Override("Microsoft.AspNetCore.HttpLogging", LogEventLevel.Warning)
         .MinimumLevel.Override("Microsoft.AspNetCore.Server.Kestrel", LogEventLevel.Warning)
+        .Filter.ByExcluding(MigrationLogFilter.IsHarmlessInitialMigrationsHistoryMissingError)
         .Enrich.FromLogContext()
         .Enrich.With<TraceContextEnricher>()
         .Enrich.With<SensitiveDataEnricher>()
@@ -65,6 +76,34 @@ static LoggerConfiguration ConfigureHostSerilog(
 
 try
 {
+    if (DatabaseMigrationCli.IsMigrateInvocation(args))
+    {
+        var respectApplyFlag = args.Contains(DatabaseMigrationCli.RespectApplyFlag, StringComparer.Ordinal);
+        var hostArgs = args
+            .Where(static a => !string.Equals(a, DatabaseMigrationCli.MigrateFlag, StringComparison.Ordinal) &&
+                               !string.Equals(a, DatabaseMigrationCli.RespectApplyFlag, StringComparison.Ordinal))
+            .ToArray();
+
+        var migrateBuilder = Host.CreateApplicationBuilder(new HostApplicationBuilderSettings
+        {
+            Args = hostArgs,
+            EnvironmentName = DatabaseMigrationCli.ResolveEnvironmentName(
+                Environment.GetEnvironmentVariable("ASPNETCORE_ENVIRONMENT"),
+                Environment.GetEnvironmentVariable("DOTNET_ENVIRONMENT"))
+        });
+
+        await using var migrateLogger = ConfigureHostSerilog(
+            new LoggerConfiguration(),
+            migrateBuilder.Configuration).CreateLogger();
+
+        Environment.ExitCode = await DatabaseMigrationCli.RunAsync(
+            migrateBuilder.Configuration,
+            migrateBuilder.Environment,
+            respectApplyFlag,
+            migrateLogger);
+        return;
+    }
+
     var builder = WebApplication.CreateBuilder(args);
 
     // Kestrel hardening: eliminate Server header (ADR 0005)
@@ -88,24 +127,17 @@ try
     });
     builder.Services.AddApiObservability(builder.Configuration, builder.Environment);
 
-    var connectionString = builder.Configuration.GetConnectionString("DefaultConnection");
-
-    if (string.IsNullOrWhiteSpace(connectionString))
+    var runtimeConnectionString = builder.Configuration.GetConnectionString("Runtime");
+    if (string.IsNullOrWhiteSpace(runtimeConnectionString))
     {
-        if (!builder.Environment.IsEnvironment("Testing"))
-        {
-            throw new InvalidOperationException("Connection string 'DefaultConnection' is missing or empty.");
-        }
+        throw new InvalidOperationException(
+            "Connection string 'ConnectionStrings:Runtime' is missing or empty. " +
+            "Runtime startup fails closed and never falls back to 'ConnectionStrings:Migrations' or 'ConnectionStrings:DefaultConnection'.");
+    }
 
-        builder.Services.AddHealthChecks();
-        builder.Services.AddInfrastructureShared();
-    }
-    else
-    {
-        builder.Services.AddHealthChecks()
-            .AddNpgSql(connectionString, name: "database", tags: ["ready"]);
-        builder.Services.AddInfrastructureShared(connectionString);
-    }
+    builder.Services.AddHealthChecks()
+        .AddNpgSql(runtimeConnectionString, name: "database", tags: ["ready"]);
+    builder.Services.AddInfrastructureShared(runtimeConnectionString);
 
     // Register modular monolith bounded contexts (ADR 0001)
     builder.Services.AddInvoicingModule(builder.Configuration);
@@ -187,28 +219,8 @@ try
     // Fail-fast on startup: validate JWT signing key material before serving requests (ADR 0005).
     // Throws InvalidOperationException outside Development/Testing when Identity:Jwt:PrivateKeyPem is missing,
     // and logs an ephemeral-key warning when Development/Testing falls back to an in-memory key.
+    // Database migrations and seeding NEVER run on HTTP web host startup (executed via '--migrate' with owner credentials).
     _ = app.Services.GetRequiredService<ITokenService>();
-
-    // Opt-in automatic migration execution in Development
-    if (app.Environment.IsDevelopment() && string.Equals(app.Configuration["APPLY_MIGRATIONS"], "true", StringComparison.OrdinalIgnoreCase))
-    {
-        await using var scope = app.Services.CreateAsyncScope();
-        var migrationRunners = scope.ServiceProvider.GetServices<IDbMigrationRunner>();
-        foreach (var runner in migrationRunners)
-        {
-            await runner.MigrateAsync();
-        }
-
-        // Opt-in development user seeding (ADR 0005)
-        if (string.Equals(app.Configuration["SEED_DEV_USERS"], "true", StringComparison.OrdinalIgnoreCase))
-        {
-            var seeders = scope.ServiceProvider.GetServices<IDevDataSeeder>();
-            foreach (var seeder in seeders)
-            {
-                await seeder.SeedAsync();
-            }
-        }
-    }
 
     // Forwarded headers MUST run first so downstream middleware (request logging, rate limiter)
     // sees the real client IP only when the request comes from an explicitly configured proxy network.

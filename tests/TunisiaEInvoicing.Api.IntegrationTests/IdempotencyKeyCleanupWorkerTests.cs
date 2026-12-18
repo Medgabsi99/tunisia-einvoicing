@@ -202,7 +202,7 @@ public sealed class IdempotencyKeyCleanupWorkerTests
     {
         var configValues = new Dictionary<string, string?>(StringComparer.Ordinal)
         {
-            ["ConnectionStrings:DefaultConnection"] = _fixture.ConnectionString,
+            ["ConnectionStrings:Runtime"] = _fixture.RuntimeConnectionString,
             ["Invoicing:Idempotency:Cleanup:Enabled"] = enabled.ToString(),
             ["Invoicing:Idempotency:Cleanup:Interval"] = (interval ?? TimeSpan.FromHours(1)).ToString(),
             ["Invoicing:Idempotency:Cleanup:BatchSize"] = batchSize.ToString(CultureInfo.InvariantCulture),
@@ -217,10 +217,10 @@ public sealed class IdempotencyKeyCleanupWorkerTests
         services.AddSingleton<IConfiguration>(config);
         services.AddSingleton(clock);
         services.AddLogging();
-        services.AddSingleton(_ => NpgsqlDataSource.Create(_fixture.ConnectionString));
+        services.AddSingleton(_ => NpgsqlDataSource.Create(_fixture.RuntimeConnectionString));
         services.AddScoped<IUnitOfWork>(sp => unitOfWorkFactory is not null
             ? unitOfWorkFactory(sp)
-            : new UnitOfWork(_fixture.ConnectionString));
+            : new UnitOfWork(_fixture.RuntimeConnectionString));
 
         services.AddInvoicingModule(config);
 
@@ -624,7 +624,7 @@ FROM generate_series(1, 2500) AS g;";
                 services.AddSingleton<ISystemClock>(clock);
                 services.RemoveAll<IUnitOfWork>();
                 services.AddScoped<IUnitOfWork>(_ =>
-                    new TransientFirstTransactionFailUnitOfWork(_fixture.ConnectionString, attemptState));
+                    new TransientFirstTransactionFailUnitOfWork(_fixture.RuntimeConnectionString, attemptState));
             });
         }))
         {

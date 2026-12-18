@@ -263,7 +263,7 @@ public sealed class ObservabilityAndRateLimitIntegrationTests(ApiPostgresFixture
             builder.UseEnvironment("Development");
             // Simulate a connection string configured with Include Error Detail=true so PostgreSQL includes
             // row key values inside PostgresException.Message ("DETAIL: Key (tenant_id)=(deadbeef-...) already exists.").
-            builder.UseSetting("ConnectionStrings:DefaultConnection", $"{fixture.ConnectionString};Include Error Detail=true");
+            builder.UseSetting("ConnectionStrings:Runtime", $"{fixture.RuntimeConnectionString};Include Error Detail=true");
             builder.UseSetting("RateLimiting:Global:PermitLimit", "100");
             builder.ConfigureServices(services =>
             {

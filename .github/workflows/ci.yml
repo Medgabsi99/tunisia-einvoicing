@@ -72,13 +72,18 @@ jobs:
 
       - name: Compose Smoke Test (migrations, dev user seed & auth verification)
         shell: bash
-        env:
-          CI_DB_PASSWORD: ci-only-throwaway-password
-          CI_DEV_SEED_PASSWORD: CiOnly-Throwaway-Password-2026!
         run: |
           cp .env.example docker/.env
+          CI_DB_PASSWORD=$(openssl rand -hex 24)
+          CI_RUNTIME_DB_PASSWORD=$(openssl rand -hex 24)
+          CI_DEV_SEED_PASSWORD="Aa1!$(openssl rand -hex 16)"
           CI_MOCK_TTN_API_KEY=$(openssl rand -hex 24)
+          echo "::add-mask::${CI_DB_PASSWORD}"
+          echo "::add-mask::${CI_RUNTIME_DB_PASSWORD}"
+          echo "::add-mask::${CI_DEV_SEED_PASSWORD}"
+          echo "::add-mask::${CI_MOCK_TTN_API_KEY}"
           sed -i "s/^POSTGRES_PASSWORD=.*/POSTGRES_PASSWORD=${CI_DB_PASSWORD}/" docker/.env
+          sed -i "s/^RUNTIME_DB_PASSWORD=.*/RUNTIME_DB_PASSWORD=${CI_RUNTIME_DB_PASSWORD}/" docker/.env
           sed -i "s/^APPLY_MIGRATIONS=.*/APPLY_MIGRATIONS=true/" docker/.env
           sed -i "s/^SEED_DEV_USERS=.*/SEED_DEV_USERS=true/" docker/.env
           sed -i "s/^DEV_SEED_PASSWORD=.*/DEV_SEED_PASSWORD=${CI_DEV_SEED_PASSWORD}/" docker/.env
@@ -87,7 +92,7 @@ jobs:
           else
             echo "MOCK_TTN_API_KEY=${CI_MOCK_TTN_API_KEY}" >> docker/.env
           fi
-          grep -E "^(POSTGRES_PASSWORD|APPLY_MIGRATIONS|SEED_DEV_USERS|DEV_SEED_PASSWORD)=" docker/.env | sed 's/PASSWORD=.*/PASSWORD=***/'
+          grep -E "^(POSTGRES_PASSWORD|RUNTIME_DB_PASSWORD|APPLY_MIGRATIONS|SEED_DEV_USERS|DEV_SEED_PASSWORD)=" docker/.env | sed 's/PASSWORD=.*/PASSWORD=***/'
 
           docker compose -f docker/docker-compose.yml up --build -d
 
@@ -102,6 +107,10 @@ jobs:
           tables=$(docker compose -f docker/docker-compose.yml exec -T db psql -U postgres -d tunisia_einvoicing -tA -c \
             "SELECT to_regclass('invoicing.invoices') IS NOT NULL AND to_regclass('invoicing.tenant_profiles') IS NOT NULL AND to_regclass('invoicing.idempotency_keys') IS NOT NULL AND to_regclass('taxation.vat_rates') IS NOT NULL AND to_regclass('audit.audit_logs') IS NOT NULL AND to_regclass('identity.users') IS NOT NULL")
           echo "Migrated tables present: ${tables}"
+
+          runtime_role_ok=$(docker compose -f docker/docker-compose.yml exec -T db psql -U postgres -d tunisia_einvoicing -tA -c \
+            "SELECT EXISTS(SELECT 1 FROM pg_roles WHERE rolname = 'tunisia_app' AND NOT rolsuper AND NOT rolcreatedb AND NOT rolcreaterole AND NOT rolinherit AND NOT rolbypassrls AND rolcanlogin)")
+          echo "Non-owner runtime role present: ${runtime_role_ok}"
 
           unauth_code=$(curl -s -o /dev/null -w "%{http_code}" http://127.0.0.1:8080/api/v1/auth/me)
           echo "Unauthenticated /api/v1/auth/me HTTP status: ${unauth_code}"
@@ -360,12 +369,13 @@ jobs:
           health_after_rl=$(curl -s -o /dev/null -w "%{http_code}" "http://127.0.0.1:8080/health/live")
           echo "Expensive rate-limit check: saw_200=${rl_saw_200}, got_429=${rl_got_429}, ok=${rl_ok}, health_after_rl=${health_after_rl}"
 
-          docker compose -f docker/docker-compose.yml logs --tail 50 api mock-ttn web
+          docker compose -f docker/docker-compose.yml logs --tail 50 api migrate mock-ttn web
           docker compose -f docker/docker-compose.yml down -v
           rm -f docker/.env
 
           [ "${healthy}" = "1" ] || { echo "::error::API never became healthy"; exit 1; }
           [ "${tables}" = "t" ] || { echo "::error::Migrations did not create the expected tables"; exit 1; }
+          [ "${runtime_role_ok}" = "t" ] || { echo "::error::Non-owner runtime DB role was not provisioned properly"; exit 1; }
           [ "${unauth_code}" = "401" ] || { echo "::error::Unauthenticated call expected 401 but got ${unauth_code}"; exit 1; }
           [ -n "${token}" ] || { echo "::error::Failed to obtain JWT access token from seeded dev admin"; exit 1; }
           [ "${auth_me_code}" = "200" ] || { echo "::error::Authenticated /api/v1/auth/me expected 200 but got ${auth_me_code}"; exit 1; }

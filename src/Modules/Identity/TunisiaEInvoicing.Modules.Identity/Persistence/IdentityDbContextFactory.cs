@@ -9,7 +9,8 @@ internal sealed class IdentityDbContextFactory : IDesignTimeDbContextFactory<Ide
 {
     public IdentityDbContext CreateDbContext(string[] args)
     {
-        var connectionString = Environment.GetEnvironmentVariable("ConnectionStrings__DefaultConnection")
+        var connectionString = Environment.GetEnvironmentVariable("ConnectionStrings__Migrations")
+            ?? Environment.GetEnvironmentVariable("ConnectionStrings__DefaultConnection")
             ?? Environment.GetEnvironmentVariable("DATABASE_URL")
             ?? "Host=localhost;Database=tunisia_einvoicing;Username=postgres;Password=postgres";
 

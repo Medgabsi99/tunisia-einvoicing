@@ -11,8 +11,17 @@ $envExamplePath = Join-Path $repoRoot '.env.example'
 $composeFile = Join-Path $repoRoot 'docker/docker-compose.yml'
 $envPath = Join-Path $repoRoot 'docker/.env'
 
-$smokeDbPassword = 'smoke-test-throwaway-db-password'
-$smokeSeedPassword = 'SmokeTest-Throwaway-Password-2026!'
+function New-RandomHexSecret {
+    param([int]$ByteCount = 24)
+    $bytes = New-Object byte[] $ByteCount
+    $rng = [System.Security.Cryptography.RandomNumberGenerator]::Create()
+    try { $rng.GetBytes($bytes) } finally { $rng.Dispose() }
+    return [BitConverter]::ToString($bytes).Replace('-', '').ToLowerInvariant()
+}
+
+$smokeDbPassword = New-RandomHexSecret -ByteCount 24
+$smokeRuntimeDbPassword = New-RandomHexSecret -ByteCount 24
+$smokeSeedPassword = 'Smk1!' + (New-RandomHexSecret -ByteCount 16)
 $baseUrl = 'http://127.0.0.1:8080'
 
 $script:hasFailure = $false
@@ -60,10 +69,13 @@ try {
     # so a stale Postgres volume with an older password cannot break startup.
     $hadPgPwdEnv = Test-Path env:POSTGRES_PASSWORD
     $prevPgPwdEnv = $env:POSTGRES_PASSWORD
+    $hadRuntimePgPwdEnv = Test-Path env:RUNTIME_DB_PASSWORD
+    $prevRuntimePgPwdEnv = $env:RUNTIME_DB_PASSWORD
     $hadMockKeyEnv = Test-Path env:MOCK_TTN_API_KEY
     $prevMockKeyEnv = $env:MOCK_TTN_API_KEY
     if (-not (Test-Path -LiteralPath $envPath)) {
         $env:POSTGRES_PASSWORD = 'pre-clean-placeholder'
+        $env:RUNTIME_DB_PASSWORD = 'pre-clean-placeholder'
         $env:MOCK_TTN_API_KEY = 'pre-clean-placeholder'
     }
     try {
@@ -78,16 +90,15 @@ try {
     }
     finally {
         if ($hadPgPwdEnv) { $env:POSTGRES_PASSWORD = $prevPgPwdEnv } else { Remove-Item env:POSTGRES_PASSWORD -ErrorAction SilentlyContinue }
+        if ($hadRuntimePgPwdEnv) { $env:RUNTIME_DB_PASSWORD = $prevRuntimePgPwdEnv } else { Remove-Item env:RUNTIME_DB_PASSWORD -ErrorAction SilentlyContinue }
         if ($hadMockKeyEnv) { $env:MOCK_TTN_API_KEY = $prevMockKeyEnv } else { Remove-Item env:MOCK_TTN_API_KEY -ErrorAction SilentlyContinue }
     }
 
-    $smokeMockTtnKeyBytes = New-Object byte[] 24
-    $rng = [System.Security.Cryptography.RandomNumberGenerator]::Create()
-    try { $rng.GetBytes($smokeMockTtnKeyBytes) } finally { $rng.Dispose() }
-    $smokeMockTtnKey = [BitConverter]::ToString($smokeMockTtnKeyBytes).Replace('-', '').ToLowerInvariant()
+    $smokeMockTtnKey = New-RandomHexSecret -ByteCount 24
 
     $envContent = (Get-Content -LiteralPath $envExamplePath -Raw) -replace "`r`n", "`n"
     $envContent = $envContent -replace '(?m)^POSTGRES_PASSWORD=.*', "POSTGRES_PASSWORD=$smokeDbPassword"
+    $envContent = $envContent -replace '(?m)^RUNTIME_DB_PASSWORD=.*', "RUNTIME_DB_PASSWORD=$smokeRuntimeDbPassword"
     $envContent = $envContent -replace '(?m)^APPLY_MIGRATIONS=.*', 'APPLY_MIGRATIONS=true'
     $envContent = $envContent -replace '(?m)^SEED_DEV_USERS=.*', 'SEED_DEV_USERS=true'
     $envContent = $envContent -replace '(?m)^DEV_SEED_PASSWORD=.*', "DEV_SEED_PASSWORD=$smokeSeedPassword"
@@ -104,6 +115,10 @@ try {
     $postgresUser = 'postgres'
     if ($envContent -match '(?m)^POSTGRES_USER=(.+)$') {
         $postgresUser = $Matches[1].Trim()
+    }
+    $runtimeDbUser = 'tunisia_app'
+    if ($envContent -match '(?m)^RUNTIME_DB_USER=(.+)$') {
+        $runtimeDbUser = $Matches[1].Trim()
     }
     $postgresDb = 'tunisia_einvoicing'
     if ($envContent -match '(?m)^POSTGRES_DB=(.+)$') {
@@ -162,6 +177,15 @@ try {
         $tablesResult = (($tablesRaw | Out-String)).Trim()
         $tablesOk = ($psqlExit -eq 0 -and $tablesResult -eq 't')
         Write-CheckResult -Passed $tablesOk -Message "Migrated tables present via to_regclass (exit=$psqlExit, result='$tablesResult')"
+
+        $roleCheckSql = "SELECT EXISTS(SELECT 1 FROM pg_roles WHERE rolname = '$runtimeDbUser' AND NOT rolsuper AND NOT rolcreatedb AND NOT rolcreaterole AND NOT rolinherit AND NOT rolbypassrls AND rolcanlogin)"
+        $prevEap = $ErrorActionPreference
+        $ErrorActionPreference = 'Continue'
+        $roleRaw = & docker compose -f $composeFile exec -T db psql -U $postgresUser -d $postgresDb -tA -c $roleCheckSql
+        $roleExit = $LASTEXITCODE
+        $ErrorActionPreference = $prevEap
+        $roleResult = (($roleRaw | Out-String)).Trim()
+        Write-CheckResult -Passed ($roleExit -eq 0 -and $roleResult -eq 't') -Message "Non-owner runtime role '$runtimeDbUser' provisioned with least-privilege flags (exit=$roleExit, result='$roleResult')"
 
         # 3. Unauthenticated GET /api/v1/auth/me returns 401
         $unauthCode = 0
@@ -1120,7 +1144,7 @@ try {
             Write-Output '--- Recent API, Mock TTN, and Web logs (tail 50) ---'
             $prevEap = $ErrorActionPreference
             $ErrorActionPreference = 'Continue'
-            & docker compose -f $composeFile logs --tail 50 api mock-ttn web
+            & docker compose -f $composeFile logs --tail 50 api migrate mock-ttn web
             $ErrorActionPreference = $prevEap
         }
     }

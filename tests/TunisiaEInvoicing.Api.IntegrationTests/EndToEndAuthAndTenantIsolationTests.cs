@@ -14,11 +14,16 @@ using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Identity;
 using Microsoft.AspNetCore.Mvc.Testing;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.FileProviders;
+using Microsoft.Extensions.Hosting;
 using Npgsql;
+using Serilog;
 using Serilog.Core;
 using Serilog.Events;
 using TunisiaEInvoicing.Api.Endpoints;
+using TunisiaEInvoicing.Api.Persistence;
 using TunisiaEInvoicing.Infrastructure.Shared;
 using TunisiaEInvoicing.Modules.Identity.Contracts;
 using TunisiaEInvoicing.Modules.Identity.Domain;
@@ -399,12 +404,47 @@ public sealed class EndToEndAuthAndTenantIsolationTests
             await cleanDb.SaveChangesAsync();
         }
 
-        using var factory = _fixture.CreateApiFactory(builder =>
+        // HTTP WebHost startup MUST NOT execute migrations/seeding on runtime role even if APPLY_MIGRATIONS/SEED_DEV_USERS=true.
+        using (var noSeedWebFactory = _fixture.CreateApiFactory(builder =>
         {
             builder.UseEnvironment("Development");
             builder.UseSetting("APPLY_MIGRATIONS", "true");
             builder.UseSetting("SEED_DEV_USERS", "true");
             builder.UseSetting("DEV_SEED_PASSWORD", devSeedPassword);
+        }))
+        {
+            var unseededClient = noSeedWebFactory.CreateClient();
+            var preSeedLogin = await unseededClient.PostAsJsonAsync(
+                "/api/v1/auth/login",
+                new LoginRequest("admin@tunisia-einvoicing.local", devSeedPassword));
+            Assert.Equal(HttpStatusCode.Unauthorized, preSeedLogin.StatusCode);
+        }
+
+        // Owner '--migrate --respect-apply-flag' CLI performs migrations, role reconciliation, and Development seeding.
+        var migConfig = new ConfigurationBuilder()
+            .AddInMemoryCollection(new Dictionary<string, string?>
+            {
+                ["ConnectionStrings:Migrations"] = _fixture.AdminConnectionString,
+                ["APPLY_MIGRATIONS"] = "true",
+                ["SEED_DEV_USERS"] = "true",
+                ["DEV_SEED_PASSWORD"] = devSeedPassword,
+                ["RUNTIME_DB_USER"] = ApiPostgresFixture.RuntimeRoleName,
+                ["RUNTIME_DB_PASSWORD"] = _fixture.RuntimePassword
+            })
+            .Build();
+        await using (var migLogger = new LoggerConfiguration().CreateLogger())
+        {
+            var exitCode = await DatabaseMigrationCli.RunAsync(
+                migConfig,
+                new SimpleHostEnv(Environments.Development),
+                respectApplyFlag: true,
+                migLogger);
+            Assert.Equal(0, exitCode);
+        }
+
+        using var factory = _fixture.CreateApiFactory(builder =>
+        {
+            builder.UseEnvironment("Development");
         });
 
         var client = factory.CreateClient();
@@ -421,5 +461,13 @@ public sealed class EndToEndAuthAndTenantIsolationTests
 
         var permResp = await client.GetAsync("/api/v1/verification/permissions/user-manage");
         Assert.Equal(HttpStatusCode.OK, permResp.StatusCode);
+    }
+
+    private sealed class SimpleHostEnv(string environmentName) : IHostEnvironment
+    {
+        public string EnvironmentName { get; set; } = environmentName;
+        public string ApplicationName { get; set; } = "TunisiaEInvoicing.Api.IntegrationTests";
+        public string ContentRootPath { get; set; } = AppContext.BaseDirectory;
+        public IFileProvider ContentRootFileProvider { get; set; } = new NullFileProvider();
     }
 }

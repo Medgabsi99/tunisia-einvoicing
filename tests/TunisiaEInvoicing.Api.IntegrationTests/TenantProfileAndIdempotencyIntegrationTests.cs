@@ -20,11 +20,16 @@ using Microsoft.AspNetCore.Identity;
 using Microsoft.AspNetCore.Mvc.Testing;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Storage;
+using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
+using Microsoft.Extensions.FileProviders;
+using Microsoft.Extensions.Hosting;
 using Npgsql;
+using Serilog;
 using TunisiaEInvoicing.Api.Contracts.Invoices;
 using TunisiaEInvoicing.Api.Endpoints;
+using TunisiaEInvoicing.Api.Persistence;
 using TunisiaEInvoicing.Infrastructure.Shared;
 using TunisiaEInvoicing.Modules.Audit.Contracts;
 using TunisiaEInvoicing.Modules.Identity.Contracts;
@@ -445,12 +450,30 @@ public sealed class TenantProfileAndIdempotencyIntegrationTests
             await cleanInvDb.SaveChangesAsync();
         }
 
+        // 1. Seed via owner '--migrate --respect-apply-flag' CLI
+        var devMigConfig = new ConfigurationBuilder()
+            .AddInMemoryCollection(new Dictionary<string, string?>
+            {
+                ["ConnectionStrings:Migrations"] = _fixture.AdminConnectionString,
+                ["APPLY_MIGRATIONS"] = "true",
+                ["SEED_DEV_USERS"] = "true",
+                ["DEV_SEED_PASSWORD"] = devSeedPassword,
+                ["RUNTIME_DB_USER"] = ApiPostgresFixture.RuntimeRoleName,
+                ["RUNTIME_DB_PASSWORD"] = _fixture.RuntimePassword
+            })
+            .Build();
+        await using (var migLogger = new LoggerConfiguration().CreateLogger())
+        {
+            Assert.Equal(0, await DatabaseMigrationCli.RunAsync(
+                devMigConfig,
+                new SimpleCliHostEnv(Environments.Development),
+                respectApplyFlag: true,
+                migLogger));
+        }
+
         using var factory1 = _fixture.CreateApiFactory(builder =>
         {
             builder.UseEnvironment("Development");
-            builder.UseSetting("APPLY_MIGRATIONS", "true");
-            builder.UseSetting("SEED_DEV_USERS", "true");
-            builder.UseSetting("DEV_SEED_PASSWORD", devSeedPassword);
         });
 
         var client = factory1.CreateClient();
@@ -462,15 +485,15 @@ public sealed class TenantProfileAndIdempotencyIntegrationTests
         var profile = await profileResp.Content.ReadFromJsonAsync<TenantProfileResponse>();
         Assert.Equal(DevTenantContext.DefaultTenantId.Value, profile!.TenantId);
 
-        // Second startup with SEED_DEV_USERS=true stays idempotent (still 1 row)
-        using var factory2 = _fixture.CreateApiFactory(builder =>
+        // Second CLI migration run with SEED_DEV_USERS=true stays idempotent (still 1 row)
+        await using (var migLogger2 = new LoggerConfiguration().CreateLogger())
         {
-            builder.UseEnvironment("Development");
-            builder.UseSetting("APPLY_MIGRATIONS", "true");
-            builder.UseSetting("SEED_DEV_USERS", "true");
-            builder.UseSetting("DEV_SEED_PASSWORD", devSeedPassword);
-        });
-        _ = factory2.CreateClient();
+            Assert.Equal(0, await DatabaseMigrationCli.RunAsync(
+                devMigConfig,
+                new SimpleCliHostEnv(Environments.Development),
+                respectApplyFlag: true,
+                migLogger2));
+        }
 
         await using var verifyDb = _fixture.CreateInvoicingContext(new FixedTenantContext(DevTenantContext.DefaultTenantId));
         var count = await verifyDb.TenantProfiles.CountAsync(p => p.TenantId == DevTenantContext.DefaultTenantId);
@@ -493,6 +516,14 @@ public sealed class TenantProfileAndIdempotencyIntegrationTests
         }
         await using var prodCheckDb = _fixture.CreateInvoicingContext(new FixedTenantContext(cleanTenant));
         Assert.Empty(await prodCheckDb.TenantProfiles.ToListAsync());
+    }
+
+    private sealed class SimpleCliHostEnv(string environmentName) : IHostEnvironment
+    {
+        public string EnvironmentName { get; set; } = environmentName;
+        public string ApplicationName { get; set; } = "TunisiaEInvoicing.Api.IntegrationTests";
+        public string ContentRootPath { get; set; } = AppContext.BaseDirectory;
+        public IFileProvider ContentRootFileProvider { get; set; } = new NullFileProvider();
     }
 
     // =========================================================================

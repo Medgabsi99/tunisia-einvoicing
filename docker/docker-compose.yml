@@ -17,6 +17,33 @@ services:
       timeout: 5s
       retries: 5
 
+  # One-shot migration & least-privilege role provisioning service (runs with owner credentials and exits 0;
+  # keeps long-running api container isolated from POSTGRES_PASSWORD / ConnectionStrings__Migrations per ADR 0015).
+  migrate:
+    build:
+      context: ..
+      dockerfile: docker/Dockerfile
+      target: runtime
+    container_name: tunisia-einvoicing-migrate
+    restart: "no"
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    depends_on:
+      db:
+        condition: service_healthy
+    command: ["--migrate", "--respect-apply-flag"]
+    environment:
+      ASPNETCORE_ENVIRONMENT: "Development"
+      DOTNET_ENVIRONMENT: "Development"
+      APPLY_MIGRATIONS: "${APPLY_MIGRATIONS:-false}"
+      SEED_DEV_USERS: "${SEED_DEV_USERS:-false}"
+      DEV_SEED_PASSWORD: "${DEV_SEED_PASSWORD:-}"
+      ConnectionStrings__Migrations: "Host=db;Port=5432;Database=${POSTGRES_DB:-tunisia_einvoicing};Username=${POSTGRES_USER:-postgres};Password=${POSTGRES_PASSWORD:?POSTGRES_PASSWORD must be set in docker/.env};"
+      RUNTIME_DB_USER: "${RUNTIME_DB_USER:-tunisia_app}"
+      RUNTIME_DB_PASSWORD: "${RUNTIME_DB_PASSWORD:?RUNTIME_DB_PASSWORD must be set in docker/.env}"
+
   # Dev-only standalone MOCK TTN gateway (NOT real El Fatoora/TTN, NOT bundled in api image)
   mock-ttn:
     build:
@@ -25,6 +52,10 @@ services:
       target: mock-ttn
     container_name: tunisia-einvoicing-mock-ttn
     restart: unless-stopped
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
     environment:
       ASPNETCORE_ENVIRONMENT: "Development"
       ASPNETCORE_HTTP_PORTS: "5100"
@@ -45,17 +76,20 @@ services:
       target: runtime
     container_name: tunisia-einvoicing-api
     restart: unless-stopped
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
     depends_on:
       db:
         condition: service_healthy
+      migrate:
+        condition: service_completed_successfully
       mock-ttn:
         condition: service_healthy
     environment:
       ASPNETCORE_ENVIRONMENT: "Development"
-      APPLY_MIGRATIONS: "${APPLY_MIGRATIONS:-false}"
-      SEED_DEV_USERS: "${SEED_DEV_USERS:-false}"
-      DEV_SEED_PASSWORD: "${DEV_SEED_PASSWORD:-}"
-      ConnectionStrings__DefaultConnection: "Host=db;Port=5432;Database=${POSTGRES_DB:-tunisia_einvoicing};Username=${POSTGRES_USER:-postgres};Password=${POSTGRES_PASSWORD};"
+      ConnectionStrings__Runtime: "Host=db;Port=5432;Database=${POSTGRES_DB:-tunisia_einvoicing};Username=${RUNTIME_DB_USER:-tunisia_app};Password=${RUNTIME_DB_PASSWORD:?RUNTIME_DB_PASSWORD must be set in docker/.env};"
       Submission__Worker__Enabled: "true"
       Submission__Gateway__BaseUrl: "http://mock-ttn:5100"
       Submission__Gateway__ApiKeyEnvironmentVariable: "MOCK_TTN_API_KEY"
@@ -81,6 +115,10 @@ services:
       dockerfile: Dockerfile
     container_name: tunisia-einvoicing-web
     restart: unless-stopped
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
     depends_on:
       - api
     ports:

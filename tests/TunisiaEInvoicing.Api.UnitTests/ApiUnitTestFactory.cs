@@ -12,7 +12,7 @@ public class ApiUnitTestWebApplicationFactory : WebApplicationFactory<Program>
     protected override void ConfigureWebHost(IWebHostBuilder builder)
     {
         base.ConfigureWebHost(builder);
-        builder.UseSetting("ConnectionStrings:DefaultConnection", DummyConnectionString);
+        builder.UseSetting("ConnectionStrings:Runtime", DummyConnectionString);
         builder.UseSetting("Database:ApplyMigrationsOnStartup", "false");
         builder.UseSetting("Invoicing:Idempotency:Cleanup:Enabled", "false");
         builder.UseSetting("Submission:Worker:Enabled", "false");
@@ -44,7 +44,7 @@ internal static class ApiUnitTestFactory
         protected override void ConfigureWebHost(IWebHostBuilder builder)
         {
             base.ConfigureWebHost(builder);
-            builder.UseSetting("ConnectionStrings:DefaultConnection", ApiUnitTestWebApplicationFactory.DummyConnectionString);
+            builder.UseSetting("ConnectionStrings:Runtime", ApiUnitTestWebApplicationFactory.DummyConnectionString);
             builder.UseSetting("Database:ApplyMigrationsOnStartup", "false");
             builder.UseSetting("Invoicing:Idempotency:Cleanup:Enabled", "false");
             // Submission:Worker:Enabled intentionally omitted to test code default = false across environments.

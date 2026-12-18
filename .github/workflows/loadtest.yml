@@ -46,12 +46,15 @@ jobs:
         run: |
           cp .env.example docker/.env
           LT_DB_PASSWORD=$(openssl rand -hex 24)
+          LT_RUNTIME_DB_PASSWORD=$(openssl rand -hex 24)
           LT_DEV_SEED_PASSWORD="Aa1!$(openssl rand -hex 16)"
           LT_MOCK_TTN_API_KEY=$(openssl rand -hex 24)
           echo "::add-mask::${LT_DB_PASSWORD}"
+          echo "::add-mask::${LT_RUNTIME_DB_PASSWORD}"
           echo "::add-mask::${LT_DEV_SEED_PASSWORD}"
           echo "::add-mask::${LT_MOCK_TTN_API_KEY}"
           sed -i "s/^POSTGRES_PASSWORD=.*/POSTGRES_PASSWORD=${LT_DB_PASSWORD}/" docker/.env
+          sed -i "s/^RUNTIME_DB_PASSWORD=.*/RUNTIME_DB_PASSWORD=${LT_RUNTIME_DB_PASSWORD}/" docker/.env
           sed -i "s/^APPLY_MIGRATIONS=.*/APPLY_MIGRATIONS=true/" docker/.env
           sed -i "s/^SEED_DEV_USERS=.*/SEED_DEV_USERS=true/" docker/.env
           sed -i "s/^DEV_SEED_PASSWORD=.*/DEV_SEED_PASSWORD=${LT_DEV_SEED_PASSWORD}/" docker/.env

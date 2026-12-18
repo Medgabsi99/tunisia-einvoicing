@@ -5,6 +5,7 @@ using System.Threading.Tasks;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Mvc.Testing;
 using Microsoft.EntityFrameworkCore;
+using Npgsql;
 using Testcontainers.PostgreSql;
 using TunisiaEInvoicing.Infrastructure.Shared;
 using TunisiaEInvoicing.Modules.Audit.Persistence;
@@ -23,7 +24,13 @@ public sealed class ApiPostgresFixture : IAsyncLifetime
         .WithPassword("postgres")
         .Build();
 
+    private readonly string _runtimePassword = $"Rt_{Guid.NewGuid():N}!";
+
     public string ConnectionString => _container.GetConnectionString();
+    public string AdminConnectionString => _container.GetConnectionString();
+    public const string RuntimeRoleName = DatabaseRuntimeRoleProvisioner.DefaultRuntimeRoleName;
+    internal string RuntimePassword => _runtimePassword;
+    public string RuntimeConnectionString { get; private set; } = string.Empty;
 
     public async Task InitializeAsync()
     {
@@ -73,6 +80,18 @@ public sealed class ApiPostgresFixture : IAsyncLifetime
         {
             await ctx.Database.MigrateAsync();
         }
+
+        await DatabaseRuntimeRoleProvisioner.ApplyAsync(
+            AdminConnectionString,
+            RuntimeRoleName,
+            _runtimePassword,
+            requireAllModuleSchemas: true);
+
+        RuntimeConnectionString = new NpgsqlConnectionStringBuilder(AdminConnectionString)
+        {
+            Username = RuntimeRoleName,
+            Password = _runtimePassword
+        }.ConnectionString;
     }
 
     public async Task DisposeAsync()
@@ -108,7 +127,7 @@ public sealed class ApiPostgresFixture : IAsyncLifetime
     {
         return new WebApplicationFactory<Program>().WithWebHostBuilder(builder =>
         {
-            builder.UseSetting("ConnectionStrings:DefaultConnection", ConnectionString);
+            builder.UseSetting("ConnectionStrings:Runtime", RuntimeConnectionString);
             builder.UseSetting("APPLY_MIGRATIONS", "false");
             builder.UseSetting("SEED_DEV_USERS", "false");
             builder.UseSetting("Invoicing:Idempotency:Cleanup:Enabled", "false");

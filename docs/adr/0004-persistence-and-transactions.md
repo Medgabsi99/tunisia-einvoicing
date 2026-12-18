@@ -23,8 +23,8 @@ Invoices use PostgreSQL's `xmin` system column as the concurrency token. Busines
 **5. Storage choices.**
 Aggregate sub-structures that are read and written as a unit (line results, VAT summaries) are stored as jsonb (A20); money is `numeric(18,3)`; enums are `smallint` with CHECK constraints; timestamps are `timestamptz` in UTC. Database constraints and triggers (ADR 0003, A24) back the domain invariants as defence in depth; they protect against application bugs and mistaken SQL, not against a superuser or table owner.
 
-**6. Migrations.**
-Migrations are committed per module. They are applied automatically only in the Development environment and only when `APPLY_MIGRATIONS=true` is set explicitly. They are never applied on production startup. `PendingModelChangesWarning` is not suppressed, and a test fails when the model and migrations diverge.
+**6. Migrations & Runtime DB Role Separation.**
+Migrations are committed per module. In Phase 10 Part C ([ADR 0015](0015-database-identities-and-least-privilege.md)), HTTP host startup never runs migrations; instead, a dedicated CLI mode (`--migrate`, invoked in Compose by the one-shot `migrate` service) connects using owner credentials (`ConnectionStrings:Migrations`), runs `IDbMigrationRunner` + idempotent least-privilege grant reconciliation (`DatabaseRuntimeRoleProvisioner`), and optionally seeds `Development` data (`SEED_DEV_USERS=true`), while the API and background workers connect exclusively via non-owner `ConnectionStrings:Runtime` (`tunisia_app`) and fail closed if `Runtime` is missing. `PendingModelChangesWarning` is not suppressed, and integration tests fail when models and migrations diverge.
 
 ## Alternatives considered
 

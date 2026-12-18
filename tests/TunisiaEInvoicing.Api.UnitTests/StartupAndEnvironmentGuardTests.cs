@@ -13,10 +13,18 @@ using System.Threading.Tasks;
 using Microsoft.AspNetCore.Authentication.JwtBearer;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Mvc.Testing;
+using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.FileProviders;
+using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Options;
+using Npgsql;
+using Serilog;
 using Serilog.Core;
 using Serilog.Events;
+using Serilog.Parsing;
+using TunisiaEInvoicing.Api.Logging;
+using TunisiaEInvoicing.Api.Persistence;
 using TunisiaEInvoicing.Modules.Identity.Contracts;
 using Xunit;
 
@@ -462,5 +470,145 @@ public sealed class StartupAndEnvironmentGuardTests
 
         Walk(doc.RootElement, string.Empty);
         return violations;
+    }
+
+    [Theory]
+    [InlineData("Development")]
+    [InlineData("Testing")]
+    [InlineData("Production")]
+    public void HostStartup_MissingRuntimeConnectionString_FailsClosedEvenWhenMigrationsOrDefaultConnectionAreConfigured(string envName)
+    {
+        using var rsa = RSA.Create(2048);
+        var privateKeyPem = rsa.ExportRSAPrivateKeyPem();
+
+        using var factory = ApiUnitTestFactory.Create(builder =>
+        {
+            builder.UseEnvironment(envName);
+            builder.UseSetting("ConnectionStrings:Runtime", string.Empty);
+            builder.UseSetting("ConnectionStrings:Migrations", "Host=127.0.0.1;Port=5432;Database=db;Username=postgres;Password=owner;");
+            builder.UseSetting("ConnectionStrings:DefaultConnection", "Host=127.0.0.1;Port=5432;Database=db;Username=postgres;Password=owner;");
+            if (string.Equals(envName, "Production", StringComparison.Ordinal))
+            {
+                builder.UseSetting("Identity:Jwt:PrivateKeyPem", privateKeyPem);
+            }
+        });
+
+        var ex = Assert.Throws<InvalidOperationException>(() => _ = factory.Server);
+        Assert.Contains("ConnectionStrings:Runtime", ex.Message, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task DatabaseMigrationCli_MissingMigrationsConnectionString_FailsClosedEvenWhenRuntimeConnectionStringIsSet()
+    {
+        var config = new ConfigurationBuilder()
+            .AddInMemoryCollection(new Dictionary<string, string?>
+            {
+                ["ConnectionStrings:Runtime"] = ApiUnitTestWebApplicationFactory.DummyConnectionString,
+                ["ConnectionStrings:Migrations"] = string.Empty,
+                ["RUNTIME_DB_PASSWORD"] = "DummyRuntimePass#2026"
+            })
+            .Build();
+
+        var env = new DummyHostEnvironment(Environments.Production);
+        using var logger = new LoggerConfiguration().CreateLogger();
+
+        var ex = await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            DatabaseMigrationCli.RunAsync(config, env, respectApplyFlag: false, logger));
+
+        Assert.Contains("ConnectionStrings:Migrations", ex.Message, StringComparison.Ordinal);
+    }
+
+    [Theory]
+    [InlineData("Development", null, "Development")]
+    [InlineData(null, "Development", "Development")]
+    [InlineData("Staging", "Development", "Staging")]
+    [InlineData("Development", "Production", "Development")]
+    [InlineData("Production", "Development", "Production")]
+    [InlineData("Testing", "Development", "Testing")]
+    [InlineData(null, null, "Production")]
+    [InlineData("", "   ", "Production")]
+    [InlineData("   ", "Development", "Development")]
+    [InlineData("UnknownEnv", "Development", "Production")]
+    public void DatabaseMigrationCli_ResolveEnvironmentName_FollowsAspNetCoreThenDotNetThenFailClosedProduction(
+        string? aspNetCoreEnvironment,
+        string? dotNetEnvironment,
+        string expected)
+    {
+        var resolved = DatabaseMigrationCli.ResolveEnvironmentName(aspNetCoreEnvironment, dotNetEnvironment);
+        Assert.Equal(expected, resolved);
+    }
+
+    [Fact]
+    public void MigrationLogFilter_SuppressesOnlyHarmlessUndefinedMigrationsHistorySelectError()
+    {
+        var parser = new MessageTemplateParser();
+
+        LogEvent BuildEfCommandError(
+            PostgresException? pgEx,
+            string commandText,
+            string sourceContext = "Microsoft.EntityFrameworkCore.Database.Command",
+            LogEventLevel level = LogEventLevel.Error)
+        {
+            var template = parser.Parse($"Failed executing DbCommand (0ms) []{Environment.NewLine}{{commandText}}");
+            return new LogEvent(
+                DateTimeOffset.UtcNow,
+                level,
+                pgEx,
+                template,
+                [
+                    new LogEventProperty("SourceContext", new ScalarValue(sourceContext)),
+                    new LogEventProperty("commandText", new ScalarValue(commandText)),
+                    new LogEventProperty("EventId", new StructureValue(
+                    [
+                        new LogEventProperty("Id", new ScalarValue(20102)),
+                        new LogEventProperty("Name", new ScalarValue("Microsoft.EntityFrameworkCore.Database.Command.CommandError"))
+                    ]))
+                ]);
+        }
+
+        // 1. EF Core CommandError on initial __EFMigrationsHistory query (Exception == null in MEL->Serilog adapter) -> suppressed
+        var efInitialProbe = BuildEfCommandError(
+            pgEx: null,
+            commandText: "SELECT \"MigrationId\", \"ProductVersion\"\nFROM \"audit\".\"__EFMigrationsHistory\"\nORDER BY \"MigrationId\";");
+        Assert.True(MigrationLogFilter.IsHarmlessInitialMigrationsHistoryMissingError(efInitialProbe));
+
+        // 2. Harmless 42P01 exception when Exception IS populated -> suppressed
+        var harmlessWithEx = BuildEfCommandError(
+            new PostgresException("relation \"audit.__EFMigrationsHistory\" does not exist", "ERROR", "ERROR", PostgresErrorCodes.UndefinedTable),
+            "SELECT \"MigrationId\", \"ProductVersion\" FROM \"audit\".\"__EFMigrationsHistory\" ORDER BY \"MigrationId\";");
+        Assert.True(MigrationLogFilter.IsHarmlessInitialMigrationsHistoryMissingError(harmlessWithEx));
+
+        // 3. Permission denied (42501) -> NOT suppressed
+        var denied = BuildEfCommandError(
+            new PostgresException("permission denied for table __EFMigrationsHistory", "ERROR", "ERROR", PostgresErrorCodes.InsufficientPrivilege),
+            "SELECT \"MigrationId\", \"ProductVersion\" FROM \"audit\".\"__EFMigrationsHistory\";");
+        Assert.False(MigrationLogFilter.IsHarmlessInitialMigrationsHistoryMissingError(denied));
+
+        // 4. Business table CommandError (Exception == null) -> NOT suppressed
+        var missingBusinessTable = BuildEfCommandError(
+            pgEx: null,
+            "SELECT id FROM \"invoicing\".\"invoices\";");
+        Assert.False(MigrationLogFilter.IsHarmlessInitialMigrationsHistoryMissingError(missingBusinessTable));
+
+        // 5. Non-SELECT failure mentioning __EFMigrationsHistory -> NOT suppressed
+        var insertFailure = BuildEfCommandError(
+            pgEx: null,
+            "INSERT INTO \"audit\".\"__EFMigrationsHistory\" (\"MigrationId\", \"ProductVersion\") VALUES ('x', '10.0.0');");
+        Assert.False(MigrationLogFilter.IsHarmlessInitialMigrationsHistoryMissingError(insertFailure));
+
+        // 6. Unrelated SourceContext -> NOT suppressed
+        var otherCategory = BuildEfCommandError(
+            pgEx: null,
+            "SELECT \"MigrationId\", \"ProductVersion\" FROM \"audit\".\"__EFMigrationsHistory\";",
+            sourceContext: "Npgsql.Command");
+        Assert.False(MigrationLogFilter.IsHarmlessInitialMigrationsHistoryMissingError(otherCategory));
+    }
+
+    private sealed class DummyHostEnvironment(string environmentName) : IHostEnvironment
+    {
+        public string EnvironmentName { get; set; } = environmentName;
+        public string ApplicationName { get; set; } = "TunisiaEInvoicing.Api.UnitTests";
+        public string ContentRootPath { get; set; } = AppContext.BaseDirectory;
+        public IFileProvider ContentRootFileProvider { get; set; } = new NullFileProvider();
     }
 }

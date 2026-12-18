@@ -77,7 +77,7 @@ internal sealed class SubmissionWorkerOptionsValidator : IValidateOptions<Submis
 
         if (options.Enabled && _dataSource is null)
         {
-            failures.Add("Submission:Worker requires a registered NpgsqlDataSource (ConnectionStrings:DefaultConnection) when Enabled is true.");
+            failures.Add("Submission:Worker requires a registered NpgsqlDataSource (ConnectionStrings:Runtime) when Enabled is true.");
         }
 
         if (options.PollInterval <= TimeSpan.Zero || options.PollInterval > TimeSpan.FromHours(1))

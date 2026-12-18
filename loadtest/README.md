@@ -17,14 +17,15 @@ Self-contained load test using a pinned **`grafana/k6:0.55.0`** container image 
 4. **Post-run database & audit integrity verification** (the real correctness guarantee):
    - Runs a **progress-based worker drain** polling `submission.submissions` until `Pending` + `InFlight` hits `0` (printing `backlogAtK6End`, `drainSeconds`, `drainedDuringWindow`, and `observedTerminalPerSec`, plus `succeeded`/`rejected`/`deadLettered`), failing if the pending backlog does not decrease for `-SubmissionStallTimeoutSeconds` (default `60s`), if total drain exceeds `-SubmissionDrainMaxSeconds` (default `900s`; `-SubmissionDrainTimeoutSeconds` kept as alias), or if `rejected > 0` / `deadLettered > 0`.
    - Calls `GET /api/v1/audit/verify` as `Auditor` and requires `isValid == true`.
-   - Executes `psql` inside `db` verifying that every `(series, fiscal_year)` invoice number sequence for the seeded tenant is strictly unique and **gapless** (`invoice_count == distinct_count == max_seq == number_sequences.last_value` and `min_seq == 1`).
+   - Executes `psql` inside `db` as `$POSTGRES_USER` (`postgres`, the Compose DB owner role configured in `docker/.env`, while runtime HTTP traffic inside `k6` uses non-owner `tunisia_app` via `ConnectionStrings__Runtime`) verifying that every `(series, fiscal_year)` invoice number sequence for the seeded tenant is strictly unique and **gapless** (`invoice_count == distinct_count == max_seq == number_sequences.last_value` and `min_seq == 1`).
 
 ---
 
 ## Prerequisites
 
 1. Copy `.env.example` to `docker/.env` and set:
-   - `POSTGRES_PASSWORD=<your-db-password>`
+   - `POSTGRES_PASSWORD=<your-owner-db-password>`
+   - `RUNTIME_DB_PASSWORD=<your-runtime-db-password>`
    - `MOCK_TTN_API_KEY=<random-hex-key>`
    - `APPLY_MIGRATIONS=true`
    - `SEED_DEV_USERS=true`

@@ -83,10 +83,13 @@ try {
         throw "Load-test override Compose file not found: $loadtestComposeFile"
     }
     if (-not (Test-Path -LiteralPath $envPath)) {
-        throw "Missing $envPath. Copy .env.example to docker/.env with APPLY_MIGRATIONS=true, SEED_DEV_USERS=true, DEV_SEED_PASSWORD, POSTGRES_PASSWORD, and MOCK_TTN_API_KEY."
+        throw "Missing $envPath. Copy .env.example to docker/.env with APPLY_MIGRATIONS=true, SEED_DEV_USERS=true, DEV_SEED_PASSWORD, POSTGRES_PASSWORD, RUNTIME_DB_PASSWORD, and MOCK_TTN_API_KEY."
     }
 
     $dotEnv = Read-DotEnvMap -Path $envPath
+    if (-not $dotEnv.ContainsKey('RUNTIME_DB_PASSWORD') -or [string]::IsNullOrWhiteSpace($dotEnv['RUNTIME_DB_PASSWORD'])) {
+        throw 'RUNTIME_DB_PASSWORD is missing or empty in docker/.env. Set it before running Compose load tests.'
+    }
     $seedPassword = if ($hadSeedPwdEnv -and -not [string]::IsNullOrWhiteSpace($prevSeedPwdEnv)) {
         $prevSeedPwdEnv
     }

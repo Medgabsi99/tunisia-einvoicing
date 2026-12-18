@@ -1,5 +1,7 @@
 # Tunisia E-Invoicing (El Fatoora / TTN)
 
+[![CI Pipeline](https://github.com/Medgabsi99/tunisia-einvoicing/actions/workflows/ci.yml/badge.svg)](https://github.com/Medgabsi99/tunisia-einvoicing/actions/workflows/ci.yml)
+
 ASP.NET Core (.NET 10) Modular Monolith prototype targeting Tunisian e-invoicing compliance under Code de la TVA art. 18 (§ II, § II ter, § III.1; Law 2015-53 art. 22) and Décret gouvernemental n° 2016-1066 du 15 août 2016 (JORT n° 69, pp. 2653–2655, arts. 1–14; see [Regulatory Baseline](docs/specifications/regulatory-baseline-and-assumptions.md)).
 
 ## Getting Started
@@ -14,9 +16,10 @@ ASP.NET Core (.NET 10) Modular Monolith prototype targeting Tunisian e-invoicing
    ```bash
    cp .env.example docker/.env
    ```
-2. Open `docker/.env` and set a strong password for `POSTGRES_PASSWORD` and a random Dev-only API key for `MOCK_TTN_API_KEY` (required by `docker/docker-compose.yml`, which sets `Submission__Worker__Enabled=true` to wire `api` to `mock-ttn` and aborts via `:?` if unset):
+2. Open `docker/.env` and set strong passwords for `POSTGRES_PASSWORD` (owner role used only by `migrate`), `RUNTIME_DB_PASSWORD` (least-privilege non-owner runtime role `tunisia_app` used by `api` per [ADR 0015](docs/adr/0015-database-identities-and-least-privilege.md)), and a random Dev-only API key for `MOCK_TTN_API_KEY` (required by `docker/docker-compose.yml`, which wires `api` -> `mock-ttn` and aborts via `:?` if unset):
    ```env
    POSTGRES_PASSWORD=your_secure_password_here
+   RUNTIME_DB_PASSWORD=your_runtime_password_here
    MOCK_TTN_API_KEY=<paste-generated-hex-key>
    ```
    Generate a random key in PowerShell or bash:
@@ -26,7 +29,7 @@ ASP.NET Core (.NET 10) Modular Monolith prototype targeting Tunisian e-invoicing
    ```bash
    openssl rand -hex 24
    ```
-3. To apply initial database migrations in Development, set `APPLY_MIGRATIONS=true` once in `docker/.env`:
+3. To apply database migrations and provision `tunisia_app` permissions in Development, set `APPLY_MIGRATIONS=true` in `docker/.env`:
    ```env
    APPLY_MIGRATIONS=true
    ```
@@ -34,6 +37,25 @@ ASP.NET Core (.NET 10) Modular Monolith prototype targeting Tunisian e-invoicing
    ```bash
    docker compose -f docker/docker-compose.yml up --build
    ```
+   Compose runs the one-shot `migrate` container (`--migrate --respect-apply-flag`) using `ConnectionStrings__Migrations` (`postgres`), reconciles least-privilege grants for `RUNTIME_DB_USER` (`tunisia_app`), seeds dev users if `SEED_DEV_USERS=true`, and exits `0` before starting `api` with `ConnectionStrings__Runtime` (`tunisia_app`) only — the long-lived `api` container never receives `POSTGRES_PASSWORD` or `ConnectionStrings__Migrations`. The `migrate` service must run with the `Development` environment for dev seeding, and when `APPLY_MIGRATIONS` is not `true` it intentionally does nothing (so a fresh database volume requires `APPLY_MIGRATIONS=true`, or `api` will fail to authenticate as `tunisia_app`).
+
+### Database Identities, Migrations & Connection Strings (Phase 10 Part C, [ADR 0015](docs/adr/0015-database-identities-and-least-privilege.md))
+
+| Setting | Role | Who Uses It | Notes |
+|---|---|---|---|
+| `ConnectionStrings:Migrations` | Migration/schema owner (`postgres`) | `--migrate` CLI / Compose `migrate` one-shot service / `dotnet ef` design-time factories | Runs EF Core migrations across all 5 DB schemas (`invoicing`, `taxation`, `audit`, `identity`, `submission`), reconciles grants (`DatabaseRuntimeRoleProvisioner`), and runs optional `Development` seeders. Never given to the HTTP web runtime. |
+| `ConnectionStrings:Runtime` | Non-owner runtime (`tunisia_app`) | HTTP `TunisiaEInvoicing.Api`, workers (`SubmissionWorker`, `IdempotencyKeyCleanupWorker`), `/health/ready` | `NOSUPERUSER NOCREATEDB NOCREATEROLE NOINHERIT NOBYPASSRLS`. Fails closed on startup in all environments when empty (never falls back to `Migrations` or `DefaultConnection`). |
+
+To run migrations and role provisioning manually against a PostgreSQL instance from the host (requires `ConnectionStrings__Migrations` and `RUNTIME_DB_PASSWORD`):
+
+```powershell
+$env:ConnectionStrings__Migrations = "Host=localhost;Port=55432;Database=tunisia_einvoicing;Username=postgres;Password=<owner-password>"
+$env:RUNTIME_DB_USER = "tunisia_app"
+$env:RUNTIME_DB_PASSWORD = "<runtime-password>"
+dotnet run --project src/Apps/TunisiaEInvoicing.Api -- --migrate
+```
+
+Add `--respect-apply-flag` when migrating conditionally on `APPLY_MIGRATIONS=true`. See [docs/security/threat-model.md](docs/security/threat-model.md) for the STRIDE control mapping and residual risk register.
 
 The API service will start on `http://localhost:8080` (bound strictly to loopback `127.0.0.1:8080:8080` in Docker Compose, alongside `mock-ttn` on `127.0.0.1:5100:5100`). The PostgreSQL `db` service publishes **no host port** by default (`api` connects over the internal Compose network at `Host=db;Port=5432`, and `scripts/smoke-test.ps1` / CI use `docker compose exec -T db psql`), avoiding port conflicts with local PostgreSQL installations on `5432`.
 - Liveness check: `http://localhost:8080/health/live`
