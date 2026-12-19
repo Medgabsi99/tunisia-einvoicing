@@ -22,7 +22,7 @@ RUN npm run api:types:check \
 # ==========================================
 # Stage 2: Unprivileged Nginx Runtime
 # ==========================================
-FROM nginx/nginx-unprivileged:1.30-alpine@sha256:4d4a6da0f8f556d28219a23cf9560936a6c340575989adb5446e56847bf74829 AS runtime
+FROM nginx/nginx-unprivileged:1.31-alpine@sha256:49e1d0154e09907c0042c8ac6c48b760c3f1a36d0859bbe29be7738134d794b8 AS runtime
 
 # The latest published nginx/nginx-unprivileged:1.30-alpine (and 1.31-alpine) base image still bundles
 # Alpine 3.24.4 busybox/busybox-binsh/ssl_client 1.37.0-r31, which carries fixable HIGH CVEs
