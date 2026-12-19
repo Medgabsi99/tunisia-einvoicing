@@ -60,7 +60,7 @@ RUN dotnet publish src/Apps/TunisiaEInvoicing.MockTtnGateway/TunisiaEInvoicing.M
 # ==========================================
 # Stage 2a: Mock TTN Gateway Runtime (Dev-only target: --target mock-ttn)
 # ==========================================
-FROM mcr.microsoft.com/dotnet/aspnet:10.0@sha256:48d998547a4ababd526e52f9d11420393ca8671648025978813ec7f46feae8b4 AS mock-ttn
+FROM mcr.microsoft.com/dotnet/aspnet:11.0@sha256:5cc5fe85eb117efd296c76547c44d24ff2aea1e90000a881f0a1c15748efda60 AS mock-ttn
 WORKDIR /app
 
 COPY --from=publish-mock /app/mock-publish .
@@ -78,7 +78,7 @@ ENTRYPOINT ["dotnet", "TunisiaEInvoicing.MockTtnGateway.dll"]
 # ==========================================
 # Stage 2b: Production API Runtime (Default final stage, non-root, NO MockTtnGateway)
 # ==========================================
-FROM mcr.microsoft.com/dotnet/aspnet:10.0@sha256:48d998547a4ababd526e52f9d11420393ca8671648025978813ec7f46feae8b4 AS runtime
+FROM mcr.microsoft.com/dotnet/aspnet:11.0@sha256:5cc5fe85eb117efd296c76547c44d24ff2aea1e90000a881f0a1c15748efda60 AS runtime
 WORKDIR /app
 
 # Published files can stay root-owned: the app only needs to read them.
