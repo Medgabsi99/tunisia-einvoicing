@@ -1,7 +1,7 @@
 # ==========================================
 # Stage 1: Build & Publish
 # ==========================================
-FROM mcr.microsoft.com/dotnet/sdk:10.0@sha256:75e4e163eab3277548a21815b44d3ac4aef3ecfd86150ab7543ba9074555dc2e AS build
+FROM mcr.microsoft.com/dotnet/sdk:11.0@sha256:2a660309f71c98a08ed4f643fa97af262918c1ceb692121c05b08ad9b5e36e01 AS build
 WORKDIR /src
 
 # Copy solution and build configuration files first for efficient caching
