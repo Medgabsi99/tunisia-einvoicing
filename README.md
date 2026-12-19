@@ -101,7 +101,7 @@ Seeded `Development` accounts (when `SEED_DEV_USERS=true`, password = your `DEV_
 | **Playwright E2E** | `cd src/Web/tunisia-einvoicing-e2e && npm run e2e` *(requires `E2E_SEED_PASSWORD`)* | **`3` passed** (`20.2s` against `read_only: true` + `@sha256` Compose stack, `2026-12-19`). |
 | **k6 load test** | `.\loadtest\run-loadtest.ps1` *(Windows PowerShell 5.1+ / `pwsh`)* | See results below ([loadtest/README.md](loadtest/README.md)). |
 
-*(Note: `npm` packages also pass `npm audit --audit-level=high`; CI workflows live under `.github/workflows/{ci,e2e,loadtest}.yml` with Dependabot in `.github/dependabot.yml`. `ci.yml` includes `container-scan-and-sbom` via commit-pinned `aquasecurity/trivy-action@v0.36.0` generating 30-day CycloneDX SBOMs for `api` and `web` — not executed locally, awaiting first CI run.)*
+*(Note: `npm` packages also pass `npm audit --audit-level=high`; CI workflows live under `.github/workflows/{ci,e2e,loadtest}.yml` with Dependabot in `.github/dependabot.yml`. `ci.yml` includes `container-scan-and-sbom` via commit-pinned `aquasecurity/trivy-action@v0.36.0` (default Trivy `0.70.0`) generating 30-day CycloneDX SBOMs for `api` and `web` — local `aquasec/trivy:0.70.0` scan passed `0` fixable `HIGH`/`CRITICAL` across `api`, `mock-ttn`, and `web` on `2026-12-19` after migrating `web` to `nginx/nginx-unprivileged:1.30-alpine` + `apk upgrade --no-cache`; updated CI run pending on PR push.)*
 
 ---
 
@@ -120,7 +120,7 @@ Full metrics and commands: [loadtest/README.md](loadtest/README.md).
 
 - **Architecture & diagrams:** [docs/architecture.md](docs/architecture.md) (modules, rules `R1`–`R8`, Mermaid lifecycle & Compose topology)
 - **ADR index (`0001`–`0016`):** [docs/adr/README.md](docs/adr/README.md)
-- **Regulatory baseline (`A01`–`A101`, `OPEN 1`–`48`):** [docs/specifications/regulatory-baseline-and-assumptions.md](docs/specifications/regulatory-baseline-and-assumptions.md)
+- **Regulatory baseline (`A01`–`A101`, `OPEN 1`–`49`):** [docs/specifications/regulatory-baseline-and-assumptions.md](docs/specifications/regulatory-baseline-and-assumptions.md)
 - **Security threat model (STRIDE):** [docs/security/threat-model.md](docs/security/threat-model.md)
 - **API request examples:** [docs/api-examples.md](docs/api-examples.md) (PowerShell & `curl.exe`)
 - **Operations & config reference:** [docs/operations.md](docs/operations.md) (env vars, migrations, key custody, PDF QuestPDF license, OTel, rate limits)
@@ -137,5 +137,5 @@ Full metrics and commands: [loadtest/README.md](loadtest/README.md).
 3. **Database superuser & audit anchoring:** Non-owner `tunisia_app` blocks runtime tampering, but external WORM/KMS anchoring against a compromised DB superuser is absent (`OPEN 30`), and read/download access auditing is omitted (`OPEN 29`).
 4. **PDF & UI language scope:** Latin/French only; Arabic RTL shaping and BiDi layout are out of scope (`OPEN 28`).
 5. **Auth & CSP trade-offs:** In-memory JWT requires re-login on browser reload (no refresh cookie, `OPEN 33`); `nginx` retains `style-src 'self' 'unsafe-inline'` until `ngCspNonce` wiring (`OPEN 34`).
-6. **Single-node scaling & container/supply-chain limits:** In-memory rate limiters (`OPEN 38`), default single worker `~1/s` drain rate (`OPEN 41`), UI dead-letter resubmit screen (`OPEN 39`), `64 KiB` cap on non-login action routes (`OPEN 45`), writable PostgreSQL `db` rootfs (`OPEN 46`), Trivy blocking only fixable `HIGH`/`CRITICAL` and unmonitored `$k6Image` digest (`OPEN 47`), and unhardened opt-in `observability` containers + pending first CI Trivy run (`OPEN 48`). (`OPEN 42`–`44` resolved in [ADR 0016](docs/adr/0016-container-hardening-and-supply-chain.md): `4 KiB` `/auth/login` cap, `read_only: true` on `migrate`/`mock-ttn`/`api`/`web`, and 8 `@sha256`-pinned base images.)
+6. **Single-node scaling & container/supply-chain limits:** In-memory rate limiters (`OPEN 38`), default single worker `~1/s` drain rate (`OPEN 41`), UI dead-letter resubmit screen (`OPEN 39`), `64 KiB` cap on non-login action routes (`OPEN 45`), writable PostgreSQL `db` rootfs (`OPEN 46`), Trivy blocking only fixable `HIGH`/`CRITICAL` and unmonitored `$k6Image` digest (`OPEN 47`), unhardened opt-in `observability` containers + pending updated CI Trivy run (`OPEN 48`), and pulled infra/tooling images (`postgres`, `k6`, `otel-lgtm`, `otel-collector`) outside CI Trivy scan (`OPEN 49`). (`OPEN 42`–`44` resolved in [ADR 0016](docs/adr/0016-container-hardening-and-supply-chain.md): `4 KiB` `/auth/login` cap, `read_only: true` on `migrate`/`mock-ttn`/`api`/`web`, and 8 `@sha256`-pinned base images.)
 7. **Separate PDF library license:** Repo is [MIT](LICENSE); pinned `QuestPDF 2025.1.0` uses its bundled `PackageLicense.md` (Community MIT below USD 1M annual revenue / OSS / non-profit; commercial above USD 1M — see [docs/operations.md](docs/operations.md#4-pdf--mock-qr-limits--separate-license-notice-adr-0009)).
