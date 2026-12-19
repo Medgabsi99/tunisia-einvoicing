@@ -150,7 +150,7 @@ Each persisted module owns one PostgreSQL schema and its own `DbContext` + `__EF
 
 ## 8. Deployment Topology (`docker/docker-compose.yml`)
 
-Every published port binds strictly to `127.0.0.1`. `db` publishes no host port by default (opt-in debug override: `docker/docker-compose.db-port.yml` on `127.0.0.1:55432`).
+Every published port binds strictly to `127.0.0.1`. `db` publishes no host port by default (opt-in debug override: `docker/docker-compose.db-port.yml` on `127.0.0.1:55432`). `migrate`, `mock-ttn`, `api`, and `web` enforce `read_only: true`, `cap_drop: [ALL]`, `no-new-privileges:true`, and minimal `/tmp` `tmpfs` mounts, and all 8 base images pin `@sha256` digests ([ADR 0016](adr/0016-container-hardening-and-supply-chain.md)).
 
 ```mermaid
 flowchart LR

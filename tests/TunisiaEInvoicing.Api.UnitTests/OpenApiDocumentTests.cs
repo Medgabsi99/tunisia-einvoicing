@@ -137,6 +137,11 @@ public sealed class OpenApiDocumentTests
         }
 
         // 4. Verify operation summaries, headers (ETag, If-Match, Idempotency-Key), and ProblemDetails status codes
+        var postLoginOp = pathsElement.GetProperty("/api/v1/auth/login").GetProperty("post");
+        Assert.True(postLoginOp.GetProperty("responses").TryGetProperty("413", out var login413));
+        Assert.True(login413.GetProperty("content").TryGetProperty("application/problem+json", out _));
+        Assert.Contains("request.payload_too_large", login413.GetProperty("description").GetString()!, StringComparison.Ordinal);
+
         var postInvoicesOp = pathsElement.GetProperty("/api/v1/invoices").GetProperty("post");
         Assert.False(string.IsNullOrWhiteSpace(postInvoicesOp.GetProperty("summary").GetString()));
         Assert.Contains(postInvoicesOp.GetProperty("parameters").EnumerateArray(), p => p.GetProperty("name").GetString() == "Idempotency-Key");

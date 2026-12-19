@@ -181,7 +181,7 @@ public static partial class StrictJsonBodyParser
             });
     }
 
-    private static async Task<(byte[] Bytes, bool TooLarge)> ReadBoundedBodyAsync(
+    public static async Task<(byte[] Bytes, bool TooLarge)> ReadBoundedBodyAsync(
         HttpRequest request,
         int maxBytes,
         CancellationToken cancellationToken)
@@ -192,12 +192,13 @@ public static partial class StrictJsonBodyParser
         }
 
         using var ms = new MemoryStream();
-        var buffer = new byte[4096];
+        var buffer = new byte[Math.Min(4096, maxBytes + 1)];
         var totalRead = 0;
 
         while (true)
         {
-            var read = await request.Body.ReadAsync(buffer.AsMemory(0, buffer.Length), cancellationToken);
+            var maxToRead = Math.Min(buffer.Length, (maxBytes - totalRead) + 1);
+            var read = await request.Body.ReadAsync(buffer.AsMemory(0, maxToRead), cancellationToken);
             if (read == 0)
             {
                 break;

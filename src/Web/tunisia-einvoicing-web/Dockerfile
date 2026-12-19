@@ -1,7 +1,7 @@
 # ==========================================
 # Stage 1: Build Angular Production Bundle
 # ==========================================
-FROM node:26-bookworm-slim AS build
+FROM node:26-bookworm-slim@sha256:91800df00693b328158b9ed5ed77eb28d63afdba500fed37789eed57dc17e214 AS build
 WORKDIR /app
 
 COPY package.json package-lock.json ./
@@ -22,7 +22,7 @@ RUN npm run api:types:check \
 # ==========================================
 # Stage 2: Unprivileged Nginx Runtime
 # ==========================================
-FROM nginxinc/nginx-unprivileged:1.27-alpine AS runtime
+FROM nginxinc/nginx-unprivileged:1.27-alpine@sha256:65e3e85dbaed8ba248841d9d58a899b6197106c23cb0ff1a132b7bfe0547e4c0 AS runtime
 
 COPY --from=build /app/dist/tunisia-einvoicing-web/browser /usr/share/nginx/html
 COPY nginx/security-headers.inc /etc/nginx/conf.d/security-headers.inc

@@ -4,7 +4,7 @@ This directory records the architectural decisions behind the Tunisia E-Invoicin
 
 ## How to read these
 
-- **Single source of truth for assumptions and unknowns:** See the [Regulatory Baseline & Assumptions](../specifications/regulatory-baseline-and-assumptions.md) (`A01`–`A98`, `OPEN 1`–`44`).
+- **Single source of truth for assumptions and unknowns:** See the [Regulatory Baseline & Assumptions](../specifications/regulatory-baseline-and-assumptions.md) (`A01`–`A101`, `OPEN 1`–`48`).
 - **System overview & diagrams:** See [docs/architecture.md](../architecture.md).
 - **Evolution & amendments:** Earlier ADRs preserve their original phase context and are amended in place (or superseded in part by later ADRs—for example, ADR 0015 resolves ADR 0004/0010's owner-role deferral, ADR 0014 resolves `OPEN 25`, and ADR 0013 adds rate limiting referenced in ADR 0010).
 - **Prototype honesty:** Placeholder TEIF XML (`urn:example:einvoicing:placeholder:v0`), interim XMLDSig signing, `mock-v0` QR codes, and `MockTtnGateway` are explicitly marked as **MOCK** and are not TTN-accredited.
@@ -28,3 +28,4 @@ This directory records the architectural decisions behind the Tunisia E-Invoicin
 | [0013](0013-observability-and-rate-limiting.md) | OpenTelemetry Observability & General API Rate Limiting | Accepted | 2026-12-16 | Opt-in OTLP traces/metrics with span/event redaction, no public `/metrics`, `Login`/`Global`/`Expensive` rate limiters, and loopback `observability` profile. |
 | [0014](0014-dead-letter-resubmit-and-load-testing.md) | Dead-Lettered Submission Resubmission (`OPEN Q25`) & Dockerized `k6` Load Testing | Accepted | 2026-12-17 | Admin-only idempotency-preserving dead-letter resubmit (`FOR UPDATE`, max 5) plus out-of-solution `k6` load test with drain/audit/gapless checks. |
 | [0015](0015-database-identities-and-least-privilege.md) | Database Identities Separation & Least-Privilege Runtime Role | Accepted | 2026-12-18 | Separate `--migrate` owner role (`Migrations`) from non-owner `tunisia_app` runtime role (`Runtime`), `SECURITY DEFINER` audit trigger, and fail-closed startup. |
+| [0016](0016-container-hardening-and-supply-chain.md) | Container Hardening & Supply Chain Controls | Accepted | 2026-12-19 | `4 KiB` `/auth/login` cap, `read_only` rootfs + minimal `/tmp` `tmpfs` (`migrate`/`mock-ttn`/`api`/`web`), `@sha256` base-image pinning (8 images), Trivy CI scan + 30d CycloneDX SBOM, and Dependabot. |

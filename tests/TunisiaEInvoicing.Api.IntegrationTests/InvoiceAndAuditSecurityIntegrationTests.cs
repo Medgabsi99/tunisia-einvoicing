@@ -725,4 +725,50 @@ public sealed class InvoiceAndAuditSecurityIntegrationTests
             e.Properties.TryGetValue("SourceContext", out var sc)
             && sc.ToString().Contains("TunisiaEInvoicing.Api.Endpoints.InvoiceEndpoints", StringComparison.Ordinal));
     }
+
+    [Fact]
+    public async Task LoginSizeLimit_DoesNotRestrictInvoiceCreateAbove4KiB()
+    {
+        var users = await SeedUsersAsync();
+        using var factory = CreateApiFactory();
+        var client = factory.CreateClient();
+
+        var oversizedLogin = "{\"email\":\"" + users.AdminAEmail + "\",\"password\":\"" +
+            new string('a', AuthEndpoints.MaxLoginRequestBodyBytes + 128) + "\"}";
+        using var loginContent = new StringContent(oversizedLogin, Encoding.UTF8, "application/json");
+        var loginResp = await client.PostAsync("/api/v1/auth/login", loginContent);
+        Assert.Equal(HttpStatusCode.RequestEntityTooLarge, loginResp.StatusCode);
+
+        var jwt = await LoginAsync(client, users.AdminAEmail, users.Password);
+        client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", jwt);
+
+        // Build a valid invoice payload clearly larger than 4 KiB (~10 KiB) but well below the 64 KiB cap.
+        var lines = Enumerable.Range(1, 50)
+            .Select(i => new
+            {
+                description = $"Ligne prestation detaillee numero {i:00} - " + new string('A', 120),
+                quantity = 1m,
+                unitPriceExclTax = 10.000m,
+                vatRate = 0.19m
+            })
+            .ToArray();
+
+        var payloadJson = JsonSerializer.Serialize(new
+        {
+            issueDate = "2026-05-10",
+            customer = new
+            {
+                name = "Large Payload Client SARL",
+                address = "10 Rue du Lac, Tunis",
+                matriculeFiscal = "7654321/B/B/M/000"
+            },
+            lines
+        });
+        Assert.True(Encoding.UTF8.GetByteCount(payloadJson) > AuthEndpoints.MaxLoginRequestBodyBytes);
+        Assert.True(Encoding.UTF8.GetByteCount(payloadJson) < StrictJsonBodyParser.MaxInvoiceRequestBodyBytes);
+
+        using var invoiceContent = new StringContent(payloadJson, Encoding.UTF8, "application/json");
+        var createResp = await client.PostAsync("/api/v1/invoices", invoiceContent);
+        Assert.Equal(HttpStatusCode.Created, createResp.StatusCode);
+    }
 }

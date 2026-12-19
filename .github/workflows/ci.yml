@@ -348,6 +348,19 @@ jobs:
           web_proxy_code=$(curl -s -o /dev/null -w "%{http_code}" "http://127.0.0.1:4200/api/v1/auth/me")
           echo "Web UI HTTP=${web_code} (ready=${web_ready}, ok=${web_ok}), asset=${asset_path}:${asset_code} (ok=${asset_ok}), proxied /api/v1/auth/me=${web_proxy_code}"
 
+          # Phase 12 Part A (OPEN 43): Verify read-only root filesystems reject writes inside api and web containers
+          api_ro_out=$(docker compose -f docker/docker-compose.yml exec -T api sh -c 'touch /probe' 2>&1) && api_ro_rc=0 || api_ro_rc=$?
+          api_ro_ok="0"
+          if [ "${api_ro_rc}" -ne 0 ] && echo "${api_ro_out}" | grep -qi "read-only file system"; then
+            api_ro_ok="1"
+          fi
+          web_ro_out=$(docker compose -f docker/docker-compose.yml exec -T web sh -c 'touch /probe' 2>&1) && web_ro_rc=0 || web_ro_rc=$?
+          web_ro_ok="0"
+          if [ "${web_ro_rc}" -ne 0 ] && echo "${web_ro_out}" | grep -qi "read-only file system"; then
+            web_ro_ok="1"
+          fi
+          echo "Read-only rootfs probes: api rc=${api_ro_rc} ok=${api_ro_ok}; web rc=${web_ro_rc} ok=${web_ro_ok}"
+
           # Phase 10 Part A (runs LAST): bounded check that expensive endpoint rate limiting triggers 429 + Retry-After + rate_limit.exceeded
           rl_saw_200="0"
           rl_got_429="0"
@@ -414,6 +427,8 @@ jobs:
           [ "${web_ready}" = "1" ] && [ "${web_code}" = "200" ] && [ "${web_ok}" = "1" ] || { echo "::error::Web container GET / failed: ready=${web_ready}, code=${web_code}, ok=${web_ok}"; exit 1; }
           [ -n "${asset_path}" ] && [ "${asset_code}" = "200" ] && [ "${asset_ok}" = "1" ] || { echo "::error::Web container hashed asset check failed: asset=${asset_path}, code=${asset_code}, ok=${asset_ok}"; exit 1; }
           [ "${web_proxy_code}" = "401" ] || { echo "::error::Web container proxied /api/v1/auth/me expected 401 but got ${web_proxy_code}"; exit 1; }
+          [ "${api_ro_ok}" = "1" ] || { echo "::error::API container rootfs write probe did not fail with Read-only file system (rc=${api_ro_rc})"; exit 1; }
+          [ "${web_ro_ok}" = "1" ] || { echo "::error::Web container rootfs write probe did not fail with Read-only file system (rc=${web_ro_rc})"; exit 1; }
           [ "${rl_saw_200}" = "1" ] && [ "${rl_got_429}" = "1" ] && [ "${rl_ok}" = "1" ] || { echo "::error::Expensive rate-limit check failed: saw_200=${rl_saw_200}, got_429=${rl_got_429}, ok=${rl_ok}"; exit 1; }
           [ "${health_after_rl}" = "200" ] || { echo "::error::Health endpoint expected 200 after 429 check but got ${health_after_rl}"; exit 1; }
 
@@ -456,3 +471,86 @@ jobs:
 
       - name: Dependency Vulnerability Audit
         run: npm audit --audit-level=high
+
+  container-scan-and-sbom:
+    name: Container Image Scan (Trivy) & CycloneDX SBOM
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+
+    steps:
+      - name: Checkout Code
+        uses: actions/checkout@v5
+
+      - name: Build API Container Image
+        run: docker build -f docker/Dockerfile --target runtime -t tunisia-einvoicing-api:scan .
+
+      - name: Build Mock TTN Container Image
+        run: docker build -f docker/Dockerfile --target mock-ttn -t tunisia-einvoicing-mock-ttn:scan .
+
+      - name: Build Web Container Image
+        run: docker build -f src/Web/tunisia-einvoicing-web/Dockerfile -t tunisia-einvoicing-web:scan src/Web/tunisia-einvoicing-web
+
+      # Generate CycloneDX SBOMs before the failing scan gates so artifacts are always uploaded for triage.
+      - name: Generate CycloneDX SBOM (API)
+        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0 (2026-04-22)
+        with:
+          image-ref: tunisia-einvoicing-api:scan
+          format: cyclonedx
+          output: sbom-api.cdx.json
+          scanners: vuln
+          vuln-type: os,library
+          exit-code: '0'
+
+      - name: Generate CycloneDX SBOM (Web)
+        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0 (2026-04-22)
+        with:
+          image-ref: tunisia-einvoicing-web:scan
+          format: cyclonedx
+          output: sbom-web.cdx.json
+          scanners: vuln
+          vuln-type: os,library
+          exit-code: '0'
+
+      - name: Upload CycloneDX SBOM Artifacts
+        if: always()
+        uses: actions/upload-artifact@v6
+        with:
+          name: container-sboms-cyclonedx
+          path: |
+            sbom-api.cdx.json
+            sbom-web.cdx.json
+          if-no-files-found: error
+          retention-days: 30
+
+      - name: Scan API Image (HIGH/CRITICAL with fix available)
+        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0 (2026-04-22)
+        with:
+          image-ref: tunisia-einvoicing-api:scan
+          format: table
+          scanners: vuln
+          vuln-type: os,library
+          severity: CRITICAL,HIGH
+          ignore-unfixed: true
+          exit-code: '1'
+
+      - name: Scan Mock TTN Image (HIGH/CRITICAL with fix available)
+        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0 (2026-04-22)
+        with:
+          image-ref: tunisia-einvoicing-mock-ttn:scan
+          format: table
+          scanners: vuln
+          vuln-type: os,library
+          severity: CRITICAL,HIGH
+          ignore-unfixed: true
+          exit-code: '1'
+
+      - name: Scan Web Image (HIGH/CRITICAL with fix available)
+        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0 (2026-04-22)
+        with:
+          image-ref: tunisia-einvoicing-web:scan
+          format: table
+          scanners: vuln
+          vuln-type: os,library
+          severity: CRITICAL,HIGH
+          ignore-unfixed: true
+          exit-code: '1'
