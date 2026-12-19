@@ -140,84 +140,86 @@ type PendingConfirmAction = 'issue' | 'sign' | 'submit';
           </article>
         </div>
 
-        <article class="card">
-          <h2 class="card-title">{{ i18n.messages().actionsSectionTitle }}</h2>
-          @if (!canWrite()) {
-            <p class="field-hint" data-testid="auditor-readonly-note">
-              {{ i18n.messages().readOnlyAuditorNote }}
-            </p>
-          } @else {
-            <div class="action-bar">
-              @if (inv.status === 'Draft') {
-                <a
-                  [routerLink]="['/invoices', inv.id, 'edit']"
-                  class="btn"
-                  data-testid="edit-draft-btn"
-                >
-                  {{ i18n.messages().actionEditDraft }}
-                </a>
-                <button
-                  type="button"
-                  class="btn btn--primary"
-                  [disabled]="busyAction() !== null"
-                  data-testid="issue-btn"
-                  (click)="requestConfirm('issue')"
-                >
-                  {{ i18n.messages().actionIssue }}
-                </button>
-              }
-              @if (inv.status === 'Issued') {
-                <button
-                  type="button"
-                  class="btn btn--primary"
-                  [disabled]="busyAction() !== null"
-                  data-testid="sign-btn"
-                  (click)="requestConfirm('sign')"
-                >
-                  {{ i18n.messages().actionSign }}
-                </button>
-              }
-              @if (inv.status === 'Signed') {
-                <button
-                  type="button"
-                  class="btn btn--primary"
-                  [disabled]="busyAction() !== null"
-                  data-testid="submit-btn"
-                  (click)="requestConfirm('submit')"
-                >
-                  {{ i18n.messages().actionSubmit }}
-                </button>
-              }
-            </div>
-          }
-
-          @if (confirmingAction(); as pending) {
-            <div class="alert alert--warning confirm-box" role="alertdialog" aria-labelledby="confirm-title" data-testid="confirm-dialog">
-              <h3 id="confirm-title" class="confirm-box__title">{{ i18n.messages().confirmTitle }}</h3>
-              <p class="confirm-box__body">{{ confirmBody(pending) }}</p>
-              <div class="confirm-box__actions">
-                <button
-                  type="button"
-                  class="btn btn--danger"
-                  [disabled]="busyAction() !== null"
-                  data-testid="confirm-proceed-btn"
-                  (click)="executeConfirmedAction()"
-                >
-                  {{ busyAction() ? i18n.messages().actionBusy : i18n.messages().confirmProceed }}
-                </button>
-                <button
-                  type="button"
-                  class="btn"
-                  [disabled]="busyAction() !== null"
-                  data-testid="confirm-cancel-btn"
-                  (click)="cancelConfirm()"
-                >
-                  {{ i18n.messages().confirmCancel }}
-                </button>
+        @if (hasVisibleActions(inv)) {
+          <article class="card" data-testid="actions-card">
+            <h2 class="card-title">{{ i18n.messages().actionsSectionTitle }}</h2>
+            @if (!canWrite()) {
+              <p class="field-hint" data-testid="auditor-readonly-note">
+                {{ i18n.messages().readOnlyAuditorNote }}
+              </p>
+            } @else {
+              <div class="action-bar">
+                @if (inv.status === 'Draft') {
+                  <a
+                    [routerLink]="['/invoices', inv.id, 'edit']"
+                    class="btn"
+                    data-testid="edit-draft-btn"
+                  >
+                    {{ i18n.messages().actionEditDraft }}
+                  </a>
+                  <button
+                    type="button"
+                    class="btn btn--primary"
+                    [disabled]="busyAction() !== null"
+                    data-testid="issue-btn"
+                    (click)="requestConfirm('issue')"
+                  >
+                    {{ i18n.messages().actionIssue }}
+                  </button>
+                }
+                @if (inv.status === 'Issued') {
+                  <button
+                    type="button"
+                    class="btn btn--primary"
+                    [disabled]="busyAction() !== null"
+                    data-testid="sign-btn"
+                    (click)="requestConfirm('sign')"
+                  >
+                    {{ i18n.messages().actionSign }}
+                  </button>
+                }
+                @if (inv.status === 'Signed') {
+                  <button
+                    type="button"
+                    class="btn btn--primary"
+                    [disabled]="busyAction() !== null"
+                    data-testid="submit-btn"
+                    (click)="requestConfirm('submit')"
+                  >
+                    {{ i18n.messages().actionSubmit }}
+                  </button>
+                }
               </div>
-            </div>
-          }
-        </article>
+            }
+
+            @if (confirmingAction(); as pending) {
+              <div class="alert alert--warning confirm-box" role="alertdialog" aria-labelledby="confirm-title" data-testid="confirm-dialog">
+                <h3 id="confirm-title" class="confirm-box__title">{{ i18n.messages().confirmTitle }}</h3>
+                <p class="confirm-box__body">{{ confirmBody(pending) }}</p>
+                <div class="confirm-box__actions">
+                  <button
+                    type="button"
+                    class="btn btn--danger"
+                    [disabled]="busyAction() !== null"
+                    data-testid="confirm-proceed-btn"
+                    (click)="executeConfirmedAction()"
+                  >
+                    {{ busyAction() ? i18n.messages().actionBusy : i18n.messages().confirmProceed }}
+                  </button>
+                  <button
+                    type="button"
+                    class="btn"
+                    [disabled]="busyAction() !== null"
+                    data-testid="confirm-cancel-btn"
+                    (click)="cancelConfirm()"
+                  >
+                    {{ i18n.messages().confirmCancel }}
+                  </button>
+                </div>
+              </div>
+            }
+          </article>
+        }
 
         @if (submissionStatus() || polling() || inv.status === 'Submitted' || inv.status === 'Registered' || inv.status === 'Rejected') {
           <article class="card" data-testid="submission-card">
@@ -245,7 +247,7 @@ type PendingConfirmAction = 'issue' | 'sign' | 'submit';
             @if (submissionStatus(); as sub) {
               <dl class="kv">
                 <dt>{{ i18n.messages().submissionStateLabel }}</dt>
-                <dd data-testid="submission-state">{{ i18n.submissionStateLabel(sub.state) }} ({{ sub.state }})</dd>
+                <dd data-testid="submission-state">{{ i18n.submissionStateLabel(sub.state) }}</dd>
                 <dt>{{ i18n.messages().submissionAttemptsLabel }}</dt>
                 <dd class="num">{{ sub.attemptCount }}</dd>
                 @if (sub.nextAttemptAt) {
@@ -462,6 +464,13 @@ export class InvoiceDetailComponent implements OnInit {
   protected readonly canWrite = computed(() =>
     this.auth.hasAnyRole(['Admin', 'Accountant']),
   );
+
+  protected hasVisibleActions(inv: InvoiceDetailResponse): boolean {
+    if (!this.canWrite() || this.confirmingAction() !== null) {
+      return true;
+    }
+    return inv.status === 'Draft' || inv.status === 'Issued' || inv.status === 'Signed';
+  }
 
   constructor() {
     this.destroyRef.onDestroy(() => this.cancelPolling());

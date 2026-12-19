@@ -25,6 +25,24 @@ ASP.NET Core (.NET 10) modular monolith **prototype** modeling Tunisian electron
 
 ---
 
+## Screenshots
+
+*Dev seed data against the MOCK TTN gateway.*
+
+| Login (MOCK banner, empty fields) | Invoices register (multiple statuses) |
+| --- | --- |
+| ![Login screen with permanent MOCK TTN banner and empty credential fields](docs/images/01-login.png) | ![Invoices register showing Draft, Issued, Signed, and Registered invoices with TND totals](docs/images/02-invoice-list.png) |
+
+| Registered invoice detail & downloads | Audit trail & SHA-256 hash-chain verification |
+| --- | --- |
+| ![Registered invoice detail showing MOCK registration reference, submission status, lines, VAT breakdown, and download actions](docs/images/03-invoice-detail.png) | ![Auditor view of immutable audit log with verified SHA-256 hash-chain result card](docs/images/04-audit-verify.png) |
+
+| Create draft invoice form |
+| --- |
+| ![New draft invoice form with fictional sample customer and line items](docs/images/05-create-invoice.png) |
+
+---
+
 ## Quickstart (Docker Compose)
 
 ### 1. Create `docker/.env` with required values
@@ -109,8 +127,6 @@ Full metrics and commands: [loadtest/README.md](loadtest/README.md).
 - **7–10 min interviewer demo script:** [docs/demo/demo-script.md](docs/demo/demo-script.md)
 - **10-line summary (CV/recruiter):** [docs/PROJECT-SUMMARY.md](docs/PROJECT-SUMMARY.md)
 - **Contributing:** [CONTRIBUTING.md](CONTRIBUTING.md)
-
-*(Web UI screenshots are not yet captured; capture login, invoice register, registered detail, and audit chain views under `docs/screenshots/` before linking.)*
 
 ---
 

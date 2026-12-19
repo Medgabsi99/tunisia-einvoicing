@@ -133,22 +133,22 @@ const PAGE_SIZE_OPTIONS: readonly number[] = [10, 20, 50, 100];
             <caption class="sr-only">{{ i18n.messages().tableCaption }}</caption>
             <thead>
               <tr>
-                <th scope="col">{{ i18n.messages().colNumber }}</th>
+                <th scope="col" class="col-num">{{ i18n.messages().colNumber }}</th>
                 <th scope="col">{{ i18n.messages().colKind }}</th>
                 <th scope="col">{{ i18n.messages().colStatus }}</th>
-                <th scope="col">{{ i18n.messages().colIssueDate }}</th>
+                <th scope="col" class="num">{{ i18n.messages().colIssueDate }}</th>
                 <th scope="col">{{ i18n.messages().colCustomer }}</th>
                 <th scope="col" class="num">{{ i18n.messages().colExclTax }}</th>
                 <th scope="col" class="num">{{ i18n.messages().colVat }}</th>
                 <th scope="col" class="num">{{ i18n.messages().colTotalTtc }}</th>
-                <th scope="col">{{ i18n.messages().colTtnRef }}</th>
-                <th scope="col">{{ i18n.messages().colActions }}</th>
+                <th scope="col" class="col-ref">{{ i18n.messages().colTtnRef }}</th>
+                <th scope="col" class="col-actions">{{ i18n.messages().colActions }}</th>
               </tr>
             </thead>
             <tbody>
               @for (inv of invoices(); track inv.id) {
                 <tr>
-                  <td>
+                  <td class="col-num">
                     <a [routerLink]="['/invoices', inv.id]" class="doc-link">
                       @if (inv.number) {
                         <span class="mono">{{ inv.number }}</span>
@@ -174,14 +174,14 @@ const PAGE_SIZE_OPTIONS: readonly number[] = [10, 20, 50, 100];
                   <td class="num">{{ formatMoney(inv.totals?.totalExclTax) }}</td>
                   <td class="num">{{ formatMoney(inv.totals?.totalVat) }}</td>
                   <td class="num strong">{{ formatMoney(inv.totals?.totalPayable) }}</td>
-                  <td>
+                  <td class="col-ref">
                     @if (inv.registrationReference) {
-                      <span class="mono">{{ inv.registrationReference }}</span>
+                      <span class="mono ttn-ref">{{ inv.registrationReference }}</span>
                     } @else {
                       <span class="muted">—</span>
                     }
                   </td>
-                  <td>
+                  <td class="col-actions">
                     <a [routerLink]="['/invoices', inv.id]" class="btn btn--sm">
                       {{ i18n.messages().viewDetailAction }}
                     </a>
@@ -333,11 +333,11 @@ const PAGE_SIZE_OPTIONS: readonly number[] = [10, 20, 50, 100];
     .invoice-table {
       width: 100%;
       border-collapse: collapse;
-      font-size: 0.88rem;
+      font-size: 0.85rem;
 
       th,
       td {
-        padding: 0.75rem 0.9rem;
+        padding: 0.65rem 0.55rem;
         text-align: left;
         border-bottom: 1px solid var(--border);
         vertical-align: top;
@@ -346,11 +346,15 @@ const PAGE_SIZE_OPTIONS: readonly number[] = [10, 20, 50, 100];
       thead th {
         background: var(--surface-subtle);
         color: var(--muted);
-        font-size: 0.78rem;
+        font-size: 0.74rem;
         font-weight: 700;
         text-transform: uppercase;
-        letter-spacing: 0.03em;
-        white-space: nowrap;
+        letter-spacing: 0.025em;
+        line-height: 1.25;
+      }
+
+      thead th.num {
+        white-space: normal;
       }
 
       tbody tr:last-child td {
@@ -364,11 +368,28 @@ const PAGE_SIZE_OPTIONS: readonly number[] = [10, 20, 50, 100];
       .num {
         text-align: right;
       }
+
+      .col-num,
+      .col-actions {
+        white-space: nowrap;
+      }
+
+      .col-actions {
+        text-align: right;
+      }
+
+      .col-ref {
+        max-width: 11rem;
+      }
+    }
+
+    .ttn-ref {
+      overflow-wrap: anywhere;
     }
 
     .mono {
       font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
-      font-size: 0.84rem;
+      font-size: 0.81rem;
     }
 
     .muted {

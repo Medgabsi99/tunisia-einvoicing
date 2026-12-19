@@ -300,4 +300,93 @@ describe('InvoiceDetailComponent', () => {
     expect(el.querySelector('[data-testid="registration-ref"]')?.textContent).toContain('MOCK-REFRESH-OK');
     scopedHttp.verify();
   });
+
+  it('omits Document Actions card when writer views Registered, Submitted, or Rejected invoice', () => {
+    for (const status of ['Registered', 'Submitted', 'Rejected'] as const) {
+      const fixture = TestBed.createComponent(InvoiceDetailComponent);
+      fixture.detectChanges();
+
+      httpMock.expectOne('/api/v1/invoices/inv-100').flush(
+        makeInvoiceDetail({
+          status,
+          number: 'FAC-2026-000012',
+          signedAt: '2026-12-09T10:00:00Z',
+          ...(status === 'Registered'
+            ? { registeredAt: '2026-12-09T10:01:00Z', registrationReference: 'MOCK-ABCDEF0123456789' }
+            : {}),
+        }),
+      );
+      if (status === 'Submitted') {
+        httpMock.expectOne('/api/v1/invoices/inv-100/submission').flush({
+          invoiceId: 'inv-100',
+          submissionId: 'sub-12',
+          state: 'Pending',
+          attemptCount: 0,
+          nextAttemptAt: null,
+          lastErrorCode: null,
+          queuedAt: '2026-12-09T10:00:00Z',
+          updatedAt: '2026-12-09T10:00:00Z',
+          registrationReference: null,
+          registeredAt: null,
+          rejectionCode: null,
+        });
+      }
+      fixture.detectChanges();
+
+      const el = fixture.nativeElement as HTMLElement;
+      expect(el.querySelector('[data-testid="actions-card"]')).toBeNull();
+      fixture.destroy();
+    }
+  });
+
+  it('renders Submission state label once without duplicate state name in EN and FR', () => {
+    const i18n = TestBed.inject(I18nService);
+    const fixture = TestBed.createComponent(InvoiceDetailComponent);
+    fixture.detectChanges();
+
+    httpMock.expectOne('/api/v1/invoices/inv-100').flush(
+      makeInvoiceDetail({
+        status: 'Registered',
+        number: 'FAC-2026-000013',
+        signedAt: '2026-12-09T10:00:00Z',
+        registeredAt: '2026-12-09T10:01:00Z',
+        registrationReference: 'MOCK-1122334455667788',
+      }),
+    );
+    fixture.detectChanges();
+
+    const el = fixture.nativeElement as HTMLElement;
+    (el.querySelector('[data-testid="submission-refresh-btn"]') as HTMLButtonElement).click();
+    fixture.detectChanges();
+
+    httpMock.expectOne('/api/v1/invoices/inv-100/submission').flush({
+      invoiceId: 'inv-100',
+      submissionId: 'sub-13',
+      state: 'Succeeded',
+      attemptCount: 1,
+      nextAttemptAt: null,
+      lastErrorCode: null,
+      queuedAt: '2026-12-09T10:00:00Z',
+      updatedAt: '2026-12-09T10:01:00Z',
+      registrationReference: 'MOCK-1122334455667788',
+      registeredAt: '2026-12-09T10:01:00Z',
+      rejectionCode: null,
+    });
+    httpMock.expectOne('/api/v1/invoices/inv-100').flush(
+      makeInvoiceDetail({
+        status: 'Registered',
+        number: 'FAC-2026-000013',
+        signedAt: '2026-12-09T10:00:00Z',
+        registeredAt: '2026-12-09T10:01:00Z',
+        registrationReference: 'MOCK-1122334455667788',
+      }),
+    );
+    fixture.detectChanges();
+
+    expect(el.querySelector('[data-testid="submission-state"]')?.textContent?.trim()).toBe('Succeeded (MOCK)');
+
+    i18n.setLocale('fr');
+    fixture.detectChanges();
+    expect(el.querySelector('[data-testid="submission-state"]')?.textContent?.trim()).toBe('Acceptée (MOCK)');
+  });
 });

@@ -4,7 +4,8 @@
   "private": true,
   "scripts": {
     "e2e": "playwright test",
-    "e2e:headed": "playwright test --headed"
+    "e2e:headed": "playwright test --headed",
+    "screenshots": "playwright test -c screenshots/playwright.config.ts"
   },
   "devDependencies": {
     "@playwright/test": "^1.65.2",

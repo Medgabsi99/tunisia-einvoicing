@@ -131,3 +131,14 @@ Rejections emit HTTP `429`, `Retry-After` (`>= 1` s), `application/problem+json`
   - `.github/workflows/ci.yml`: `.NET` build/format/vuln/tests + Compose smoke + `web-build-and-test` (`actions/setup-node@v5`). Uses runtime-generated masked throwaway secrets.
   - `.github/workflows/e2e.yml`: Playwright Chromium against full Compose (`push` to `main` and `workflow_dispatch`, `timeout-minutes: 15`, runtime-generated masked secrets).
   - `.github/workflows/loadtest.yml`: Opt-in manual `workflow_dispatch` k6 run with integrity checks (never runs on PR/push).
+
+### Regenerating README Screenshots
+
+With the Compose stack running (`APPLY_MIGRATIONS=true`, `SEED_DEV_USERS=true`, `DEV_SEED_PASSWORD` configured in `docker/.env`), run the isolated screenshot runner from `src/Web/tunisia-einvoicing-e2e` (excluded from `npm run e2e` and all CI workflows; it idempotently seeds fictional demo invoices via the API and overwrites `docs/images/*.png`):
+
+```powershell
+cd src/Web/tunisia-einvoicing-e2e
+$env:DEV_SEED_PASSWORD = '<DEV_SEED_PASSWORD from docker/.env>'
+npm run screenshots
+Remove-Item Env:DEV_SEED_PASSWORD
+```
