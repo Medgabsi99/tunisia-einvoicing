@@ -1,6 +1,6 @@
 services:
   db:
-    image: postgres:16-alpine
+    image: postgres:16-alpine@sha256:e7642ac3e515e24afb33f63eb6a21f3326e4c0ae6110129f5ef206ee48502c93
     container_name: tunisia-einvoicing-db
     restart: unless-stopped
     environment:
@@ -26,6 +26,9 @@ services:
       target: runtime
     container_name: tunisia-einvoicing-migrate
     restart: "no"
+    read_only: true
+    tmpfs:
+      - /tmp:size=32m,mode=1777,noexec,nosuid,nodev
     cap_drop:
       - ALL
     security_opt:
@@ -52,6 +55,9 @@ services:
       target: mock-ttn
     container_name: tunisia-einvoicing-mock-ttn
     restart: unless-stopped
+    read_only: true
+    tmpfs:
+      - /tmp:size=32m,mode=1777,noexec,nosuid,nodev
     cap_drop:
       - ALL
     security_opt:
@@ -76,6 +82,9 @@ services:
       target: runtime
     container_name: tunisia-einvoicing-api
     restart: unless-stopped
+    read_only: true
+    tmpfs:
+      - /tmp:size=64m,mode=1777,noexec,nosuid,nodev
     cap_drop:
       - ALL
     security_opt:
@@ -115,6 +124,9 @@ services:
       dockerfile: Dockerfile
     container_name: tunisia-einvoicing-web
     restart: unless-stopped
+    read_only: true
+    tmpfs:
+      - /tmp:size=16m,mode=1777,noexec,nosuid,nodev
     cap_drop:
       - ALL
     security_opt:
@@ -132,7 +144,7 @@ services:
   # Opt-in local observability stack (not started by default; enable via --profile observability).
   # Bound strictly to 127.0.0.1 so collector/viewer UIs are never exposed on external interfaces.
   otel-lgtm:
-    image: grafana/otel-lgtm:0.42.0
+    image: grafana/otel-lgtm:0.42.0@sha256:4985d774edb38c05314eb517b929af7464340d8e025e4aff789d395ca74281f1
     container_name: tunisia-einvoicing-otel-lgtm
     profiles: ["observability"]
     restart: unless-stopped
@@ -140,7 +152,7 @@ services:
       - "127.0.0.1:3000:3000"
 
   otel-collector:
-    image: otel/opentelemetry-collector-contrib:0.167.0
+    image: otel/opentelemetry-collector-contrib:0.167.0@sha256:f563e1c93442c64c14b6922c9ec92ef611b74af509987e17014e685d64f2b8d0
     container_name: tunisia-einvoicing-otel-collector
     profiles: ["observability"]
     restart: unless-stopped

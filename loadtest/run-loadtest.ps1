@@ -21,7 +21,7 @@ $composeFile = Join-Path $repoRoot 'docker/docker-compose.yml'
 $loadtestComposeFile = Join-Path $repoRoot 'docker/docker-compose.loadtest.yml'
 $envPath = Join-Path $repoRoot 'docker/.env'
 $k6ScriptsDir = Join-Path $repoRoot 'loadtest/k6'
-$k6Image = 'grafana/k6:0.55.0'
+$k6Image = 'grafana/k6:0.55.0@sha256:b24f418fc99a26dd57904c952c03bfaf79462be18508acc45aafa07ff68e7df2'
 $apiBaseUrl = 'http://127.0.0.1:8080'
 $seededTenantId = '11111111-1111-1111-1111-111111111111'
 

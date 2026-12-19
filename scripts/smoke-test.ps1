@@ -1074,6 +1074,24 @@ try {
         }
         Write-CheckResult -Passed ($webProxyMeCode -eq 401) -Message "Web container proxied GET /api/v1/auth/me returned HTTP $webProxyMeCode (expected 401)"
 
+        # Phase 12 Part A (OPEN 43): Verify read-only root filesystems reject writes inside api and web containers
+        foreach ($roService in @('api', 'web')) {
+            $prevEapRo = $ErrorActionPreference
+            $roOut = ''
+            $roExit = 0
+            try {
+                $ErrorActionPreference = 'Continue'
+                $roLines = & docker compose -f $composeFile exec -T $roService sh -c 'touch /probe' 2>&1
+                $roExit = if ($null -eq $LASTEXITCODE) { 0 } else { [int]$LASTEXITCODE }
+                $roOut = ($roLines | ForEach-Object { [string]$_ }) -join ' '
+            }
+            finally {
+                $ErrorActionPreference = $prevEapRo
+            }
+            $roPassed = ($roExit -ne 0) -and ($roOut -match '(?i)read-only file system')
+            Write-CheckResult -Passed $roPassed -Message "Read-only rootfs probe in '$roService' rejected write (exit=$roExit, msg='$($roOut.Trim())')"
+        }
+
         # Phase 10 Part A (runs LAST): bounded check that expensive endpoint rate limiting triggers 429 + Retry-After + rate_limit.exceeded
         # Uses GET /api/v1/audit/verify (no login bucket consumption, no account lockout) and confirms /health/live stays exempt.
         $rlSaw200 = $false
