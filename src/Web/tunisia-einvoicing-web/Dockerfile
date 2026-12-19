@@ -22,13 +22,20 @@ RUN npm run api:types:check \
 # ==========================================
 # Stage 2: Unprivileged Nginx Runtime
 # ==========================================
-FROM nginxinc/nginx-unprivileged:1.27-alpine@sha256:65e3e85dbaed8ba248841d9d58a899b6197106c23cb0ff1a132b7bfe0547e4c0 AS runtime
+FROM nginx/nginx-unprivileged:1.30-alpine@sha256:4d4a6da0f8f556d28219a23cf9560936a6c340575989adb5446e56847bf74829 AS runtime
+
+# The latest published nginx/nginx-unprivileged:1.30-alpine (and 1.31-alpine) base image still bundles
+# Alpine 3.24.4 busybox/busybox-binsh/ssl_client 1.37.0-r31, which carries fixable HIGH CVEs
+# (CVE-2026-140044, CVE-2026-38754, CVE-2026-124747; fixed in 1.37.0-r32/-r33/-r35).
+# Upgrading OS packages here resolves those findings while keeping the pinned base digest and non-root
+# USER 101 runtime. Trade-off: apk upgrade makes image rebuilds time-dependent on the Alpine mirror.
+USER root
+RUN apk upgrade --no-cache
+USER 101
 
 COPY --from=build /app/dist/tunisia-einvoicing-web/browser /usr/share/nginx/html
 COPY nginx/security-headers.inc /etc/nginx/conf.d/security-headers.inc
 COPY nginx/default.conf /etc/nginx/conf.d/default.conf
-
-USER 101
 
 EXPOSE 8080
 

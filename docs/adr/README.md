@@ -4,7 +4,7 @@ This directory records the architectural decisions behind the Tunisia E-Invoicin
 
 ## How to read these
 
-- **Single source of truth for assumptions and unknowns:** See the [Regulatory Baseline & Assumptions](../specifications/regulatory-baseline-and-assumptions.md) (`A01`–`A101`, `OPEN 1`–`48`).
+- **Single source of truth for assumptions and unknowns:** See the [Regulatory Baseline & Assumptions](../specifications/regulatory-baseline-and-assumptions.md) (`A01`–`A101`, `OPEN 1`–`49`).
 - **System overview & diagrams:** See [docs/architecture.md](../architecture.md).
 - **Evolution & amendments:** Earlier ADRs preserve their original phase context and are amended in place (or superseded in part by later ADRs—for example, ADR 0015 resolves ADR 0004/0010's owner-role deferral, ADR 0014 resolves `OPEN 25`, and ADR 0013 adds rate limiting referenced in ADR 0010).
 - **Prototype honesty:** Placeholder TEIF XML (`urn:example:einvoicing:placeholder:v0`), interim XMLDSig signing, `mock-v0` QR codes, and `MockTtnGateway` are explicitly marked as **MOCK** and are not TTN-accredited.
